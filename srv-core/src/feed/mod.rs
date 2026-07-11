@@ -4,12 +4,11 @@ use thiserror::Error;
 use rsa::{
     RsaPublicKey,
 };
+use const_format::concatcp;
+
 
 use std::{
-    fs,
-    io,
-    path::Path,
-    collections::BTreeMap,
+    borrow::Cow, collections::BTreeMap, fs, io, path::Path,
 };
 
 mod metadata;
@@ -27,16 +26,18 @@ use public_key::public_key_to_extension;
 use crate::feed::public_key::extension_to_public_key;
 
 pub const EXTENSION_PREFIX: &str = "srv";
+pub const EXTENSION_NAMESPACE_URL: &str = "https://srv-video.org/ns/1.0";
+
 
 
 #[derive(Debug,Error)]
 pub enum FeedError {
     #[error("Missing required field \"{0}\"")]
-    MissingRequiredField(String),
+    MissingRequiredField(Cow<'static, str>),
     #[error("\"{field}\" had an unexpected value of \"{value}\"")]
     InvalidField {
-        field: String,
-        value: String,
+        field: Cow<'static, str>,
+        value: Cow<'static, str>,
     },
     #[error("Feed could not be parsed at all, are you sure this is a feed?")]
     InvalidFeed,
@@ -60,6 +61,8 @@ pub struct Feed {
 }
 
 impl Feed {
+    const OWNER_KEY: &str = concatcp![EXTENSION_PREFIX,":Owner"];
+
     pub fn new(title: String, owner: RsaPublicKey) -> Self {
         Self {
             title,
@@ -133,17 +136,17 @@ impl TryFrom<Channel> for Feed {
    fn try_from(ch: Channel) -> Result<Self, Self::Error> {
         Ok(Self {
             title: ch.title.clone(),
-            owner: ch.extensions().get("srv")
-                .ok_or(FeedError::MissingRequiredField(format!("srv")))?
-                .get("srv:owner")
-                .ok_or(FeedError::MissingRequiredField(format!("srv:owner")))?
+            owner: ch.extensions().get(EXTENSION_PREFIX)
+                .ok_or(FeedError::MissingRequiredField(EXTENSION_PREFIX.into()))?
+                .get(Self::OWNER_KEY)
+                .ok_or(FeedError::MissingRequiredField(Self::OWNER_KEY.into()))?
                 .get(0)
-                .ok_or(FeedError::MissingRequiredField(format!("srv:owner")))?
+                .ok_or(FeedError::MissingRequiredField(Self::OWNER_KEY.into()))?
                 .children
                 .get("srv:RSAKeyValue")
-                .ok_or(FeedError::MissingRequiredField(format!("srv:RSAKeyValue")))?
+                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue".into()))?
                 .get(0)
-                .ok_or(FeedError::MissingRequiredField(format!("srv:RSAKeyValue")))
+                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue".into()))
                 .map(|ext| extension_to_public_key(ext.clone()))??,
             link: ch.link.clone(),
             description: ch.description.clone(),
@@ -164,8 +167,8 @@ impl From<Feed> for Channel {
             description: feed.description.to_string(),
             namespaces: BTreeMap::from([
                 (
-                    "srv".to_string(),
-                    "https://srv-video.org/ns/1.0".to_string(),
+                    EXTENSION_PREFIX.to_string(),
+                    EXTENSION_NAMESPACE_URL.to_string(),
                 )
             ]),
             items: feed.videos.into_iter().map(|v| v.into()).collect(),

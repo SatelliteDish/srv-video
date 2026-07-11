@@ -2,7 +2,10 @@ use rsa::{
     BigUint, RsaPublicKey, traits::PublicKeyParts as _,
 };
 use rss::extension::Extension;
-use std::collections::BTreeMap;
+use const_format::concatcp;
+use std::{
+    collections::BTreeMap,
+};
 
 use crate::feed::FeedError;
 
@@ -42,40 +45,40 @@ pub fn public_key_to_extension(key: RsaPublicKey) -> BTreeMap<String, Vec<Extens
 }
 
 pub fn extension_to_public_key(ext: Extension) -> Result<RsaPublicKey, FeedError> {
-    let key_parts_raw = ext.children.get(&format!("{EXTENSION_PREFIX}:RSAKeyValue"))
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:RSAKeyValue")))?
+    let key_parts_raw = ext.children.get(concatcp![EXTENSION_PREFIX,":RSAKeyValue"])
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":RSAKeyValue"].into()))?
         .get(0)
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:RSAKeyValue")))?;
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":RSAKeyValue"].into()))?;
 
-    let modulus_raw = &key_parts_raw.children.get(&format!("{EXTENSION_PREFIX}:Modulus"))
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:Modulus")))?
+    let modulus_raw = &key_parts_raw.children.get(concatcp![EXTENSION_PREFIX,":Modulus"])
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":Modulus"].into()))?
         .get(0)
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:Modulus")))?
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":Modulus"].into()))?
         .value.clone()
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:Modulus")))?;
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":Modulus"].into()))?;
     let modulus = modulus_raw.parse::<BigUint>()
         .map_err(|_| FeedError::InvalidField {
-            field: format!("{EXTENSION_PREFIX}:Modulus"),
-            value: modulus_raw.to_string(),
+            field:  concatcp![EXTENSION_PREFIX,":Modulus"].into(),
+            value: modulus_raw.to_owned().into(),
         })?;
 
     let exponent_raw = key_parts_raw.children.get(&format!("{EXTENSION_PREFIX}:Exponent"))
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:Exponent")))?
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":Exponent"].into()))?
         .get(0)
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:Exponent")))?
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":Exponent"].into()))?
         .value.clone()
-        .ok_or(FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:Exponent")))?;
+        .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":Exponent"].into()))?;
     let exponent = exponent_raw.parse::<BigUint>()
         .map_err(|_| FeedError::InvalidField {
-            field: format!("{EXTENSION_PREFIX}:Exponent"),
-            value: exponent_raw.to_string(),
+            field: concatcp![EXTENSION_PREFIX,":Exponent"].into(),
+            value: exponent_raw.to_owned().into(),
         })?;
 
     Ok(
         RsaPublicKey::new(modulus, exponent)
         .map_err(|_| FeedError::InvalidField {
-            field: format!("{EXTENSION_PREFIX}:RSAKeyValue"),
-            value: format!("n: '{modulus_raw}', e: '{exponent_raw}'"),
+            field: concatcp![EXTENSION_PREFIX,":RSAKeyValue"].into(),
+            value: format!("n: '{modulus_raw}', e: '{exponent_raw}'").into(),
         })?
     )
 }

@@ -115,10 +115,10 @@ impl TryFrom<BTreeMap<String, String>> for VideoSource {
     type Error = FeedError;
     fn try_from(value: BTreeMap<String, String>) -> Result<Self, Self::Error> {
         let url = value.get("url")
-            .ok_or(FeedError::MissingRequiredField(format!("url")))?
+            .ok_or(FeedError::MissingRequiredField("url".into()))?
             .to_string();
         let mime_str = value.get("mime")
-            .ok_or(FeedError::MissingRequiredField(format!("mime")))?;
+            .ok_or(FeedError::MissingRequiredField("mime".into()))?;
         // let mime: Mime = Mime::from_str(&mime_str)
         //     .map_err(|_| FeedError::InvalidField { field: format!("mime"), value: mime_str.to_string() })?;
 
@@ -126,15 +126,21 @@ impl TryFrom<BTreeMap<String, String>> for VideoSource {
             if let Some(height_str) = value.get("height") {
                 Ok(Some((
                     width_str.parse::<u64>()
-                        .map_err(|_| FeedError::InvalidField { field: format!("width"), value: format!("{}",width_str) })?,
+                        .map_err(|_| FeedError::InvalidField {
+                            field: "width".into(),
+                            value: width_str.to_owned().into(),
+                        })?,
                     height_str.parse::<u64>()
-                        .map_err(|_| FeedError::InvalidField { field: format!("height"), value: format!("{}",height_str) })?,
+                        .map_err(|_| FeedError::InvalidField {
+                            field: "height".into(),
+                            value: height_str.to_owned().into(),
+                        })?,
                 )))
             } else {
-                Err(FeedError::MissingRequiredField(format!("height")))
+                Err(FeedError::MissingRequiredField("height".into()))
             }
         } else if let Some(_) = value.get("height") {
-            Err(FeedError::MissingRequiredField(format!("width")))
+            Err(FeedError::MissingRequiredField("width".into()))
         } else {
             Ok(None)
         }?;
@@ -145,4 +151,11 @@ impl TryFrom<BTreeMap<String, String>> for VideoSource {
             dimensions,
         })
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
 }
