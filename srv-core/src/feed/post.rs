@@ -2,6 +2,7 @@ use rss::{
     Item as RssItem,
     extension::Extension,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::{
     BTreeMap,
 };
@@ -13,7 +14,7 @@ use super::{
     FeedError,
 };
 
-#[derive(Debug,Clone)]
+#[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct VideoPost {
     pub meta: VideoMetadata,
     pub comment_url: Option<String>,

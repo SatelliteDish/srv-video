@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+derive_more = { version = "2.1.1", features = ["full"] }
 mime = "0.3.17"
+rand = "0.8"
+rsa = { version = "0.9", features = ["pem", "serde"] }
 rss = "2.0.13"
+serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.18"

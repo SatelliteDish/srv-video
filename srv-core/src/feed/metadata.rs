@@ -1,4 +1,5 @@
 use rss::extension::Extension;
+use serde::{Deserialize, Serialize};
 use std::collections::{
     BTreeMap,
     HashMap,
@@ -7,7 +8,7 @@ use crate::feed::FeedError;
 
 use super::EXTENSION_PREFIX;
 
-#[derive(Debug,Clone)]
+#[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct VideoMetadata {
     pub title: String,
     pub thumbnail: Option<String>, // URL to the thumbnail image
