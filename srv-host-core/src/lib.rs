@@ -11,7 +11,7 @@ use std::{
 };
 
 pub mod database;
-pub mod rss;
+pub mod feed;
 pub mod config;
 
 

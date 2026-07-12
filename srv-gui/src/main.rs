@@ -34,8 +34,15 @@ use top_bar::{
 };
 
 #[derive(Debug)]
+enum AppState {
+    Watch,
+    Host,
+}
+
+#[derive(Debug)]
 struct SrvState {
     top_bar: TopBar,
+    app_state: AppState,
     feed: FeedList,
     main_pane: MainPane,
 }
@@ -44,6 +51,7 @@ impl SrvState {
     pub fn new() -> Self {
         Self {
             top_bar: TopBar::new(),
+            app_state: AppState::Watch,
             feed: FeedList::new(get_following()),
             main_pane: MainPane::new(),
         }
@@ -71,7 +79,7 @@ fn main() -> iced::Result {
 
 fn view(state: &SrvState) -> Element<'_, Message> {
         column![
-            state.top_bar.view().map(Message::TopBar),
+            state.top_bar.view(&state.app_state).map(Message::TopBar),
             row![
                 state.feed.view().map(Message::FeedList),
                 state.main_pane.view().map(Message::MainPane),
@@ -80,7 +88,7 @@ fn view(state: &SrvState) -> Element<'_, Message> {
 }
 
 async fn get_fresh_feed(mut feed: FollowedFeed) -> Feed {
-    feed.get_fresh_feed().await
+    feed.get_fresh_feed().await.unwrap().clone()
 }
 
 fn update(state: &mut SrvState, msg: Message) -> Task<Message> {

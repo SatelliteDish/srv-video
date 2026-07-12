@@ -10,12 +10,10 @@ use cli_table::{
 };
 use srv_core::feed::VideoPost;
 use srv_watch_core::{
-    database::follow::{
-        Subscription,
-    },
     feed::{
         get_feed,
         unfollow,
+        FollowedFeed,
     },
 };
 
@@ -67,11 +65,11 @@ pub async fn handle_following_args(command: FollowingArgs) -> std::io::Result<()
         let table = following
             .into_iter()
             .enumerate()
-            .map(|(i,sb)| vec![
+            .map(|(i,fl)| vec![
                 format!("{i}").cell(),
-                sb.feed.title().cell().align(Align::Center),
-                sb.feed.description.cell(),
-                sb.url.cell(),
+                fl.title().cell().align(Align::Center),
+                fl.description().cell(),
+                fl.feed_url().cell(),
             ]).table();
         print_stdout(table)?;
 
@@ -79,34 +77,33 @@ pub async fn handle_following_args(command: FollowingArgs) -> std::io::Result<()
     }
 }
 
-async fn handle_following_command(command: FollowingCommand, following: Vec<Subscription>) -> std::io::Result<()> {
+async fn handle_following_command(command: FollowingCommand, following: Vec<FollowedFeed>) -> std::io::Result<()> {
     match command {
         FollowingCommand::Videos(cmd) => handle_following_videos_args(cmd, following).await,
         FollowingCommand::Remove(cmd) => handle_following_remove_args(cmd, following).await,
     }
 }
 
-async fn handle_following_videos_args(command: FollowingVideosArgs, following: Vec<Subscription>) -> std::io::Result<()> {
-    let picked: &Subscription = following.get(command.feed_id as usize).unwrap();
+async fn handle_following_videos_args(command: FollowingVideosArgs, following: Vec<FollowedFeed>) -> std::io::Result<()> {
+    let picked: &FollowedFeed = following.get(command.feed_id as usize).unwrap();
     let feed = get_feed(&picked.url).await.unwrap();
-    if let Some(items) = feed.items {
-        let table = items.iter()
-            .enumerate()
-            .map(|(i,vd)| vec![
-                format!("{i}").cell(),
-                vd.meta.title.clone().cell(),
-                vd.meta.description.clone().unwrap_or("".to_string()).cell(),
-            ]).table();
-        print_stdout(table)?;
+    let table = feed.videos.iter()
+        .enumerate()
+        .map(|(i,vd)| vec![
+            format!("{i}").cell(),
+            vd.meta.title.clone().cell(),
+            vd.meta.description.clone().unwrap_or("".to_string()).cell(),
+        ]).table();
+    print_stdout(table)?;
 
-        if let Some(args) = command.command {
-            handle_following_videos_command(args, items).await?;
-        }
+    if let Some(args) = command.command {
+        handle_following_videos_command(args, feed.videos).await?;
     }
+
     Ok(())
 }
 
-async fn handle_following_remove_args(command: FollowingRemoveArgs, following: Vec<Subscription>) -> std::io::Result<()> {
+async fn handle_following_remove_args(command: FollowingRemoveArgs, following: Vec<FollowedFeed>) -> std::io::Result<()> {
     let picked = following.get(command.feed_id as usize).unwrap();
     unfollow(&picked.url);
     Ok(())

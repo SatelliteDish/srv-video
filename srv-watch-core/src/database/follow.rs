@@ -3,7 +3,10 @@ use thiserror::Error;
 use const_format::concatcp;
 use srv_core::feed::Feed;
 
-use crate::database::DatabaseError;
+use crate::{
+    database::DatabaseError,
+    feed::FollowedFeed,
+};
 
 const TABLE_NAME: &str = "following";
 
@@ -24,7 +27,13 @@ fn ensure_subscription_table(db: &Connection) -> Result<()> {
     if !subscription_table_exists(db)? {
         db.execute(concatcp![
             "CREATE TABLE IF NOT EXISTS ",TABLE_NAME,
-            "(url TEXT PRIMARY KEY, title TEXT, description TEXT);"
+            "(",
+            "url TEXT PRIMARY KEY, ",
+            "name TEXT, ",
+            "description TEXT, ",
+            "pfp TEXT, ",
+            "link TEXT",
+            ");"
         ],[]).map_err(DatabaseError::from)?;
     }
 
@@ -32,40 +41,38 @@ fn ensure_subscription_table(db: &Connection) -> Result<()> {
 }
 
 
-#[derive(Debug)]
-pub struct Subscription {
-    pub url: String,
-    pub feed: Feed,
-}
 
-pub async fn follow(db: &Connection, url: &str, feed: &Feed) -> Result<()> {
+
+
+pub async fn follow(db: &Connection, url: String, feed: Feed) -> Result<FollowedFeed> {
     ensure_subscription_table(db)?;
 
     db.execute(concatcp![
-        "INSERT INTO ",TABLE_NAME,"(url, title, description)",
-        "VALUES (?1,?2,?3);"
-    ], [&url, feed.title(), feed.description()])
+        "INSERT INTO ",TABLE_NAME,"(url, name, description, pfp, link)",
+        "VALUES (?1,?2,?3,?4,?5);"
+    ], [&url, feed.title(), feed.description(), "", feed.link()]) // TODO: Save profile pic
         .map_err(DatabaseError::from)?;
 
-    Ok(())
+    Ok(FollowedFeed::new_fresh(url, feed))
 }
 
 
-pub fn query_following(db: &Connection) -> Result<Vec<Subscription>> {
+pub fn query_following(db: &Connection) -> Result<Vec<FollowedFeed>> {
     ensure_subscription_table(db)?;
 
-    db.prepare(concatcp!["SELECT url, title, description FROM ",TABLE_NAME])
+    db.prepare(concatcp!["SELECT url, name, description, pfp, link FROM ",TABLE_NAME])
         .map_err(DatabaseError::from)?
-        .query_map([], |sub| Ok(Subscription {
+        .query_map([], |sub| Ok(FollowedFeed {
             url: sub.get(0)?,
-            feed: Feed {
-                title: sub.get(1)?,
+            feed: crate::feed::FeedState::Stale {
+                name: sub.get(1)?,
                 description: sub.get(2)?,
-                ..Default::default()
-            },
+                pfp: sub.get(3).ok(),
+                link: sub.get(4)?,
+            }
         }))
         .map_err(DatabaseError::from)? // Handle query error
-        .collect::<std::result::Result<Vec<Subscription>,_>>() // Vec<Result> to Result<Vec>
+        .collect::<std::result::Result<Vec<_>,_>>() // Vec<Result> to Result<Vec>
         .map_err(|e| DatabaseError::from(e).into()) // Convert to expected err
 }
 

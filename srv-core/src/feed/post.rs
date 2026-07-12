@@ -9,10 +9,13 @@ use std::collections::{
 };
 
 use super::{
-    VideoMetadata,
     VideoSource,
     EXTENSION_PREFIX,
     FeedError,
+    metadata::{
+        VideoMetadata,
+        METADATA_KEY,
+    },
 };
 
 #[derive(Debug,Clone,Serialize,Deserialize)]
@@ -28,7 +31,7 @@ impl From<VideoPost> for BTreeMap<String, Vec<Extension>> {
         let VideoPost { meta, comment_url, rating_url, src_set } = value;
         let mut out: Self = BTreeMap::new();
         out.insert(
-            format!("{EXTENSION_PREFIX}:video"),
+            METADATA_KEY.to_string(),
             vec![meta.into()],
         );
         if let Some(url) = comment_url {
@@ -121,6 +124,5 @@ impl TryFrom<RssItem> for VideoPost {
 #[cfg(test)]
 mod test {
     use super::*;
-
 
 }

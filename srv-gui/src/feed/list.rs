@@ -37,7 +37,7 @@ impl FeedList {
                     .iter()
                     .map(|f| {
                         let selected = if let Some(sel) = &self.selected {
-                            (sel.title() == f.title()) &&
+                            (sel.name() == f.name()) &&
                             (sel.description() == f.description())
                         } else { false };
                         feed_list_item(f, selected).into()
@@ -57,7 +57,7 @@ impl FeedList {
 }
 
 pub fn feed_list_item(feed: &FollowedFeed, active: bool) -> Element<'_, FeedListMessage> {
-    let title = feed.title();
+    let title = feed.name();
     let description = feed.description();
 
     button(column![

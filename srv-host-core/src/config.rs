@@ -9,18 +9,39 @@ use super::get_config_dir;
 
 const CONFIG_FILE: &str = "host-conf.json";
 const DEFAULT_FEED_FILE: &str = "feed.xml";
+const DEFAULT_HOST: &str = "http://127.0.0.1";
+const DEFAULT_PORT: u16 = 8080;
+
+
 
 #[derive(Debug)]
 pub struct SrvHostConfig {
     data_dir: Option<String>, // Override for default
     feed_file: String, // Feed file name
+    address: String, // Address that this host can be found at publicly
 }
+
+impl SrvHostConfig {
+    pub fn data_dir(&self) -> Option<&str> {
+        self.data_dir.as_deref()
+    }
+
+    pub fn feed_file(&self) -> &str {
+        &self.feed_file
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+}
+
 
 impl Default for SrvHostConfig {
     fn default() -> Self {
         Self {
             data_dir: None,
             feed_file: DEFAULT_FEED_FILE.to_string(),
+            address: format!("{DEFAULT_HOST}:{DEFAULT_PORT}"),
         }
     }
 }
@@ -30,6 +51,7 @@ impl Default for SrvHostConfig {
 struct SrvHostConfigBuilder {
     data_dir:Option<Option<String>>,
     feed_file: Option<String>,
+    address: Option<String>,
 }
 
 fn from_env(builder: &mut SrvHostConfigBuilder) {
@@ -38,6 +60,9 @@ fn from_env(builder: &mut SrvHostConfigBuilder) {
     }
     if let Ok(feed_file) = env::var("SRV_FEED_FILE") && builder.feed_file.is_none() {
         builder.feed_file = Some(feed_file);
+    }
+    if let Ok(addr) = env::var("SRV_ADDRESS") && builder.address.is_none() {
+        builder.address = Some(addr);
     }
 }
 
@@ -64,6 +89,9 @@ fn from_config_file(builder: &mut SrvHostConfigBuilder) {
         if let Some(feed_file) = parsed.feed_file && builder.feed_file.is_none() {
             builder.feed_file = Some(feed_file);
         }
+        if let Some(addr) = parsed.address && builder.address.is_none() {
+            builder.address = Some(addr);
+        }
     }
 }
 
@@ -75,6 +103,9 @@ fn from_config_str(builder: &mut SrvHostConfigBuilder, config_str: &str) {
     }
     if let Some(feed_file) = parsed.feed_file && builder.feed_file.is_none() {
         builder.feed_file = Some(feed_file);
+    }
+    if let Some(addr) = parsed.address && builder.address.is_none() {
+        builder.address = Some(addr);
     }
 }
 
@@ -91,6 +122,7 @@ pub fn get_config(config_str: Option<&str>) -> SrvHostConfig {
     SrvHostConfig {
         data_dir: builder.data_dir.unwrap_or(def.data_dir),
         feed_file: builder.feed_file.unwrap_or(def.feed_file),
+        address: builder.address.unwrap_or(def.address),
     }
 }
 

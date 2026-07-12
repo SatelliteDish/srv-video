@@ -3,25 +3,13 @@ use clap::{
     Subcommand,
     Args,
 };
-use srv_core::feed::{
-    Feed,
-    VideoPost,
-    VideoSource,
-    VideoMetadata,
-};
-use srv_host_core::{
-    database,
-    rss,
-};
-use mime::Mime;
+use srv_core::{account::Account, feed::Feed};
+use srv_host_core::feed::{
+        self, AddVideoRequest, AddVideoRequestBuilder,
+    };
 use std::{
-    collections::HashMap,
-    io,
-    str::FromStr as _,
+    collections::HashMap, io, path::{Path, PathBuf}, str::FromStr,
 };
-
-mod config;
-use config::get_config;
 
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
@@ -86,13 +74,14 @@ async fn main() -> io::Result<()> {
 async fn handle_feed_cmd(cmd: FeedCommand) {
     match cmd {
         FeedCommand::Create(args) => {
-            rss::save_feed(&Feed {
-                title: args.title,
-                link: args.link,
-                description: args.description,
-                image: args.image,
-                videos: vec![],
-            }).await.unwrap();
+            let temp_acc = Account::new();
+            let mut feed = Feed::new(
+                    args.title,
+                    temp_acc.public_key(),
+                );
+            feed.with_link(args.link)
+                .with_desctiption(args.description);
+            feed::save_feed(feed).await.unwrap();
         },
     }
 }
@@ -100,28 +89,12 @@ async fn handle_feed_cmd(cmd: FeedCommand) {
 
 async fn handle_video_cmd(cmd: VideoCommand) {
     match cmd {
-        VideoCommand::Add(args) => {
-            let config = get_config(None);
-            let db = database::get_db_connection().unwrap();
-            let id = database::videos::register_video(&db, &args.link).await.unwrap();
+        VideoCommand::Add(add) => {
+            let path = PathBuf::from_str(&add.link).unwrap();
+            let mut builder = AddVideoRequestBuilder::new(&path, add.title);
+            builder.description_opt(add.description);
 
-            rss::post_to_feed(VideoPost {
-                meta: VideoMetadata {
-                    title: args.title,
-                    thumbnail: None,
-                    description: args.description,
-                    categories: vec![],
-                    references: HashMap::new(),
-                    related: vec![],
-                },
-                comment_url: None,
-                rating_url: None,
-                src_set: vec![VideoSource {
-                    url: format!("{}/stream/{id}",config.address()),
-                    mime: Mime::from_str("video/mp4").unwrap().to_string(),
-                    dimensions: None,
-                }],
-            }).await.unwrap();
+            feed::post_to_feed(builder.build()).await.unwrap();
         }
     }
 }

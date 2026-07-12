@@ -8,7 +8,7 @@ use iced::{ Alignment::Center,
         container,
     },
 };
-use crate::icon;
+use crate::{AppState, icon};
 
 #[derive(Debug, Clone)]
 pub enum TopBarAction {
@@ -24,10 +24,11 @@ impl TopBar {
     pub fn new() -> Self {
         Self {
             title: "SrvGui".to_string(),
+
         }
     }
 
-    pub fn view(&self) -> Element<'_, TopBarAction> {
+    pub fn view(&self, state: &AppState) -> Element<'_, TopBarAction> {
         row![
             container(text(&self.title))
                 .width(Fill)

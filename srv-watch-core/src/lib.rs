@@ -7,8 +7,8 @@ use std::{
     },
 };
 
-mod config;
-pub mod database;
+mod cache;
+mod database;
 
 pub mod feed;
 pub mod error;

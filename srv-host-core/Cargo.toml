@@ -14,3 +14,5 @@ rusqlite = { version = "0.39.0", features = ["bundled"] }
 thiserror = "2.0.18"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
+ffmpeg-sidecar = "2.5.2"
+mime = "0.3.17"
