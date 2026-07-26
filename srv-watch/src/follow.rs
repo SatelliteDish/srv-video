@@ -13,7 +13,7 @@ pub async fn handle_follow_command(args: FollowCommandArgs) -> std::io::Result<(
     let FollowCommandArgs { url } = args;
     let feed = get_feed(&url).await.unwrap();
     let followed = follow_feed(url, feed).await;
-    println!("You are now subscribed to: {}", followed.title());
+    println!("You are now subscribed to: {}", followed.name());
 
     Ok(())
 }

@@ -67,7 +67,7 @@ pub async fn handle_following_args(command: FollowingArgs) -> std::io::Result<()
             .enumerate()
             .map(|(i,fl)| vec![
                 format!("{i}").cell(),
-                fl.title().cell().align(Align::Center),
+                fl.name().cell().align(Align::Center),
                 fl.description().cell(),
                 fl.feed_url().cell(),
             ]).table();
