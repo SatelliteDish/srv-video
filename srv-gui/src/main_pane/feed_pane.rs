@@ -4,6 +4,7 @@ use iced::{
         button,
         column,
         text,
+        row,
     },
 };
 use srv_core::feed::{Feed, VideoMetadata, VideoPost};
@@ -18,7 +19,7 @@ pub enum FeedPaneMessage {
 #[derive(Debug,Clone)]
 pub enum FeedPaneStatus {
     Waiting,
-    Ready(Feed),
+    Ready(Feed, bool),
 }
 
 #[derive(Debug,Clone)]
@@ -34,10 +35,9 @@ impl FeedPane {
     }
 
     pub fn view(&self) -> Element<'_, FeedPaneMessage> {
-
         match &self.status {
             FeedPaneStatus::Waiting => todo!(),
-            FeedPaneStatus::Ready(feed) => {
+            FeedPaneStatus::Ready(feed, followed) => {
                 let Feed { title, owner, link, description, videos, image } = feed;
                 let video_elements: Vec<Element<'_, FeedPaneMessage>> = videos.into_iter()
                     .map(video_display)
@@ -46,13 +46,16 @@ impl FeedPane {
                 column![
                     text(title),
                     text(description),
+                    row![
+                        button(text(if *followed {"Unfollow"} else {"Follow"}))
+                    ],
                 ].extend(video_elements).into()
             }
         }
     }
 
-    pub fn show_feed(&mut self, feed: Feed) {
-        self.status = FeedPaneStatus::Ready(feed);
+    pub fn show_feed(&mut self, feed: Feed, followed: bool) {
+        self.status = FeedPaneStatus::Ready(feed, followed);
     }
 }
 

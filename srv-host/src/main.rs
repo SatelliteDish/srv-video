@@ -5,10 +5,13 @@ use clap::{
 };
 use srv_core::{account::Account, feed::Feed};
 use srv_host_core::feed::{
-        self, AddVideoRequest, AddVideoRequestBuilder,
-    };
+    self,
+    AddVideoRequestBuilder,
+};
 use std::{
-    collections::HashMap, io, path::{Path, PathBuf}, str::FromStr,
+    io,
+    path::PathBuf,
+    str::FromStr,
 };
 
 #[derive(Debug, Parser)]
@@ -33,12 +36,16 @@ enum FeedCommand {
 
 #[derive(Debug, Args)]
 struct CreateFeedArgs {
+    /// Title for the feed
     #[arg(short, long)]
     title: String,
+    /// The URL to the website corresponding to the feed
     #[arg(short, long)]
     link: String,
+    /// Description of the feed
     #[arg(short, long)]
     description: String,
+    /// Picture used to represent the feed (Optional)
     #[arg(short, long)]
     image: Option<String>,
 }
@@ -51,10 +58,13 @@ enum VideoCommand {
 
 #[derive(Debug, Args)]
 struct VideoAddCommand {
+    /// Title for the video
     #[arg(short, long)]
     title: String,
+    /// The path to the video file
     #[arg(short, long)]
-    link: String,
+    path: String,
+    /// The description for the video (Optional)
     #[arg(short, long)]
     description: Option<String>,
 }
@@ -90,7 +100,7 @@ async fn handle_feed_cmd(cmd: FeedCommand) {
 async fn handle_video_cmd(cmd: VideoCommand) {
     match cmd {
         VideoCommand::Add(add) => {
-            let path = PathBuf::from_str(&add.link).unwrap();
+            let path = PathBuf::from_str(&add.path).unwrap();
             let mut builder = AddVideoRequestBuilder::new(&path, add.title);
             builder.description_opt(add.description);
 

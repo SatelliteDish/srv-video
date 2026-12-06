@@ -92,30 +92,31 @@ impl From<VideoPost> for RssItem {
 impl TryFrom<RssItem> for VideoPost {
     type Error = FeedError;
     fn try_from(value: RssItem) -> Result<Self, Self::Error> {
-        let ext = value.extensions.get("srv").ok_or(FeedError::MissingRequiredField(EXTENSION_PREFIX.into()))?;
-        let comment_url: Option<String> = ext.get("comments")
-            .map(|cm_ext| {
-                cm_ext.get(0)
-                    .map(|e| e.value.clone())
-                    .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":comments"].into()))
-            }).into_iter().collect::<Result<Option<_>,_>>()?;
-        let rating_url: Option<String> = ext.get(&format!("ratings"))
-            .map(|cm_ext| {
-                cm_ext.get(0)
-                    .map(|e| e.value.clone())
-                    .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":ratings"].into()))
-            }).into_iter().collect::<Result<Option<_>,_>>()?;
+        let ext = value.extensions.get(EXTENSION_PREFIX)
+            .ok_or(FeedError::MissingRequiredField(EXTENSION_PREFIX.into()))?;
+
+        let url_attr = |key: &str| -> Option<String> {
+            ext.get(key)
+                .and_then(|v| v.first())
+                .and_then(|e| e.attrs.get("url").cloned())
+        };
+
+        let meta_ext = ext.get("Meta")
+            .and_then(|v| v.first())
+            .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX, ":Meta"].into()))?;
+
+        let src_set = ext.get("sources")
+            .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX, ":sources"].into()))?
+            .iter()
+            .flat_map(|s| s.children.get("source").into_iter().flatten())
+            .map(|src| VideoSource::try_from(src.attrs.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
 
         Ok(VideoPost {
-            meta: ext.get("video").unwrap().get(0).unwrap().clone().try_into().unwrap(),
-            comment_url,
-            rating_url,
-            src_set: ext.get("sources")
-                .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX,":sources"].into()))?
-                .into_iter()
-                .flat_map(|sources| sources.children.get("source").into_iter().flatten())
-                .map(|src| VideoSource::try_from(src.attrs.clone()).unwrap())
-                .collect(),
+            meta: VideoMetadata::try_from(meta_ext.clone())?,
+            comment_url: url_attr("comments"),
+            rating_url: url_attr("ratings"),
+            src_set,
         })
     }
 }

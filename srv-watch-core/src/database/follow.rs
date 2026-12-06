@@ -1,4 +1,4 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use thiserror::Error;
 use const_format::concatcp;
 use srv_core::feed::Feed;
@@ -57,7 +57,29 @@ pub async fn follow(db: &Connection, url: String, feed: Feed) -> Result<Followed
 }
 
 
-pub fn query_following(db: &Connection) -> Result<Vec<FollowedFeed>> {
+pub fn get_followed_feed(db: &Connection, url: &str) -> Result<Option<FollowedFeed>> {
+    ensure_subscription_table(db)?;
+
+    Ok(db.prepare(concatcp![
+            "SELECT url, name, description, pfp, link ",
+            "FROM ",TABLE_NAME,
+            "WHERE url = ?1"
+    ])
+        .map_err(DatabaseError::from)?
+        .query_row([url], |sub| Ok(FollowedFeed {
+            url: sub.get(0)?,
+            feed: crate::feed::FeedState::Stale {
+                name: sub.get(1)?,
+                description: sub.get(2)?,
+                pfp: sub.get(3).ok(),
+                link: sub.get(4)?,
+            }
+        }))
+        .optional()
+        .map_err(DatabaseError::from)?) // Handle query error
+}
+
+pub fn get_all_followed_feeds(db: &Connection) -> Result<Vec<FollowedFeed>> {
     ensure_subscription_table(db)?;
 
     db.prepare(concatcp!["SELECT url, name, description, pfp, link FROM ",TABLE_NAME])

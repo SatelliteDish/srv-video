@@ -1,6 +1,6 @@
 // Generated automatically by iced_lucide at build time.
 // Do not edit manually.
-// b569177db315321e24dce4bae7bc53d0b5c48ff460c90eae0ffaf38a7cfb147c
+// 278bde6a4cefb54917d8ae36a546ff93f1232d266c86db578483196670378652
 use iced::Font;
 use iced::widget::{Text, text};
 
@@ -10,12 +10,19 @@ pub const FONT: &[u8] = include_bytes!("../fonts/lucide.ttf");
 /// Use this to populate an icon-picker widget.
 #[allow(dead_code)]
 pub const ALL_ICONS: &[(&str, &str)] = &[
+    ("eye", "\u{E0BA}"),
     ("minus", "\u{E11C}"),
     ("pause", "\u{E12E}"),
     ("play", "\u{E13C}"),
     ("plus", "\u{E13D}"),
+    ("radio_tower", "\u{E404}"),
+    ("search", "\u{E151}"),
     ("x", "\u{E1B2}"),
 ];
+
+pub fn eye<'a>() -> Text<'a> {
+    icon("\u{E0BA}")
+}
 
 pub fn minus<'a>() -> Text<'a> {
     icon("\u{E11C}")
@@ -31,6 +38,14 @@ pub fn play<'a>() -> Text<'a> {
 
 pub fn plus<'a>() -> Text<'a> {
     icon("\u{E13D}")
+}
+
+pub fn radio_tower<'a>() -> Text<'a> {
+    icon("\u{E404}")
+}
+
+pub fn search<'a>() -> Text<'a> {
+    icon("\u{E151}")
 }
 
 pub fn x<'a>() -> Text<'a> {

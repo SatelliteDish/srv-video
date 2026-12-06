@@ -7,13 +7,10 @@ use std::time::{
 };
 
 use crate::{
-    cache::cache_feed,
-    database::{
+    cache::cache_feed, database::{
         follow::{
-            self,
-            delete_from_following,
-        },
-        get_db_connection
+            self, delete_from_following, get_followed_feed,
+        }, get_db_connection
     },
 };
 
@@ -53,9 +50,24 @@ impl FeedState {
             FeedState::Stale{..} => false,
         }
     }
+
+    pub fn title(&self) -> &str {
+        match self {
+            FeedState::Fresh(feed, _) => feed.title(),
+            FeedState::Stale { name, .. } => name,
+        }
+    }
+
+    pub fn description(&self) -> &str {
+        match self {
+            FeedState::Fresh(feed, _) => feed.description(),
+            FeedState::Stale { description, .. } => description,
+        }
+    }
 }
 
 
+/// Represents a feed that has been followed, which means it can be stale or fresh
 #[derive(Debug, Clone)]
 pub struct FollowedFeed {
     pub url: String,
@@ -154,7 +166,7 @@ pub async fn follow_feed(url: String, feed: Feed) -> FollowedFeed {
 
 pub fn get_following() -> Vec<FollowedFeed> {
     let db = get_db_connection();
-    follow::query_following(&db)
+    follow::get_all_followed_feeds(&db)
         .unwrap()
 }
 
@@ -162,4 +174,15 @@ pub fn unfollow(url: &str) {
     let db = get_db_connection();
     delete_from_following(&db, url).unwrap();
 
+}
+
+pub async fn feed_is_followed(url: &str) -> bool {
+    let db = get_db_connection();
+
+    let res = get_followed_feed(&db, url);
+
+    match res {
+        Ok(opt) => opt.is_some(),
+        Err(_) => false,
+    }
 }

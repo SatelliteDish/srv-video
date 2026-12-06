@@ -4,7 +4,6 @@ use thiserror::Error;
 use rsa::{
     RsaPublicKey,
 };
-use const_format::concatcp;
 
 
 use std::{
@@ -61,7 +60,7 @@ pub struct Feed {
 }
 
 impl Feed {
-    const OWNER_KEY: &str = concatcp![EXTENSION_PREFIX,":Owner"];
+    const OWNER_KEY: &str = "owner";
 
     pub fn new(title: String, owner: RsaPublicKey) -> Self {
         Self {
@@ -134,19 +133,31 @@ impl TryFrom<Channel> for Feed {
     type Error = FeedError;
 
    fn try_from(ch: Channel) -> Result<Self, Self::Error> {
+        let srv_ext = ch.extensions().get(EXTENSION_PREFIX)
+                        .ok_or(
+                            FeedError::MissingRequiredField(EXTENSION_PREFIX.into())
+                        )?;
+        let srv_owners =  srv_ext
+                .get(Self::OWNER_KEY)
+                .ok_or(FeedError::MissingRequiredField(Self::OWNER_KEY.into()))?;
+
+        let srv_owner_ext = srv_owners
+                    .get(0)
+                    .ok_or(
+                        FeedError::MissingRequiredField(Self::OWNER_KEY.into())
+                    )?;
+
+        let srv_owner_key = srv_owner_ext
+                .children
+                .get("RSAKeyValue")
+                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue key".into()))?;
+
+
         Ok(Self {
             title: ch.title.clone(),
-            owner: ch.extensions().get(EXTENSION_PREFIX)
-                .ok_or(FeedError::MissingRequiredField(EXTENSION_PREFIX.into()))?
-                .get(Self::OWNER_KEY)
-                .ok_or(FeedError::MissingRequiredField(Self::OWNER_KEY.into()))?
+            owner: srv_owner_key
                 .get(0)
-                .ok_or(FeedError::MissingRequiredField(Self::OWNER_KEY.into()))?
-                .children
-                .get("srv:RSAKeyValue")
-                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue".into()))?
-                .get(0)
-                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue".into()))
+                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue values".into()))
                 .map(|ext| extension_to_public_key(ext.clone()))??,
             link: ch.link.clone(),
             description: ch.description.clone(),
@@ -174,7 +185,7 @@ impl From<Feed> for Channel {
             items: feed.videos.into_iter().map(|v| v.into()).collect(),
             extensions: BTreeMap::from([
                 (String::from("srv"), BTreeMap::from([
-                    (format!("{EXTENSION_PREFIX}:owner"), vec![
+                    (format!("owner"), vec![
                         Extension {
                             name: format!("{EXTENSION_PREFIX}:owner"),
                             value: None,

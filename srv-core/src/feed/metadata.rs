@@ -7,26 +7,31 @@ use std::collections::{
 };
 use crate::feed::FeedError;
 
-use super::EXTENSION_PREFIX;
 
-pub const METADATA_KEY: &str = concatcp![EXTENSION_PREFIX,":Meta"];
-const TITLE_KEY: &str = concatcp![EXTENSION_PREFIX,":Title"];
-const TAG_KEY: &str = concatcp![EXTENSION_PREFIX,":Tag"];
-const RELATED_KEY: &str = concatcp![EXTENSION_PREFIX,":Related"];
-const THUMBNAIL_KEY: &str = concatcp![EXTENSION_PREFIX,":Thumbnail"];
-const DESCRIPTION_KEY: &str = concatcp![EXTENSION_PREFIX,":Description"];
-const REFERENCE_KEY: &str = concatcp![EXTENSION_PREFIX,":Reference"];
+pub const METADATA_KEY: &str = "Meta";
+const TITLE_KEY: &str = "Title";
+const TAG_KEY: &str = "Tag";
+const RELATED_KEY: &str = "Related";
+const THUMBNAIL_KEY: &str = "Thumbnail";
+const DESCRIPTION_KEY: &str = "Description";
+const REFERENCE_KEY: &str = "Reference";
 
-#[derive(Debug,Clone,Serialize,Deserialize, PartialEq)]
+/// Metadata for a video
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoMetadata {
+    /// The title for the video
     pub title: String,
-    pub thumbnail: Option<String>, // URL to the thumbnail image
-    pub description: Option<String>, // Video description
-    pub tags: Vec<String>, // Tags for the video, like a hashtag
-    // Links to things mentioned in the video. Could be stuff like sponsor links or it could be
-    // things like a list of sources, or attribution for clips used
+    /// URL to the thumbnail image (Optional)
+    pub thumbnail: Option<String>,
+    /// The video's description (Optional)
+    pub description: Option<String>,
+    /// Tags for the video, like a hashtag
+    pub tags: Vec<String>,
+    /// Links to things mentioned in the video. Could be stuff like sponsor links or it could be
+    /// things like a list of sources, or attribution for clips used
     pub references: HashMap<String,Vec<String>>,
-    pub related: Vec<String>, // Used to populate suggested videos
+    /// Links to other videos, used to populate suggested videos
+    pub related: Vec<String>,
 }
 
 impl From<VideoMetadata> for BTreeMap<String,Vec<Extension>> {

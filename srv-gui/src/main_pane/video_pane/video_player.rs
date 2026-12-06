@@ -67,25 +67,19 @@ impl VideoPlayer {
     }
 
     fn pause_button(&self) -> Element<'_, VideoPlayerMessage> {
-        if self.video.paused() {
-            button(
-                icon::play()
-                    .width(Length::Fixed(50.0))
-                    .height(Length::Fixed(50.0))
-            )
-                    .width(Length::Fixed(50.0))
-                    .height(Length::Fixed(50.0))
-                .on_press(VideoPlayerMessage::Play)
-        } else {
-            button(
-                    icon::pause()
-                        .width(Length::Fixed(50.0))
-                        .height(Length::Fixed(50.0))
-                )
-                    .width(Length::Fixed(50.0))
-                    .height(Length::Fixed(50.0))
-                .on_press(VideoPlayerMessage::Pause)
-        }.into()
+        let paused = self.video.paused();
+        let button_icon = if paused { icon::play()} else { icon::pause() };
+        let message = if paused { VideoPlayerMessage::Play } else { VideoPlayerMessage::Pause };
+
+        button(
+            button_icon
+                .width(Length::Fixed(50.0))
+                .height(Length::Fixed(50.0))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+        )
+        .on_press(message)
+        .into()
     }
 
     pub fn update(&mut self, msg: VideoPlayerMessage) {
@@ -102,7 +96,6 @@ impl VideoPlayer {
                 self.video
                     .seek(Duration::from_secs_f64(self.position), false)
                     .expect("Failed to seek");
-                self.unpause();
             },
         }
     }
