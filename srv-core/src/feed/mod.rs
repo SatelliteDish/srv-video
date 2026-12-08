@@ -15,14 +15,18 @@ mod ext;
 mod metadata;
 mod post;
 mod public_key;
+pub mod reference;
 mod source;
 
 pub use metadata::VideoMetadata;
 pub use post::VideoPost;
+pub use reference::VideoRef;
 pub use source::VideoSource;
 
 const OWNER_KEY: &str = "owner";
 const ACCESS_KEY: &str = "access";
+const RELATED_KEY: &str = "related";
+const URL_ATTR: &str = "url";
 const MODE_ATTR: &str = "mode";
 
 /// Who can see a feed and its videos. Hosts enforce it; it's published (as
@@ -98,6 +102,10 @@ pub struct Feed {
     pub image: Option<String>,
     #[serde(default)]
     pub access: Access,
+    /// Other srv feeds the creator recommends, by feed URL. Viewers' recommendations follow
+    /// these links.
+    #[serde(default)]
+    pub related: Vec<String>,
 }
 
 impl Feed {
@@ -110,6 +118,7 @@ impl Feed {
             videos: Vec::new(),
             image: None,
             access: Access::Public,
+            related: Vec::new(),
         }
     }
 
@@ -136,6 +145,7 @@ impl TryFrom<&Channel> for Feed {
             description: ch.description.clone(),
             image: ch.image.as_ref().map(|img| img.url.clone()),
             videos: ch.items.iter().map(VideoPost::try_from).collect::<Result<_, _>>()?,
+            related: ext::all(srv, RELATED_KEY).iter().map(|e| ext::required_attr(e, URL_ATTR)).collect::<Result<_, _>>()?,
             access: match ext::first(srv, ACCESS_KEY) {
                 None => Access::Public,
                 Some(e) => {
@@ -149,7 +159,7 @@ impl TryFrom<&Channel> for Feed {
 
 impl From<Feed> for Channel {
     fn from(feed: Feed) -> Self {
-        let Feed { title, owner, link, description, videos, image, access } = feed;
+        let Feed { title, owner, link, description, videos, image, access, related } = feed;
         let owner = ext::parent(OWNER_KEY, [public_key::to_extension(&owner)]);
         let access = access.members_only().then(|| ext::with_attrs(ACCESS_KEY, [(MODE_ATTR, access.as_str())]));
 
@@ -168,7 +178,11 @@ impl From<Feed> for Channel {
                 EXTENSION_NAMESPACE_URL.to_string(),
             )]),
             items: videos.into_iter().map(Into::into).collect(),
-            extensions: ext::into_extension_map(std::iter::once(owner).chain(access)),
+            extensions: ext::into_extension_map(
+                std::iter::once(owner)
+                    .chain(access)
+                    .chain(related.into_iter().map(|url| ext::with_attrs(RELATED_KEY, [(URL_ATTR, url)]))),
+            ),
             ..Default::default()
         }
     }
@@ -187,6 +201,7 @@ mod tests {
             videos: vec![post::tests::sample(), post::tests::sample()],
             image: Some("https://example.com/pfp.png".into()),
             access: Access::Teaser,
+            related: vec!["https://a.example/feeds/x.xml".into(), "https://b.example/feeds/y.xml".into()],
         }
     }
 

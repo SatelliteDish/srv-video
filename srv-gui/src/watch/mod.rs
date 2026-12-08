@@ -11,15 +11,17 @@ use iced::{
 };
 use srv_core::{
     account::{self, Account},
-    feed::{Feed, VideoPost},
-    watch::{self, FollowedFeed, fetch_feed, follow},
+    feed::{Feed, VideoPost, VideoRef},
+    watch::{self, FollowedFeed, fetch_feed, follow, recommend},
 };
+use std::{sync::Arc, time::Duration};
 
 mod feed_list;
 mod feed_page;
 mod home;
 mod images;
 mod player;
+mod recommendations;
 mod social;
 mod video_page;
 
@@ -34,8 +36,15 @@ pub struct WatchMode {
     images: images::Images,
     /// The active account and a logged-in client per host, for rating and commenting.
     clients: social::Clients,
+    /// Whether "Up next" is expanded.
+    recommendations_open: bool,
+    /// A video to open once its feed loads (from a pasted link, or a members-only suggestion).
+    pending_video: Option<String>,
     error: Option<String>,
 }
+
+/// How often the feeds recommendations draw on are refreshed in the background.
+const WARM_EVERY: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -55,6 +64,13 @@ pub enum Message {
     Share(String),
     Images(images::Message),
     Social(social::Message),
+    Recommendations(recommendations::Message),
+    /// Opens the recommendation at this index.
+    OpenRecommendation(usize),
+    ToggleRecommendations,
+    /// Refresh cached feeds for recommendations.
+    Warm,
+    Warmed,
     /// Handled by the app: opens the account menu.
     NeedAccount,
     DismissError,
@@ -116,6 +132,8 @@ impl WatchMode {
             video: None,
             images: images::Images::default(),
             clients: social::Clients::default(),
+            recommendations_open: true,
+            pending_video: None,
             error: None,
         };
         mode.reload_following();
@@ -146,6 +164,30 @@ impl WatchMode {
         }
     }
 
+    /// Refreshes the cached copies of followed feeds and the feeds they recommend, so
+    /// recommendations come up quickly.
+    pub fn warm(&self) -> Task<Message> {
+        let followed = self.following.iter().map(|f| f.url.clone()).collect();
+        Task::perform(recommend::warm(followed), |()| Message::Warmed)
+    }
+
+    pub fn subscription(&self) -> iced::Subscription<Message> {
+        iced::time::every(WARM_EVERY).map(|_| Message::Warm)
+    }
+
+    /// Starts recommendations for the open video, if its feed is loaded.
+    fn recommend(&mut self) -> Task<Message> {
+        let (Some(video), Some(page)) = (&mut self.video, &self.feed) else { return Task::none() };
+        let Some(feed) = page.feed() else { return Task::none() };
+        let followed = self.following.iter().map(|f| f.url.clone()).collect();
+        // A new order each time a video is opened.
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let recommender = recommend::Recommender::new(&page.url, Arc::new(feed.clone()), &video.post, followed, seed);
+        let (state, task) = recommendations::State::new(recommender, seed);
+        video.recommendations = Some(state);
+        task.map(Message::Recommendations)
+    }
+
     fn is_followed(&self, url: &str) -> bool {
         self.following.iter().any(|f| f.url == url)
     }
@@ -153,6 +195,7 @@ impl WatchMode {
     /// Shows `url`'s page right away (with what's known), then loads it.
     fn open_feed(&mut self, url: String, title: String) -> Task<Message> {
         self.video = None;
+        self.pending_video = None;
         self.feed = Some(feed_page::State::loading(url.clone(), title, self.is_followed(&url)));
         let account = self.clients.account().cloned();
         Task::perform(
@@ -177,6 +220,12 @@ impl WatchMode {
                 }
                 let url = normalize_url(&self.url_input);
                 self.url_input.clear();
+                // A video link (feed#id) opens the feed, then the video.
+                if let Ok(link) = VideoRef::parse(&url) {
+                    let task = self.open_feed(link.feed_url.clone(), link.feed_url);
+                    self.pending_video = Some(link.guid);
+                    return task;
+                }
                 return self.open_feed(url.clone(), url);
             }
             Message::Back => {
@@ -203,7 +252,16 @@ impl WatchMode {
                     self.reload_following();
                 }
                 let urls = self.feed.as_ref().map(|p| p.image_urls()).unwrap_or_default();
-                return self.images.request(urls).map(Message::Images);
+                let images = self.images.request(urls).map(Message::Images);
+                // Open the video this feed was loaded for, if any.
+                let pending = self.pending_video.take().and_then(|guid| {
+                    let feed = self.feed.as_ref()?.feed()?;
+                    feed.videos.iter().find(|v| v.guid.as_deref() == Some(guid.as_str())).cloned()
+                });
+                return match pending {
+                    Some(post) => Task::batch([images, self.update(Message::OpenVideo(Box::new(post)))]),
+                    None => images,
+                };
             }
             Message::Retry => {
                 if let Some(page) = &self.feed {
@@ -237,11 +295,50 @@ impl WatchMode {
                 let owner = self.feed.as_ref().and_then(|p| p.feed()).map(|f| account::fingerprint(&f.owner));
                 // A teaser's videos only play for members.
                 let locked = self.feed.as_ref().is_some_and(|p| !p.member && p.feed().is_some_and(|f| f.access.members_only()));
-                let video = self.video.insert(video_page::State::new(*post, feed_title, owner, locked));
-                if let Some(social) = &mut video.social {
-                    return social.open(&mut self.clients).map(Message::Social);
-                }
+                let feed_url = self.feed.as_ref().map_or_else(String::new, |p| p.url.clone());
+                let video = self.video.insert(video_page::State::new(*post, feed_url, feed_title, owner, locked));
+                let social = match &mut video.social {
+                    Some(social) => social.open(&mut self.clients).map(Message::Social),
+                    None => Task::none(),
+                };
+                return Task::batch([social, self.recommend()]);
             }
+            Message::Recommendations(msg) => {
+                let Some(state) = self.video.as_mut().and_then(|v| v.recommendations.as_mut()) else { return Task::none() };
+                let (task, thumbnails) = state.update(msg);
+                return Task::batch([task.map(Message::Recommendations), self.images.request(thumbnails).map(Message::Images)]);
+            }
+            Message::OpenRecommendation(index) => {
+                let Some(rec) = self.video.as_ref().and_then(|v| v.recommendations.as_ref()).and_then(|r| r.items.get(index)).cloned()
+                else {
+                    return Task::none();
+                };
+                // Members-only feeds need loading for this account (for its access tokens).
+                if rec.feed.access.members_only() {
+                    let task = self.open_feed(rec.feed_url.clone(), rec.feed.title.clone());
+                    self.pending_video = rec.post.guid.clone();
+                    return task;
+                }
+                // Otherwise show it right away, with its feed (from the cache) under it for
+                // Back, and refresh that feed quietly.
+                let mut page = feed_page::State::loading(rec.feed_url.clone(), rec.feed.title.clone(), self.is_followed(&rec.feed_url));
+                page.status = feed_page::Status::Ready(Box::new((*rec.feed).clone()));
+                self.feed = Some(page);
+                self.pending_video = None;
+                let open = self.update(Message::OpenVideo(Box::new(rec.post)));
+                let (url, account) = (rec.feed_url, self.clients.account().cloned());
+                let refresh = Task::perform(
+                    async move {
+                        let result = load_feed(url.clone(), account).await;
+                        (url, result)
+                    },
+                    |(url, result)| Message::FeedLoaded { url, result },
+                );
+                return Task::batch([open, refresh]);
+            }
+            Message::ToggleRecommendations => self.recommendations_open = !self.recommendations_open,
+            Message::Warm => return self.warm(),
+            Message::Warmed => {}
             Message::Social(msg) => {
                 if let Some(social) = self.video.as_mut().and_then(|v| v.social.as_mut()) {
                     return social.update(msg, &mut self.clients).map(Message::Social);
@@ -276,7 +373,7 @@ impl WatchMode {
 
     pub fn content(&self) -> Element<'_, Message> {
         let page = match (&self.video, &self.feed) {
-            (Some(video), _) => video.view(self.clients.account()),
+            (Some(video), _) => video.view(self.clients.account(), &self.images, self.recommendations_open),
             (None, Some(feed)) => feed.view(&self.images),
             (None, None) => home::view(!self.following.is_empty()),
         };

@@ -28,6 +28,7 @@ use std::{fmt, path::PathBuf, time::Duration};
 mod access;
 pub mod connection;
 mod feed;
+mod links;
 mod server;
 mod settings;
 mod upload;

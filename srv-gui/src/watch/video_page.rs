@@ -1,5 +1,5 @@
 //! A video: the player on top; underneath, its details (views, rating, description, tags,
-//! links) and comments.
+//! links), what to watch next, and comments.
 use iced::{
     Alignment::Center,
     Element,
@@ -8,12 +8,13 @@ use iced::{
 };
 use srv_core::{account::Account, feed::VideoPost};
 
-use super::{Message, player::Player, social};
+use super::{Message, images::Images, player::Player, recommendations, social};
 use crate::{icon, ui};
 
 #[derive(Debug)]
 pub struct State {
-    post: VideoPost,
+    pub post: VideoPost,
+    feed_url: String,
     feed_title: String,
     /// The error, if the video couldn't be opened.
     pub player: Result<Player, String>,
@@ -23,25 +24,33 @@ pub struct State {
     pub social: Option<social::State>,
     /// A members-only video the active account can't watch.
     locked: bool,
+    /// What to watch next. Set once the video's feed is known.
+    pub recommendations: Option<recommendations::State>,
 }
 
 impl State {
     /// `owner` is the feed owner's fingerprint. `locked` videos are members-only ones the
     /// active account can't watch: they show why instead of trying to play.
-    pub fn new(post: VideoPost, feed_title: String, owner: Option<String>, locked: bool) -> Self {
+    pub fn new(post: VideoPost, feed_url: String, feed_title: String, owner: Option<String>, locked: bool) -> Self {
         let player = match post.src_set.first() {
             _ if locked => Err("This video is for members of this feed. Choose an account that's on its list.".into()),
             Some(source) => Player::new(&source.url),
             None => Err("This post doesn't include a video".into()),
         };
         let social = if locked { None } else { social::State::new(&post, owner) };
-        Self { post, feed_title, player, shared: false, social, locked }
+        Self { post, feed_url, feed_title, player, shared: false, social, locked, recommendations: None }
     }
 
-    pub fn view<'a>(&'a self, account: Option<&'a Account>) -> Element<'a, Message> {
+    /// `recommendations_open` is whether "Up next" is expanded.
+    pub fn view<'a>(&'a self, account: Option<&'a Account>, images: &'a Images, recommendations_open: bool) -> Element<'a, Message> {
         let share = || {
             let (glyph, label) = if self.shared { (icon::check(), "Link copied") } else { (icon::copy(), "Share") };
-            ui::icon_button(glyph, label, self.post.src_set.first().map(|s| Message::Share(s.url.clone())))
+            // An srv link (feed#id) opens the video in srv; without an id, share the stream.
+            let link = match &self.post.guid {
+                Some(guid) => Some(srv_core::feed::VideoRef::new(&self.feed_url, guid).to_string()),
+                None => self.post.src_set.first().map(|s| s.url.clone()),
+            };
+            ui::icon_button(glyph, label, link.map(Message::Share))
                 .style(button::secondary)
         };
 
@@ -88,8 +97,8 @@ impl State {
         for (title, urls) in references {
             details = details.push(link_list(title, urls));
         }
-        if !meta.related.is_empty() {
-            details = details.push(link_list("Related videos", &meta.related));
+        if let Some(recommendations) = &self.recommendations {
+            details = details.push(recommendations.view(images, recommendations_open));
         }
         if let Some(social) = &self.social {
             details = details.push(social.view(account));

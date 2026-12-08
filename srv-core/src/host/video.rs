@@ -18,7 +18,7 @@ use crate::{
     Error, Result,
     api::{self, social},
     dirs,
-    feed::{Access, VideoMetadata, VideoPost, VideoSource},
+    feed::{Access, VideoMetadata, VideoPost, VideoRef, VideoSource},
     protocol, unix_now,
 };
 
@@ -165,9 +165,7 @@ impl StagedUpload {
     /// Publishes the upload. `thumbnail` is an image file's bytes; to use an image hosted
     /// elsewhere instead, put its URL in `meta.thumbnail` and pass `None`.
     pub fn commit(mut self, host: &Host, mut meta: VideoMetadata, thumbnail: Option<&[u8]>) -> Result<VideoInfo> {
-        if meta.title.trim().is_empty() {
-            return Err(Error::Invalid("a video needs a title".into()));
-        }
+        validate_metadata(&meta)?;
         // Files shorter than SNIFF_LEN are only identified now.
         let media = match self.media {
             Some(media) => media,
@@ -306,10 +304,24 @@ pub fn list(host: &Host, feed: &str) -> Result<Vec<VideoInfo>> {
         .map_err(Into::into)
 }
 
-pub fn update_metadata(host: &Host, id: &str, meta: VideoMetadata) -> Result<VideoInfo> {
+/// Checks what a creator sets on a video: a title, and related videos as srv links.
+fn validate_metadata(meta: &VideoMetadata) -> Result<()> {
     if meta.title.trim().is_empty() {
         return Err(Error::Invalid("a video needs a title".into()));
     }
+    if meta.related.len() > feed_store::MAX_RELATED {
+        return Err(Error::Invalid(format!("a video can list at most {} related videos", feed_store::MAX_RELATED)));
+    }
+    if let Some(bad) = meta.related.iter().find(|r| VideoRef::parse(r).is_err()) {
+        return Err(Error::Invalid(format!(
+            "\"{bad}\" isn't an srv video link (copy one with \"Copy srv link\": feed URL, then #, then the video's id)"
+        )));
+    }
+    Ok(())
+}
+
+pub fn update_metadata(host: &Host, id: &str, meta: VideoMetadata) -> Result<VideoInfo> {
+    validate_metadata(&meta)?;
     let updated = host.db.execute(
         "UPDATE videos SET meta = ?2 WHERE id = ?1",
         params![id, serde_json::to_string(&meta)?],
@@ -554,6 +566,10 @@ mod tests {
         let (host, _dir) = host_with_feeds(&["cats"]);
         let video = upload(&host, "cats", &mp4(100), Some(PNG)).unwrap();
 
+        let linked = VideoMetadata { related: vec!["https://other.example/feeds/b.xml#xyz".into()], ..meta("Linked") };
+        assert_eq!(update_metadata(&host, &video.id, linked).unwrap().meta.related.len(), 1);
+        let youtube = VideoMetadata { related: vec!["https://youtube.com/watch?v=abc".into()], ..meta("Bad") };
+        assert!(matches!(update_metadata(&host, &video.id, youtube), Err(Error::Invalid(_))));
         let updated = update_metadata(&host, &video.id, meta("Renamed")).unwrap();
         assert_eq!(updated.meta.title, "Renamed");
         assert!(update_metadata(&host, &video.id, meta("")).is_err());

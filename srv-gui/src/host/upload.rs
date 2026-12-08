@@ -21,7 +21,12 @@ use std::{
     },
 };
 
-use super::{Ctx, Page, check_image, pick_file, pick_image, videos::split_tags};
+use super::{
+    Ctx, Page, check_image,
+    links::{self, LinkList},
+    pick_file, pick_image,
+    videos::split_tags,
+};
 use crate::{icon, ui};
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
@@ -33,7 +38,7 @@ pub struct State {
     title: String,
     description: text_editor::Content,
     tags: String,
-    related: String,
+    related: LinkList,
     references: Vec<(String, String)>,
     thumbnail: Option<PathBuf>,
     upload: Option<Upload>,
@@ -60,7 +65,7 @@ pub enum Message {
     Title(String),
     Description(text_editor::Action),
     Tags(String),
-    Related(String),
+    Related(links::Message),
     AddReference,
     ReferenceTitle(usize, String),
     ReferenceUrl(usize, String),
@@ -106,7 +111,7 @@ impl State {
             title: self.title.trim().to_string(),
             description: Some(description.trim().to_string()).filter(|d| !d.is_empty()),
             tags: split_tags(&self.tags),
-            related: self.related.split([',', '\n', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect(),
+            related: self.related.links.clone(),
             references,
             thumbnail: None,
         }
@@ -129,7 +134,7 @@ impl State {
             Message::Title(v) => self.title = v,
             Message::Description(action) => self.description.perform(action),
             Message::Tags(v) => self.tags = v,
-            Message::Related(v) => self.related = v,
+            Message::Related(msg) => return self.related.update(msg, links::Kind::Videos).map(|m| wrap(Message::Related(m))),
             Message::AddReference => self.references.push(Default::default()),
             Message::ReferenceTitle(i, v) => {
                 if let Some(r) = self.references.get_mut(i) {
@@ -264,8 +269,12 @@ impl State {
             .push(self.thumbnail_view())
             .push(self.references_view())
             .push(ui::field(
-                "Related videos (URLs, comma-separated)",
-                text_input("https://…", &self.related).on_input(|v| wrap(Message::Related(v))),
+                "Related videos (optional)",
+                column![
+                    ui::subtle("srv videos you recommend with this one (\"Copy srv link\" on any video). They're suggested first."),
+                    self.related.view(links::Kind::Videos).map(|m| wrap(Message::Related(m))),
+                ]
+                .spacing(6),
             ));
 
         let ready = self.file.is_some() && !self.title.trim().is_empty() && ctx.feed.is_some();

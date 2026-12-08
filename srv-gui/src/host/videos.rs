@@ -6,9 +6,12 @@ use iced::{
     Task,
     widget::{button, column, container, row, scrollable, text, text_input},
 };
-use srv_core::{api::videos::VideoInfo, protocol};
+use srv_core::api::videos::VideoInfo;
 
-use super::{Ctx, Page};
+use super::{
+    Ctx, Page,
+    links::{self, LinkList},
+};
 use crate::{icon, ui};
 
 #[derive(Debug, Default)]
@@ -27,6 +30,7 @@ struct Edit {
     title: String,
     description: String,
     tags: String,
+    related: LinkList,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +41,7 @@ pub enum Message {
     EditTitle(String),
     EditDescription(String),
     EditTags(String),
+    EditRelated(links::Message),
     SaveEdit,
     CancelEdit,
     Saved(Result<Box<VideoInfo>, String>),
@@ -99,6 +104,7 @@ impl State {
                         title: v.meta.title.clone(),
                         description: v.meta.description.clone().unwrap_or_default(),
                         tags: v.meta.tags.join(", "),
+                        related: LinkList::new(v.meta.related.clone()),
                     });
                 }
             }
@@ -117,6 +123,11 @@ impl State {
                     e.tags = v;
                 }
             }
+            Message::EditRelated(msg) => {
+                if let Some(e) = &mut self.editing {
+                    return e.related.update(msg, links::Kind::Videos).map(|m| wrap(Message::EditRelated(m)));
+                }
+            }
             Message::CancelEdit => self.editing = None,
             Message::SaveEdit => {
                 let (Some(client), Some(edit)) = (ctx.client.cloned(), self.editing.clone()) else { return Task::none() };
@@ -125,6 +136,7 @@ impl State {
                 meta.title = edit.title.trim().to_string();
                 meta.description = Some(edit.description.trim().to_string()).filter(|d| !d.is_empty());
                 meta.tags = split_tags(&edit.tags);
+                meta.related = edit.related.links.clone();
                 return Task::perform(
                     async move { client.update_video(&edit.id, &meta).await.map(Box::new).map_err(|e| e.to_string()) },
                     |r| wrap(Message::Saved(r)),
@@ -155,9 +167,9 @@ impl State {
                 self.notice = Some(Ok("Deleted".into()));
             }
             Message::Deleted(_, Err(e)) => self.notice = Some(Err(e)),
-            Message::CopyLink(url) => {
-                self.notice = Some(Ok("Link copied".into()));
-                return iced::clipboard::write(url);
+            Message::CopyLink(link) => {
+                self.notice = Some(Ok("srv link copied: use it as a related video, or paste it in watch mode".into()));
+                return iced::clipboard::write(link);
             }
         }
         Task::none()
@@ -187,25 +199,33 @@ impl State {
                 .into();
         }
 
-        let base = ctx.client.map(|c| c.base_url().to_string()).unwrap_or_default();
+        let feed_url = match (ctx.client, ctx.feed) {
+            (Some(client), Some(feed)) => client.public_feed_url(&feed.slug),
+            _ => String::new(),
+        };
         let rows = self.videos.iter().map(|video| match &self.editing {
             Some(edit) if edit.id == video.id => self.edit_view(edit),
-            _ => self.row_view(video, &base),
+            _ => self.row_view(video, &feed_url),
         });
         page.push(scrollable(column(rows).spacing(8))).into()
     }
 
-    fn row_view<'a>(&'a self, video: &'a VideoInfo, base: &str) -> Element<'a, super::Message> {
+    fn row_view<'a>(&'a self, video: &'a VideoInfo, feed_url: &str) -> Element<'a, super::Message> {
         let views = if video.views == 1 { "1 view".to_string() } else { format!("{} views", video.views) };
         let mut info = vec![ui::human_size(video.size), ui::date(video.created_at), views];
         if !video.meta.tags.is_empty() {
             info.push(video.meta.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "));
         }
-        let link = protocol::stream_url(base, &video.id);
+        // The video's srv link: how other videos (and viewers) refer to it.
+        let link = srv_core::feed::VideoRef::new(feed_url, &video.id).to_string();
         let mut content: Element<'a, super::Message> = row![
             ui::glyph(if video.has_thumbnail { icon::image() } else { icon::film() }).size(22).color(ui::GRAY),
             column![text(&video.meta.title).size(16), ui::subtle(info.join("  ·  "))].width(Fill).spacing(2),
-            button(ui::glyph(icon::copy())).style(button::text).on_press(wrap(Message::CopyLink(link))),
+            iced::widget::tooltip(
+                button(ui::glyph(icon::link())).style(button::text).on_press(wrap(Message::CopyLink(link))),
+                container(text("Copy srv link").size(13)).padding(6).style(container::rounded_box),
+                iced::widget::tooltip::Position::Bottom,
+            ),
             button(ui::glyph(icon::pencil())).style(button::text).on_press(wrap(Message::Edit(video.id.clone()))),
             button(ui::glyph(icon::trash())).style(button::text).on_press(wrap(Message::Delete(video.id.clone()))),
         ]
@@ -236,6 +256,7 @@ impl State {
                 ui::field("Title", text_input("", &edit.title).on_input(|v| wrap(Message::EditTitle(v)))),
                 ui::field("Description", text_input("", &edit.description).on_input(|v| wrap(Message::EditDescription(v)))),
                 ui::field("Tags (comma-separated)", text_input("", &edit.tags).on_input(|v| wrap(Message::EditTags(v)))),
+                ui::field("Related videos", edit.related.view(links::Kind::Videos).map(|m| wrap(Message::EditRelated(m)))),
                 row![
                     button(text("Save")).on_press_maybe((!edit.title.trim().is_empty()).then_some(wrap(Message::SaveEdit))),
                     button(text("Cancel")).style(button::secondary).on_press(wrap(Message::CancelEdit)),

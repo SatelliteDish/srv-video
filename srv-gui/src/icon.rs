@@ -1,6 +1,6 @@
 // Generated automatically by iced_lucide at build time.
 // Do not edit manually.
-// a71807090a765620b06f2f5c1db8883f347fba30a8a52fefb1ee1615cc6accb9
+// 262a39ee31b91266c67276e20260fa2f36b0858972e68c3e842008acfed51f04
 use iced::Font;
 use iced::widget::{Text, text};
 
@@ -13,6 +13,8 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("alert", "\u{E193}"),
     ("arrow_left", "\u{E048}"),
     ("check", "\u{E06C}"),
+    ("chevron_down", "\u{E06D}"),
+    ("chevron_right", "\u{E06F}"),
     ("chevrons_up_down", "\u{E211}"),
     ("circle", "\u{E076}"),
     ("copy", "\u{E09E}"),
@@ -22,8 +24,11 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("folder_open", "\u{E247}"),
     ("image", "\u{E0F6}"),
     ("key", "\u{E4A3}"),
+    ("link", "\u{E102}"),
+    ("lock", "\u{E10B}"),
     ("message", "\u{E117}"),
     ("muted", "\u{E1AC}"),
+    ("panel_left", "\u{E12A}"),
     ("pause", "\u{E12E}"),
     ("pencil", "\u{E1F9}"),
     ("play", "\u{E13C}"),
@@ -57,6 +62,14 @@ pub fn arrow_left<'a>() -> Text<'a> {
 
 pub fn check<'a>() -> Text<'a> {
     icon("\u{E06C}")
+}
+
+pub fn chevron_down<'a>() -> Text<'a> {
+    icon("\u{E06D}")
+}
+
+pub fn chevron_right<'a>() -> Text<'a> {
+    icon("\u{E06F}")
 }
 
 pub fn chevrons_up_down<'a>() -> Text<'a> {
@@ -95,12 +108,24 @@ pub fn key<'a>() -> Text<'a> {
     icon("\u{E4A3}")
 }
 
+pub fn link<'a>() -> Text<'a> {
+    icon("\u{E102}")
+}
+
+pub fn lock<'a>() -> Text<'a> {
+    icon("\u{E10B}")
+}
+
 pub fn message<'a>() -> Text<'a> {
     icon("\u{E117}")
 }
 
 pub fn muted<'a>() -> Text<'a> {
     icon("\u{E1AC}")
+}
+
+pub fn panel_left<'a>() -> Text<'a> {
+    icon("\u{E12A}")
 }
 
 pub fn pause<'a>() -> Text<'a> {

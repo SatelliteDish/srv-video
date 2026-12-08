@@ -28,7 +28,7 @@ pub struct StoredFile {
 
 /// Order matters (videos reference feeds). Append-only: databases in use have already run
 /// the earlier entries, so changes go in a new one.
-const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1];
+const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1, feed_store::SCHEMA_V3];
 
 /// A host's config plus an open database: what every host operation needs.
 ///

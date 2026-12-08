@@ -134,6 +134,9 @@ pub struct CreateArgs {
     /// Picture used to represent the feed (Optional)
     #[arg(short, long)]
     image: Option<String>,
+    /// URL of another srv feed to recommend. Repeatable
+    #[arg(long)]
+    related: Vec<String>,
 }
 
 pub fn run(host: &Host, cmd: FeedCommand) -> Result<()> {
@@ -145,6 +148,7 @@ pub fn run(host: &Host, cmd: FeedCommand) -> Result<()> {
                 link: args.link,
                 description: args.description,
                 image: args.image,
+                related: args.related,
             };
             let feed = feed_store::create(host, &args.slug, &owner.public_key(), fields)?;
             println!("Created feed \"{}\" at {}", feed.fields.title, protocol::feed_url(&host.config.public_url, &feed.slug));

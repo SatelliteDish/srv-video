@@ -34,7 +34,15 @@ pub(super) const SCHEMA_V2: &str = "
     ALTER TABLE feeds ADD COLUMN image_mime TEXT;
 ";
 
+/// Feeds the creator recommends, as a JSON array of feed URLs.
+pub(super) const SCHEMA_V3: &str = "
+    ALTER TABLE feeds ADD COLUMN related TEXT NOT NULL DEFAULT '[]';
+";
+
 const IMAGE_DIR: &str = "feed-images";
+
+/// Most related feeds (and related videos per video) a creator can list.
+pub const MAX_RELATED: usize = 50;
 
 const MAX_SLUG_LEN: usize = 64;
 
@@ -46,6 +54,9 @@ pub struct FeedFields {
     pub description: String,
     /// URL of an image hosted elsewhere. An uploaded image ([`set_image`]) takes priority.
     pub image: Option<String>,
+    /// Other srv feeds this one recommends, by feed URL.
+    #[serde(default)]
+    pub related: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +96,12 @@ fn validate_fields(fields: &FeedFields) -> Result<()> {
     if fields.title.trim().is_empty() {
         return Err(Error::Invalid("a feed needs a title".into()));
     }
+    if fields.related.len() > MAX_RELATED {
+        return Err(Error::Invalid(format!("a feed can list at most {MAX_RELATED} related feeds")));
+    }
+    if let Some(bad) = fields.related.iter().find(|url| !crate::feed::reference::is_web_url(url)) {
+        return Err(Error::Invalid(format!("\"{bad}\" isn't a feed URL (related feeds must be srv feeds on the web)")));
+    }
     Ok(())
 }
 
@@ -99,10 +116,10 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
         created_at: unix_now(),
         access: Access::Public,
     };
-    let FeedFields { title, link, description, image } = &info.fields;
+    let FeedFields { title, link, description, image, related } = &info.fields;
     let inserted = host.db.execute(
-        "INSERT INTO feeds (slug, owner, owner_key, title, link, description, image, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (slug) DO NOTHING",
+        "INSERT INTO feeds (slug, owner, owner_key, title, link, description, image, created_at, related)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (slug) DO NOTHING",
         params![
             info.slug,
             info.owner,
@@ -111,7 +128,8 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
             link,
             description,
             image,
-            info.created_at
+            info.created_at,
+            serde_json::to_string(related)?
         ],
     )?;
     if inserted == 0 {
@@ -120,7 +138,8 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
     Ok(info)
 }
 
-const COLUMNS: &str = "slug, owner, title, link, description, image, created_at, image_file IS NOT NULL, access";
+const COLUMNS: &str =
+    "slug, owner, title, link, description, image, created_at, image_file IS NOT NULL, access, related";
 
 fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
     Ok(FeedInfo {
@@ -131,6 +150,8 @@ fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
             link: row.get(3)?,
             description: row.get(4)?,
             image: row.get(5)?,
+            related: serde_json::from_str(&row.get::<_, String>(9)?)
+                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
         },
         created_at: row.get(6)?,
         has_image_file: row.get(7)?,
@@ -167,10 +188,10 @@ fn query(host: &Host, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Fe
 
 pub fn update(host: &Host, slug: &str, fields: FeedFields) -> Result<FeedInfo> {
     validate_fields(&fields)?;
-    let FeedFields { title, link, description, image } = &fields;
+    let FeedFields { title, link, description, image, related } = &fields;
     let updated = host.db.execute(
-        "UPDATE feeds SET title = ?2, link = ?3, description = ?4, image = ?5 WHERE slug = ?1",
-        params![slug, title, link, description, image],
+        "UPDATE feeds SET title = ?2, link = ?3, description = ?4, image = ?5, related = ?6 WHERE slug = ?1",
+        params![slug, title, link, description, image, serde_json::to_string(related)?],
     )?;
     if updated == 0 {
         return Err(Error::NotFound(format!("feed \"{slug}\"")));
@@ -259,12 +280,12 @@ pub fn render_for(host: &Host, slug: &str, access_token: Option<&str>) -> Result
         .query_row(
             &format!("SELECT {COLUMNS}, owner_key FROM feeds WHERE slug = ?1"),
             [slug],
-            |row| Ok((from_row(row)?, row.get::<_, String>(9)?)),
+            |row| Ok((from_row(row)?, row.get::<_, String>(10)?)),
         )
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("feed \"{slug}\"")))?;
 
-    let FeedFields { title, link, description, image } = info.fields;
+    let FeedFields { title, link, description, image, related } = info.fields;
     let token = access_token.filter(|_| info.access.members_only());
     let image = if info.has_image_file {
         Some(with_token(protocol::feed_image_url(&host.config.public_url, slug), token.filter(|_| info.access == Access::Private)))
@@ -277,6 +298,7 @@ pub fn render_for(host: &Host, slug: &str, access_token: Option<&str>) -> Result
         description,
         image,
         access: info.access,
+        related,
         owner: account::public_key_from_pem(&owner_key)?,
         videos: video::posts(host, slug, info.access, token)?,
     })
@@ -317,6 +339,10 @@ pub(crate) mod tests {
         let owned: Vec<_> = list_owned(&host, &bob.fingerprint()).unwrap().into_iter().map(|f| f.slug).collect();
         assert_eq!(owned, ["b"]);
 
+        let related = FeedFields { related: vec!["https://other.example/feeds/b.xml".into()], ..fields("A2") };
+        assert_eq!(update(&host, "a", related).unwrap().fields.related, ["https://other.example/feeds/b.xml"]);
+        let youtube = FeedFields { related: vec!["youtube.com/@someone".into()], ..fields("A2") };
+        assert!(matches!(update(&host, "a", youtube), Err(Error::Invalid(_))));
         let updated = update(&host, "a", fields("A2")).unwrap();
         assert_eq!(updated.fields.title, "A2");
         assert!(matches!(update(&host, "nope", fields("x")), Err(Error::NotFound(_))));

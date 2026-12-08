@@ -12,6 +12,7 @@ use crate::{AppMode, icon, ui};
 pub enum TopBarAction {
     Close,
     ChangeAppMode(AppMode),
+    ToggleSidebar,
 }
 
 #[derive(Debug)]
@@ -22,13 +23,20 @@ impl TopBar {
         Self
     }
 
-    pub fn view(&self, mode: &AppMode) -> Element<'_, TopBarAction> {
+    pub fn view(&self, mode: &AppMode, sidebar_open: bool) -> Element<'_, TopBarAction> {
         let (mode_label, switch_hint) = match mode {
             AppMode::Watch => ("Watching", "Switch to host mode"),
             AppMode::Host => ("Hosting", "Switch to watch mode"),
         };
         container(
             row![
+                tooltip(
+                    button(ui::glyph(icon::panel_left()).size(20)).style(button::text).on_press(TopBarAction::ToggleSidebar),
+                    container(text(if sidebar_open { "Hide the sidebar" } else { "Show the sidebar" }).size(13))
+                        .padding(6)
+                        .style(container::rounded_box),
+                    tooltip::Position::Right,
+                ),
                 tooltip(
                     self.mode_button(mode),
                     container(text(switch_hint).size(13)).padding(6).style(container::rounded_box),

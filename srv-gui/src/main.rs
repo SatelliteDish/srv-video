@@ -32,6 +32,7 @@ struct App {
     host: host::HostMode,
     /// Set while asking whether to quit during an upload.
     confirm_close: Option<window::Id>,
+    sidebar_open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -63,14 +64,20 @@ impl App {
             watch: watch::WatchMode::new(),
             host: host::HostMode::new(),
             confirm_close: None,
+            sidebar_open: true,
         };
-        (app, account::load().map(Message::Account))
+        let warm = app.watch.warm().map(Message::Watch);
+        (app, Task::batch([account::load().map(Message::Account), warm]))
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::TopBar(TopBarAction::Close) => {
                 window::latest().and_then(|id| Task::done(Message::CloseRequested(id)))
+            }
+            Message::TopBar(TopBarAction::ToggleSidebar) => {
+                self.sidebar_open = !self.sidebar_open;
+                Task::none()
             }
             Message::TopBar(TopBarAction::ChangeAppMode(mode)) => {
                 self.mode = mode;
@@ -123,6 +130,7 @@ impl App {
         Subscription::batch([
             window::close_requests().map(Message::CloseRequested),
             self.host.subscription(self.mode == AppMode::Host).map(Message::Host),
+            self.watch.subscription().map(Message::Watch),
         ])
     }
 
@@ -171,6 +179,7 @@ impl App {
         }
         main = main.push(content);
 
-        column![self.top_bar.view(&self.mode).map(Message::TopBar), row![sidebar, main].height(Fill)].into()
+        let body = if self.sidebar_open { row![sidebar, main] } else { row![main] };
+        column![self.top_bar.view(&self.mode, self.sidebar_open).map(Message::TopBar), body.height(Fill)].into()
     }
 }

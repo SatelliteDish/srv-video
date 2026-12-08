@@ -11,6 +11,7 @@ use crate::{
 
 pub mod fetch;
 pub mod follow;
+pub mod recommend;
 
 pub use fetch::fetch_feed;
 pub use follow::{FeedState, FeedSummary, FollowedFeed};

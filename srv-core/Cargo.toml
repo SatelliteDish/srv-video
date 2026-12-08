@@ -8,7 +8,7 @@ default = []
 # Everything a host needs: its feed store, video DB, and config.
 host = ["dep:figment", "dep:nanoid"]
 # Everything a viewer needs: fetching feeds, the follow DB, and the feed cache.
-watch = ["dep:reqwest", "dep:blake3"]
+watch = ["dep:reqwest", "dep:blake3", "dep:futures-util"]
 # Managing a host over its API (local or remote), and starting/stopping a local daemon.
 client = [
   "host",

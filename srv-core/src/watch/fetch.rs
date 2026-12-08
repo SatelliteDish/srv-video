@@ -1,6 +1,6 @@
 //! Fetching feeds over HTTP, with an on-disk cache of the last good copy of each.
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::OnceLock, time::Duration};
 
 use crate::{
     Error, Result, unix_now,
@@ -9,10 +9,21 @@ use crate::{
     protocol::MAX_IMAGE_BYTES,
 };
 
+/// Feeds come from anywhere, so a host that hangs mustn't hold anything up for long.
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+fn http() -> &'static reqwest::Client {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(|| reqwest::Client::builder().timeout(TIMEOUT).build().expect("default TLS backend loads"))
+}
+
 /// Fetches and parses the feed at `url`, updating the cache on success. A members-only feed
 /// fails with `Unauthorized` (sign in and fetch it with `ApiClient::fetch_feed`).
 pub async fn fetch_feed(url: &str) -> Result<Feed> {
-    let response = reqwest::get(url).await?;
+    if !crate::feed::reference::is_web_url(url) {
+        return Err(Error::Invalid(format!("not a web URL: {url}")));
+    }
+    let response = http().get(url).send().await?;
     match response.status().as_u16() {
         401 => return Err(Error::Unauthorized("this feed is for members".into())),
         403 => return Err(Error::Forbidden("this feed isn't available to you".into())),
@@ -31,7 +42,7 @@ pub async fn fetch_image(url: &str) -> Result<Vec<u8>> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(Error::Invalid(format!("not a web URL: {url}")));
     }
-    let mut response = reqwest::get(url).await?.error_for_status()?;
+    let mut response = http().get(url).send().await?.error_for_status()?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {

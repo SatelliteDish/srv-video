@@ -9,7 +9,11 @@ use iced::{
 use srv_core::api::feeds::{FeedFields, FeedInfo};
 use std::path::PathBuf;
 
-use super::{Ctx, check_image, pick_image};
+use super::{
+    Ctx, check_image,
+    links::{self, LinkList},
+    pick_image,
+};
 use crate::{icon, ui};
 
 #[derive(Debug, Default)]
@@ -30,6 +34,7 @@ pub struct State {
     has_uploaded: bool,
     /// ...and whether to delete it on save.
     remove_uploaded: bool,
+    related: LinkList,
     busy: bool,
     confirm_delete: bool,
     notice: Option<Result<String, String>>,
@@ -52,6 +57,7 @@ pub enum Message {
     ConfirmDelete(bool),
     Deleted(Result<(), String>),
     CopyUrl(String),
+    Related(links::Message),
 }
 
 fn wrap(msg: Message) -> super::Message {
@@ -84,7 +90,7 @@ impl State {
         if self.editing.as_deref() == Some(feed.slug.as_str()) && self.busy {
             return;
         }
-        let FeedFields { title, link, description, image } = feed.fields.clone();
+        let FeedFields { title, link, description, image, related } = feed.fields.clone();
         *self = Self {
             editing: Some(feed.slug.clone()),
             slug: feed.slug.clone(),
@@ -93,6 +99,7 @@ impl State {
             description,
             image: image.unwrap_or_default(),
             has_uploaded: feed.has_image_file,
+            related: LinkList::new(related),
             ..Self::default()
         };
     }
@@ -103,6 +110,7 @@ impl State {
             link: self.link.trim().to_string(),
             description: self.description.trim().to_string(),
             image: Some(self.image.trim().to_string()).filter(|s| !s.is_empty()),
+            related: self.related.links.clone(),
         }
     }
 
@@ -197,6 +205,7 @@ impl State {
                 self.notice = Some(Ok("Feed URL copied".into()));
                 return iced::clipboard::write(url);
             }
+            Message::Related(msg) => return self.related.update(msg, links::Kind::Feeds).map(|m| wrap(Message::Related(m))),
         }
         Task::none()
     }
@@ -231,7 +240,15 @@ impl State {
         page = page
             .push(ui::field("Description", input("What's this feed about?", &self.description, Message::Description)))
             .push(ui::field("Website (optional)", input("https://…", &self.link, Message::Link)))
-            .push(ui::field("Image (optional)", self.image_view()));
+            .push(ui::field("Image (optional)", self.image_view()))
+            .push(ui::field(
+                "Related feeds (optional)",
+                column![
+                    ui::subtle("Other srv feeds you recommend. Viewers' suggestions follow these links."),
+                    self.related.view(links::Kind::Feeds).map(|m| wrap(Message::Related(m))),
+                ]
+                .spacing(6),
+            ));
 
         let can_submit = !self.busy && !self.title.trim().is_empty() && !self.slug.trim().is_empty();
         let mut actions = row![button(text(if creating { "Create feed" } else { "Save" })).on_press_maybe(can_submit.then_some(wrap(Message::Submit)))].spacing(8);

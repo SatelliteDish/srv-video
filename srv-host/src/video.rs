@@ -40,7 +40,7 @@ pub struct AddArgs {
     /// A link mentioned in the video, as TITLE=URL. Repeatable
     #[arg(long = "reference", value_parser = parse_reference)]
     references: Vec<(String, String)>,
-    /// URL of a related video. Repeatable
+    /// An srv link to a related video (feed URL#video id). Repeatable
     #[arg(long)]
     related: Vec<String>,
 }

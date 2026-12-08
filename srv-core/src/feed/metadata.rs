@@ -27,7 +27,8 @@ pub struct VideoMetadata {
     /// Links to things mentioned in the video. Could be stuff like sponsor links or it could be
     /// things like a list of sources, or attribution for clips used
     pub references: HashMap<String, Vec<String>>,
-    /// Links to other videos, used to populate suggested videos
+    /// Other srv videos the creator recommends, as [`VideoRef`](super::VideoRef) links
+    /// (`<feed URL>#<guid>`). Viewers' recommendations start from these.
     pub related: Vec<String>,
 }
 
