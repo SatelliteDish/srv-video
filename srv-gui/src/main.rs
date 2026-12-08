@@ -1,130 +1,179 @@
+//! srv's desktop app. The upper-left button switches between watch mode (feeds you follow)
+//! and host mode (running a host and publishing to it). Both modes keep their state while
+//! the other is shown, so an upload carries on while you watch.
 use iced::{
-    Element, Task, Theme,
-    widget::{column, row},
+    Alignment::Center,
+    Element,
+    Length::{Fill, Fixed},
+    Subscription, Task, Theme,
+    futures::channel::oneshot,
+    widget::{button, column, container, row, scrollable, text},
+    window,
 };
-use srv_core::{
-    feed::Feed,
-    watch::{self, FollowedFeed, fetch_feed, follow},
-};
+use srv_core::account::Account;
 
-mod feed_list;
+mod account;
+mod host;
 mod icon;
-mod main_pane;
 mod top_bar;
+mod ui;
+mod watch;
 
-use feed_list::{FeedList, FeedListMessage};
-use main_pane::{MainPane, MainPaneMessage};
 use top_bar::{TopBar, TopBarAction};
 
-#[derive(Debug, Clone)]
-enum AppMode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppMode {
     Watch,
     Host,
 }
 
-#[derive(Debug)]
-struct SrvState {
+struct App {
     top_bar: TopBar,
-    app_mode: AppMode,
-    feed_list: FeedList,
-    following: Vec<FollowedFeed>,
-    main_pane: MainPane,
-}
-
-impl SrvState {
-    fn new() -> Self {
-        let following = watch::open_db()
-            .and_then(|db| follow::list(&db))
-            .unwrap_or_else(|e| {
-                eprintln!("Could not load followed feeds: {e}");
-                Vec::new()
-            });
-
-        Self {
-            top_bar: TopBar::new(),
-            app_mode: AppMode::Watch,
-            feed_list: FeedList::default(),
-            following,
-            main_pane: MainPane::new(),
-        }
-    }
+    mode: AppMode,
+    account: account::AccountState,
+    watch: watch::WatchMode,
+    host: host::HostMode,
+    /// Set while asking whether to quit during an upload.
+    confirm_close: Option<window::Id>,
 }
 
 #[derive(Debug, Clone)]
 enum Message {
     TopBar(TopBarAction),
-    FeedList(FeedListMessage),
-    MainPane(MainPaneMessage),
-    // TODO: show errors in the UI instead of only logging them.
-    Failed(String),
+    Watch(watch::Message),
+    Host(host::Message),
+    Account(account::Message),
+    AccountLoaded(Result<Account, String>),
+    CloseRequested(window::Id),
+    CloseAnswered(bool),
 }
 
 fn main() -> iced::Result {
-    iced::application(SrvState::new, update, view)
+    iced::application(App::new, App::update, App::view)
+        .subscription(App::subscription)
+        .exit_on_close_request(false)
         .theme(Theme::Dracula)
-        .title("SrvGui")
+        .title("srv")
         .font(icon::FONT)
         .run()
 }
 
-fn view(state: &SrvState) -> Element<'_, Message> {
-    column![
-        state.top_bar.view(&state.app_mode).map(Message::TopBar),
-        row![
-            state.feed_list.view(&state.following).map(Message::FeedList),
-            state.main_pane.view().map(Message::MainPane),
-        ],
-    ]
-    .into()
+/// Loads (or on first run, generates) the account off the UI thread: key generation takes
+/// a moment.
+async fn load_account() -> Result<Account, String> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(Account::load_or_create().map_err(|e| e.to_string()));
+    });
+    rx.await.unwrap_or_else(|_| Err("account loading stopped unexpectedly".into()))
 }
 
-/// Fetches a feed and whether it's followed, for the feed pane.
-async fn open_feed(mut feed: FollowedFeed) -> Result<(Feed, bool), String> {
-    feed.refresh().await.cloned().map(|f| (f, true)).map_err(|e| e.to_string())
-}
-
-async fn search(url: String) -> Result<(Feed, bool), String> {
-    let feed = fetch_feed(&url).await.map_err(|e| e.to_string())?;
-    let followed = watch::open_db()
-        .and_then(|db| follow::is_followed(&db, &url))
-        .unwrap_or(false);
-    Ok((feed, followed))
-}
-
-fn show_feed(result: Result<(Feed, bool), String>) -> Message {
-    match result {
-        Ok((feed, followed)) => Message::MainPane(MainPaneMessage::ShowFeed(feed, followed)),
-        Err(e) => Message::Failed(e),
+impl App {
+    fn new() -> (Self, Task<Message>) {
+        let app = Self {
+            top_bar: TopBar::new(),
+            mode: AppMode::Watch,
+            account: account::AccountState::default(),
+            watch: watch::WatchMode::new(),
+            host: host::HostMode::new(),
+            confirm_close: None,
+        };
+        (app, Task::perform(load_account(), Message::AccountLoaded))
     }
-}
 
-fn update(state: &mut SrvState, msg: Message) -> Task<Message> {
-    match msg {
-        Message::TopBar(msg) => handle_top_bar(state, msg),
-        Message::FeedList(msg) => {
-            let FeedListMessage::Select(feed) = &msg;
-            let task = Task::perform(open_feed(feed.clone()), show_feed);
-            state.feed_list.update(msg);
-            task
-        }
-        Message::MainPane(MainPaneMessage::Search(url)) => Task::perform(search(url), show_feed),
-        Message::MainPane(msg) => {
-            state.main_pane.update(msg);
-            Task::none()
-        }
-        Message::Failed(e) => {
-            eprintln!("{e}");
-            Task::none()
+    fn update(&mut self, msg: Message) -> Task<Message> {
+        match msg {
+            Message::TopBar(TopBarAction::Close) => {
+                window::latest().and_then(|id| Task::done(Message::CloseRequested(id)))
+            }
+            Message::TopBar(TopBarAction::ChangeAppMode(mode)) => {
+                self.mode = mode;
+                self.account.page_open = false;
+                if mode == AppMode::Host {
+                    return Task::done(Message::Host(host::Message::Tick));
+                }
+                Task::none()
+            }
+            Message::Watch(msg) => self.watch.update(msg).map(Message::Watch),
+            Message::Host(msg) => self.host.update(msg).map(Message::Host),
+            Message::Account(msg) => self.account.update(msg).map(Message::Account),
+            Message::AccountLoaded(Ok(account)) => {
+                self.account.set(account.clone());
+                self.host.set_account(account).map(Message::Host)
+            }
+            Message::AccountLoaded(Err(e)) => {
+                self.watch.update(watch::Message::Failed(format!("Could not load your account: {e}"))).map(Message::Watch)
+            }
+            Message::CloseRequested(id) => {
+                if self.host.is_uploading() {
+                    self.confirm_close = Some(id);
+                    Task::none()
+                } else {
+                    window::close(id)
+                }
+            }
+            Message::CloseAnswered(quit) => match self.confirm_close.take() {
+                Some(id) if quit => {
+                    self.host.cancel_upload();
+                    window::close(id)
+                }
+                _ => Task::none(),
+            },
         }
     }
-}
 
-fn handle_top_bar(state: &mut SrvState, action: TopBarAction) -> Task<Message> {
-    match action {
-        TopBarAction::Close => iced::window::latest().and_then(iced::window::close),
-        TopBarAction::ChangeAppMode(mode) => {
-            state.app_mode = mode;
-            Task::none()
+    fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            window::close_requests().map(Message::CloseRequested),
+            self.host.subscription(self.mode == AppMode::Host).map(Message::Host),
+        ])
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        let mode_sidebar = match self.mode {
+            AppMode::Watch => self.watch.sidebar().map(Message::Watch),
+            AppMode::Host => self.host.sidebar().map(Message::Host),
+        };
+        let sidebar = container(
+            column![
+                scrollable(mode_sidebar).height(Fill),
+                self.account.panel().map(Message::Account),
+            ]
+            .spacing(ui::SPACING),
+        )
+        .width(Fixed(ui::SIDEBAR_WIDTH))
+        .height(Fill)
+        .padding(10)
+        .style(container::bordered_box);
+
+        let content = if self.account.page_open {
+            self.account.page().map(Message::Account)
+        } else {
+            match self.mode {
+                AppMode::Watch => self.watch.content().map(Message::Watch),
+                AppMode::Host => self.host.content().map(Message::Host),
+            }
+        };
+
+        let mut main = column![].height(Fill).width(Fill);
+        if self.confirm_close.is_some() {
+            main = main.push(
+                container(
+                    row![
+                        ui::glyph(icon::alert()).color(ui::AMBER),
+                        text("A video is still uploading. Quit and cancel the upload?").width(Fill),
+                        button(text("Quit")).style(button::danger).on_press(Message::CloseAnswered(true)),
+                        button(text("Keep uploading")).on_press(Message::CloseAnswered(false)),
+                    ]
+                    .spacing(10)
+                    .align_y(Center),
+                )
+                .padding(10)
+                .style(container::bordered_box),
+            );
         }
+        main = main.push(content);
+
+        column![self.top_bar.view(&self.mode).map(Message::TopBar), row![sidebar, main].height(Fill)].into()
     }
 }

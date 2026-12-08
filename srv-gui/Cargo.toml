@@ -7,8 +7,11 @@ edition.workspace = true
 iced_lucide = "0.1.0"
 
 [dependencies]
-srv-core = { workspace = true, features = ["host", "watch"] }
+srv-core = { workspace = true, features = ["client", "watch"] }
 
-iced = { version = "0.14.0", features = ["tokio"] }
+iced = { version = "0.14.0", features = ["tokio", "image"] }
 iced_video_player = "0.6.0"
+rfd = "0.18"
+serde.workspace = true
+serde_json.workspace = true
 url = "2.5.8"
