@@ -1,6 +1,6 @@
 // Generated automatically by iced_lucide at build time.
 // Do not edit manually.
-// f562fddcdd033da07d416a54efd3e0d8138d706dd565e6171f27e9913dc4cd3e
+// e83790d280e01e4c9d4c5f4bb2aca6e99afa4382e30885f41bc833982f1538b5
 use iced::Font;
 use iced::widget::{Text, text};
 
@@ -35,7 +35,6 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("square", "\u{E167}"),
     ("trash", "\u{E18E}"),
     ("upload", "\u{E19E}"),
-    ("user", "\u{E19F}"),
     ("volume", "\u{E1AB}"),
     ("x", "\u{E1B2}"),
 ];
@@ -138,10 +137,6 @@ pub fn trash<'a>() -> Text<'a> {
 
 pub fn upload<'a>() -> Text<'a> {
     icon("\u{E19E}")
-}
-
-pub fn user<'a>() -> Text<'a> {
-    icon("\u{E19F}")
 }
 
 pub fn volume<'a>() -> Text<'a> {

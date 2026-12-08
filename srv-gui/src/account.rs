@@ -84,7 +84,6 @@ impl AccountState {
         };
         container(
             row![
-                ui::fixed_square(ui::glyph(icon::user()).size(20), 36.0),
                 column![text(name).size(14), ui::subtle(id)].width(Fill),
                 button(ui::glyph(icon::settings()))
                     .style(button::text)
@@ -100,7 +99,7 @@ impl AccountState {
 
     pub fn page(&self) -> Element<'_, Message> {
         let Some(account) = &self.account else {
-            return ui::empty_state(icon::user(), "Loading your account…", None);
+            return ui::empty_state(icon::rotate_cw(), "Loading your account…", None);
         };
         let fingerprint = account.fingerprint();
         let public_key = account::public_key_to_pem(&account.public_key());

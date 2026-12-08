@@ -2,7 +2,7 @@
 use iced::{
     Alignment::Center,
     Color, Element,
-    Length::{Fill, Fixed},
+    Length::Fill,
     widget::{Text, button, column, container, row, space, text},
 };
 
@@ -94,10 +94,6 @@ pub fn field<'a, M: 'a>(label: &'a str, input: impl Into<Element<'a, M>>) -> Ele
 
 pub fn icon_button<'a, M: Clone + 'a>(icon: Text<'a>, label: &'a str, on_press: Option<M>) -> button::Button<'a, M> {
     button(row![glyph(icon), text(label)].spacing(8).align_y(Center)).on_press_maybe(on_press)
-}
-
-pub fn fixed_square<'a, M: 'a>(content: impl Into<Element<'a, M>>, size: f32) -> Element<'a, M> {
-    container(content).width(Fixed(size)).height(Fixed(size)).center(Fixed(size)).into()
 }
 
 /// Opens a link from a feed in the default browser or player. Feeds are untrusted, so only

@@ -394,7 +394,7 @@ impl HostMode {
             return None;
         }
         if self.shared.account.is_none() {
-            return Some(ui::empty_state(icon::user(), "Loading your account…", None));
+            return Some(ui::empty_state(icon::rotate_cw(), "Loading your account…", None));
         }
         if !self.shared.server.is_running() {
             let message = if self.shared.connection.is_local() {
