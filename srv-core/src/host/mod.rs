@@ -1,8 +1,11 @@
-//! Everything a host needs: its config, the feed it publishes, and the videos it serves.
+//! Everything a host needs: its config, the feeds it publishes, and the videos it serves.
 //!
-//! Each domain lives in one file with its schema, queries and public API together. To add a
-//! domain (comments, whitelists, ...), add a file and append its schema to [`MIGRATIONS`].
+//! The database is the source of truth; feed XML is rendered from it on request
+//! ([`feed_store::render`]). Each domain lives in one file with its schema, queries and public
+//! API together. To add a domain (comments, whitelists, ...), add a file and append its schema
+//! to [`MIGRATIONS`].
 use rusqlite::Connection;
+use std::path::{Path, PathBuf};
 
 use crate::{Result, db};
 
@@ -12,14 +15,40 @@ pub mod video;
 
 pub use config::HostConfig;
 
-/// Append-only: never edit or reorder a shipped entry, add a new one.
-const MIGRATIONS: &[&str] = &[video::SCHEMA_V1];
+/// Order matters (videos reference feeds). Append-only once srv is released; until then,
+/// entries are edited in place and local databases are thrown away.
+const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1];
 
-pub fn open_db(config: &HostConfig) -> Result<Connection> {
-    db::open(&config.data_dir()?, MIGRATIONS)
+/// A host's config plus an open database: what every host operation needs.
+///
+/// Cheap to open, so the daemon opens one per request. Not `Sync`, like the connection inside.
+pub struct Host {
+    pub config: HostConfig,
+    pub db: Connection,
+    data_dir: PathBuf,
 }
 
-#[cfg(test)]
-fn test_db() -> Connection {
-    db::open_in_memory(MIGRATIONS).expect("migrations apply to an empty database")
+impl Host {
+    pub fn open(config: HostConfig) -> Result<Self> {
+        let data_dir = config.data_dir()?;
+        let db = db::open(&data_dir, MIGRATIONS)?;
+        Ok(Self { config, db, data_dir })
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// A host in a temp dir with an in-memory database. Keep the `TempDir` alive.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> (Self, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = HostConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            public_url: "https://host.example".into(),
+            ..Default::default()
+        };
+        let db = db::open_in_memory(MIGRATIONS).unwrap();
+        (Self { config, db, data_dir: dir.path().to_path_buf() }, dir)
+    }
 }

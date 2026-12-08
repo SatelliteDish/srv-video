@@ -2,9 +2,8 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
-use super::unix_now;
 use crate::{
-    Result,
+    Result, unix_now,
     dirs::{self, Role},
     feed::Feed,
 };

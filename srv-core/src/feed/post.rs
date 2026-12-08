@@ -1,4 +1,4 @@
-use rss::Item;
+use rss::{Guid, Item};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -15,6 +15,9 @@ const URL_ATTR: &str = "url";
 /// One video in a feed. Serialized as an RSS `<item>` carrying srv extensions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoPost {
+    /// Stable id for this post within its feed, as RSS `<guid isPermaLink="false">`. Hosts set
+    /// it to the video id; clients use it to tell posts apart.
+    pub guid: Option<String>,
     pub meta: VideoMetadata,
     pub comment_url: Option<String>,
     pub rating_url: Option<String>,
@@ -23,7 +26,7 @@ pub struct VideoPost {
 
 impl From<VideoPost> for Item {
     fn from(post: VideoPost) -> Self {
-        let VideoPost { meta, comment_url, rating_url, src_set } = post;
+        let VideoPost { guid, meta, comment_url, rating_url, src_set } = post;
         let (title, description) = (meta.title.clone(), meta.description.clone());
 
         let srv = std::iter::once(meta.into())
@@ -32,6 +35,7 @@ impl From<VideoPost> for Item {
             .chain([ext::parent(SOURCES_KEY, src_set.into_iter().map(Into::into))]);
 
         Item {
+            guid: guid.map(|value| Guid { value, permalink: false }),
             title: Some(title),
             description,
             extensions: ext::into_extension_map(srv),
@@ -53,6 +57,7 @@ impl TryFrom<&Item> for VideoPost {
             .collect::<Result<_, _>>()?;
 
         Ok(VideoPost {
+            guid: item.guid.as_ref().map(|g| g.value.clone()),
             meta: VideoMetadata::try_from(ext::require(srv, METADATA_KEY)?)?,
             comment_url: url_of(COMMENTS_KEY)?,
             rating_url: url_of(RATINGS_KEY)?,
@@ -68,6 +73,7 @@ pub(super) mod tests {
 
     pub fn sample() -> VideoPost {
         VideoPost {
+            guid: Some("abc".into()),
             meta: metadata::tests::sample(),
             comment_url: Some("https://example.com/comments/abc".into()),
             rating_url: Some("https://example.com/ratings/abc".into()),
@@ -77,7 +83,8 @@ pub(super) mod tests {
 
     #[test]
     fn round_trips() {
-        for post in [sample(), VideoPost { comment_url: None, rating_url: None, ..sample() }] {
+        let bare = VideoPost { guid: None, comment_url: None, rating_url: None, ..sample() };
+        for post in [sample(), bare] {
             let item: Item = post.clone().into();
             assert_eq!(post, VideoPost::try_from(&item).unwrap());
         }
@@ -88,5 +95,7 @@ pub(super) mod tests {
         let item: Item = sample().into();
         assert_eq!(item.title.as_deref(), Some("Test"));
         assert_eq!(item.description.as_deref(), Some("Description"));
+        let guid = item.guid.unwrap();
+        assert_eq!((guid.value.as_str(), guid.permalink), ("abc", false));
     }
 }

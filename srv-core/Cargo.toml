@@ -11,13 +11,16 @@ host = ["dep:figment", "dep:nanoid"]
 watch = ["dep:reqwest", "dep:blake3"]
 
 [dependencies]
+base64 = "0.22"
 directories = "6.0.0"
 rand = "0.8"
 rsa = { version = "0.9", features = ["pem", "serde"] }
 rss.workspace = true
-rusqlite = { version = "0.39.0", features = ["bundled"] }
+# fallible_uint: store u64 (sizes, timestamps), erroring only above i64::MAX.
+rusqlite = { version = "0.39.0", features = ["bundled", "fallible_uint"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 thiserror = "2.0.18"
 
 # host
@@ -30,3 +33,4 @@ reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
 figment = { version = "0.10", features = ["json", "env", "test"] }
+tempfile = "3"

@@ -3,7 +3,6 @@
 //! Each domain lives in one file with its schema, queries and public API together. To add a
 //! domain (watch history, ratings, ...), add a file and append its schema to [`MIGRATIONS`].
 use rusqlite::Connection;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     Result, db,
@@ -26,8 +25,4 @@ pub fn open_db() -> Result<Connection> {
 #[cfg(test)]
 fn test_db() -> Connection {
     db::open_in_memory(MIGRATIONS).expect("migrations apply to an empty database")
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

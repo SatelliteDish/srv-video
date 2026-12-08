@@ -1,25 +1,34 @@
-use actix_web::{App, HttpResponse, HttpServer, Result, error, web};
+use actix_web::{App, HttpResponse, HttpServer, web};
 use slog::{Drain as _, Logger, info, o};
 use srv_core::{
-    host::{HostConfig, feed_store},
-    protocol::{FEED_MIME, FEED_ROUTE, STREAM_ROUTE},
+    host::{Host, HostConfig, feed_store},
+    protocol::{FEED_MIME, FEED_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
 };
 use std::io;
 
+mod error;
 mod stream;
+
+use error::HttpError;
 
 pub struct AppState {
     pub config: HostConfig,
     pub log: Logger,
 }
 
-async fn feed(state: web::Data<AppState>) -> Result<HttpResponse> {
-    let path = feed_store::path(&state.config).map_err(error::ErrorInternalServerError)?;
-    match tokio::fs::read(&path).await {
-        Ok(xml) => Ok(HttpResponse::Ok().content_type(FEED_MIME).body(xml)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(error::ErrorNotFound("No feed yet")),
-        Err(e) => Err(error::ErrorInternalServerError(e)),
-    }
+/// Runs `f` against a freshly opened [`Host`] on actix's blocking pool (rusqlite is sync).
+pub async fn with_host<T, F>(state: &web::Data<AppState>, f: F) -> Result<T, HttpError>
+where
+    T: Send + 'static,
+    F: FnOnce(&Host) -> srv_core::Result<T> + Send + 'static,
+{
+    let config = state.config.clone();
+    Ok(web::block(move || f(&Host::open(config)?)).await??)
+}
+
+async fn feed(state: web::Data<AppState>, slug: web::Path<String>) -> Result<HttpResponse, HttpError> {
+    let xml = with_host(&state, move |host| Ok(feed_store::render(host, &slug)?.to_xml()?)).await?;
+    Ok(HttpResponse::Ok().content_type(FEED_MIME).body(xml))
 }
 
 fn logger() -> Logger {
@@ -42,6 +51,7 @@ async fn main() -> io::Result<()> {
             .app_data(state.clone())
             .route(FEED_ROUTE, web::get().to(feed))
             .route(STREAM_ROUTE, web::get().to(stream::stream))
+            .route(THUMBNAIL_ROUTE, web::get().to(stream::thumbnail))
     })
     .bind((bind, port))?
     .run()

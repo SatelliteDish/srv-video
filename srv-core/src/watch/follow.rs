@@ -2,8 +2,8 @@
 //! fetching every feed; [`FollowedFeed::refresh`] fetches the full feed on demand.
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
-use super::{fetch_feed, unix_now};
-use crate::{Result, feed::Feed};
+use super::fetch_feed;
+use crate::{Result, feed::Feed, unix_now};
 
 pub(super) const SCHEMA_V1: &str = "
     CREATE TABLE follows (

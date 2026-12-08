@@ -11,6 +11,12 @@ pub enum Error {
     NoHomeDir,
     #[error("Not found: {0}")]
     NotFound(String),
+    /// Something with the same id already exists.
+    #[error("Already exists: {0}")]
+    Conflict(String),
+    /// Input that breaks a rule: a bad slug, an unsupported file type, a file too large...
+    #[error("{0}")]
+    Invalid(String),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error("Database error: {0}")]

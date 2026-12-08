@@ -1,4 +1,5 @@
-//! `GET /stream/{id}`: serves a video file, with HTTP range support for seeking.
+//! `GET /stream/{id}` and `GET /thumbnail/{id}`: serve stored files, with HTTP range support
+//! so players can seek.
 use actix_web::{
     HttpRequest, HttpResponse, Result, error,
     http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, IF_RANGE, LAST_MODIFIED, RANGE},
@@ -6,9 +7,9 @@ use actix_web::{
 };
 use chrono::{DateTime, Utc};
 use futures::TryStreamExt as _;
-use slog::{error, o, warn};
-use srv_core::{host::video, protocol::VIDEO_MP4};
-use std::{io::SeekFrom, ops::RangeInclusive, path::PathBuf};
+use slog::{Logger, error, o};
+use srv_core::host::video::{self, StoredFile};
+use std::{io::SeekFrom, ops::RangeInclusive};
 use tap::TapFallible as _;
 use tokio::{
     fs::File,
@@ -16,22 +17,27 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 
-use crate::AppState;
+use crate::{AppState, with_host};
 
 /// HTTP-date, as `Last-Modified` and `If-Range` use it.
 const HTTP_DATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
-pub async fn stream(
-    state: web::Data<AppState>,
-    id: web::Path<String>,
-    req: HttpRequest,
-) -> Result<HttpResponse> {
+pub async fn stream(state: web::Data<AppState>, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
     let log = state.log.new(o!("route" => format!("/stream/{id}")));
+    let file = with_host(&state, move |host| video::video_file(host, &id)).await?;
+    serve(log, file.ok_or_else(|| error::ErrorNotFound("No such video"))?, &req).await
+}
 
-    let path = video_path(&state, id.into_inner()).await
-        .tap_err(|e| warn!(log, "Could not look up video: {e}"))?;
+pub async fn thumbnail(state: web::Data<AppState>, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
+    let log = state.log.new(o!("route" => format!("/thumbnail/{id}")));
+    let file = with_host(&state, move |host| video::thumbnail_file(host, &id)).await?;
+    serve(log, file.ok_or_else(|| error::ErrorNotFound("No such thumbnail"))?, &req).await
+}
+
+async fn serve(log: Logger, stored: StoredFile, req: &HttpRequest) -> Result<HttpResponse> {
+    let StoredFile { path, mime } = stored;
     let file = File::open(&path).await
-        .tap_err(|e| error!(log, "Video registered but can't be opened at {}: {e}", path.display()))
+        .tap_err(|e| error!(log, "File registered but can't be opened at {}: {e}", path.display()))
         .map_err(error::ErrorNotFound)?;
     let metadata = file.metadata().await.map_err(error::ErrorInternalServerError)?;
     let len = metadata.len();
@@ -66,7 +72,7 @@ pub async fn stream(
         None => HttpResponse::Ok(),
     };
     response
-        .content_type(VIDEO_MP4)
+        .content_type(mime)
         .insert_header((ACCEPT_RANGES, "bytes"))
         .insert_header((LAST_MODIFIED, last_modified));
 
@@ -76,19 +82,6 @@ pub async fn stream(
     let body = ReaderStream::new(file.take(count)).map_err(error::ErrorInternalServerError);
 
     Ok(response.insert_header((CONTENT_LENGTH, count)).streaming(body))
-}
-
-/// rusqlite is blocking, so the lookup runs on actix's blocking pool.
-async fn video_path(state: &web::Data<AppState>, id: String) -> Result<PathBuf> {
-    let state = state.clone();
-    let found = web::block(move || {
-        let db = srv_core::host::open_db(&state.config)?;
-        video::get(&db, &id)
-    })
-    .await?
-    .map_err(error::ErrorInternalServerError)?;
-
-    found.map(|v| v.path).ok_or_else(|| error::ErrorNotFound("No such video"))
 }
 
 #[derive(Debug, PartialEq)]

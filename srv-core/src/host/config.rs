@@ -1,10 +1,13 @@
-//! Host configuration, shared by `srv-host` and `srv-daemon`.
+//! Host configuration, shared by `srv-host`, `srv-daemon`, and the GUI's settings page.
 //!
 //! Sources, lowest to highest precedence:
 //! 1. built-in defaults
 //! 2. `host.json` in the host config dir
 //! 3. `SRV_*` environment variables, with `__` for nesting (`SRV_SERVER__PORT=9000`)
 //! 4. a JSON string passed to [`HostConfig::load`]
+//!
+//! Editors should use [`HostConfig::load_saved`] + [`HostConfig::save`], which only touch
+//! layers 1–2, so env overrides never get written into the file.
 use figment::{
     Figment,
     providers::{Env, Format as _, Json, Serialized},
@@ -24,11 +27,16 @@ const ENV_PREFIX: &str = "SRV_";
 pub struct HostConfig {
     /// Overrides the platform data dir.
     pub data_dir: Option<PathBuf>,
-    /// File name of the hosted feed, inside the data dir.
-    pub feed_file: String,
-    /// Base URL viewers reach this host at. Video URLs in the feed are built from it.
+    /// Base URL viewers reach this host at. Every URL in served feeds is built from it.
     pub public_url: String,
     pub server: ServerConfig,
+    /// Fingerprints of accounts that administer this host: they can see its status, shut it
+    /// down, and create feeds. Feed owners manage their own feeds without being admins.
+    pub admins: Vec<String>,
+    /// Path to the `srv-daemon` binary, if it isn't next to the running program or on `PATH`.
+    pub daemon_bin: Option<PathBuf>,
+    /// Largest video file accepted, in bytes.
+    pub max_upload_bytes: u64,
 }
 
 /// Where `srv-daemon` listens.
@@ -43,9 +51,11 @@ impl Default for HostConfig {
         let server = ServerConfig::default();
         Self {
             data_dir: None,
-            feed_file: "feed.xml".into(),
             public_url: format!("http://{}:{}", server.bind, server.port),
             server,
+            admins: Vec::new(),
+            daemon_bin: None,
+            max_upload_bytes: 10 * 1024 * 1024 * 1024,
         }
     }
 }
@@ -59,18 +69,25 @@ impl Default for ServerConfig {
 impl HostConfig {
     /// Loads the config from every source. `overrides` is a JSON string, e.g. from a CLI flag.
     pub fn load(overrides: Option<&str>) -> Result<Self> {
-        let file = dirs::config_dir(Role::Host)?.join(CONFIG_FILE);
-        Self::figment(Figment::new().merge(Json::file(file)), overrides)
+        Self::layered(Self::file_layer(config_file()?), true, overrides)
     }
 
-    fn figment(base: Figment, overrides: Option<&str>) -> Result<Self> {
-        let mut figment = Figment::from(Serialized::defaults(Self::default()))
-            .merge(base)
-            .merge(Env::prefixed(ENV_PREFIX).split("__"));
-        if let Some(json) = overrides {
-            figment = figment.merge(Json::string(json));
-        }
-        Ok(figment.extract()?)
+    /// Defaults + `host.json` only: what [`save`](Self::save) writes back.
+    pub fn load_saved() -> Result<Self> {
+        Self::layered(Self::file_layer(config_file()?), false, None)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        dirs::write_atomic(&config_file()?, &serde_json::to_vec_pretty(self)?, false)
+    }
+
+    /// `SRV_*` variables currently set. They override saved values, so editors should warn.
+    pub fn env_overrides() -> Vec<String> {
+        std::env::vars().map(|(k, _)| k).filter(|k| k.starts_with(ENV_PREFIX)).collect()
+    }
+
+    pub fn is_admin(&self, fingerprint: &str) -> bool {
+        self.admins.iter().any(|a| a == fingerprint)
     }
 
     /// The data dir, created if missing.
@@ -80,6 +97,25 @@ impl HostConfig {
             None => dirs::data_dir(Role::Host),
         }
     }
+
+    fn file_layer(path: PathBuf) -> Figment {
+        Figment::new().merge(Json::file(path))
+    }
+
+    fn layered(file: Figment, env: bool, overrides: Option<&str>) -> Result<Self> {
+        let mut figment = Figment::from(Serialized::defaults(Self::default())).merge(file);
+        if env {
+            figment = figment.merge(Env::prefixed(ENV_PREFIX).split("__"));
+        }
+        if let Some(json) = overrides {
+            figment = figment.merge(Json::string(json));
+        }
+        Ok(figment.extract()?)
+    }
+}
+
+fn config_file() -> Result<PathBuf> {
+    Ok(dirs::config_dir(Role::Host)?.join(CONFIG_FILE))
 }
 
 #[cfg(test)]
@@ -93,19 +129,23 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::result_large_err)] // figment's Jail API
     fn layers_override_in_order() {
         figment::Jail::expect_with(|jail| {
-            jail.create_file("host.json", r#"{ "feed_file": "file.xml", "server": { "port": 1 } }"#)?;
+            jail.create_file("host.json", r#"{ "public_url": "https://file", "server": { "port": 1 } }"#)?;
             jail.set_env("SRV_SERVER__PORT", "2");
+            let file = || HostConfig::file_layer("host.json".into());
 
-            let base = Figment::new().merge(Json::file("host.json"));
-            let config = HostConfig::figment(base.clone(), None).unwrap();
-            assert_eq!(config.feed_file, "file.xml"); // file beats default
+            let config = HostConfig::layered(file(), true, None).unwrap();
+            assert_eq!(config.public_url, "https://file"); // file beats default
             assert_eq!(config.server.port, 2); // env beats file
             assert_eq!(config.server.bind, "127.0.0.1"); // nested defaults survive
 
-            let config = HostConfig::figment(base, Some(r#"{ "server": { "port": 3 } }"#)).unwrap();
+            let config = HostConfig::layered(file(), true, Some(r#"{ "server": { "port": 3 } }"#)).unwrap();
             assert_eq!(config.server.port, 3); // explicit string beats env
+
+            let saved = HostConfig::layered(file(), false, None).unwrap();
+            assert_eq!(saved.server.port, 1); // the editable view ignores env
             Ok(())
         });
     }
