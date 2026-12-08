@@ -1,19 +1,15 @@
+use anyhow::Result;
 use clap::Args;
-use srv_core::watch::feed::{
-    follow_feed,
-    get_feed,
-};
+use srv_core::watch::{self, fetch_feed, follow};
 
 #[derive(Debug, Args)]
-pub struct FollowCommandArgs {
-    pub url: String
+pub struct FollowArgs {
+    pub url: String,
 }
 
-pub async fn handle_follow_command(args: FollowCommandArgs) -> std::io::Result<()> {
-    let FollowCommandArgs { url } = args;
-    let feed = get_feed(&url).await.unwrap();
-    let followed = follow_feed(url, feed).await;
-    println!("You are now subscribed to: {}", followed.name());
-
+pub async fn run(FollowArgs { url }: FollowArgs) -> Result<()> {
+    let feed = fetch_feed(&url).await?;
+    let followed = follow::follow(&watch::open_db()?, url, feed)?;
+    println!("You are now following: {}", followed.state.title());
     Ok(())
 }

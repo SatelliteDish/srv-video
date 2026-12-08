@@ -1,69 +1,55 @@
+//! `<srv:RSAKeyValue><srv:Modulus/><srv:Exponent/></srv:RSAKeyValue>`, modelled on XML-DSig.
 use rsa::{BigUint, RsaPublicKey, traits::PublicKeyParts as _};
 use rss::extension::Extension;
-use std::collections::BTreeMap;
 
-use crate::feed::FeedError;
-use super::EXTENSION_PREFIX;
+use super::{FeedError, ext};
 
-// Map keys use local names (no prefix), matching what the rss parser produces.
-// Extension.name keeps the qualified name.
-const KEY_VALUE: &str = "RSAKeyValue";
+pub(super) const KEY_VALUE: &str = "RSAKeyValue";
 const MODULUS: &str = "Modulus";
 const EXPONENT: &str = "Exponent";
 
-fn leaf(local: &str, value: String) -> (String, Vec<Extension>) {
-    (
-        local.to_string(),
-        vec![Extension {
-            name: format!("{EXTENSION_PREFIX}:{local}"),
-            value: Some(value),
-            attrs: BTreeMap::new(),
-            children: BTreeMap::new(),
-        }],
+pub fn to_extension(key: &RsaPublicKey) -> Extension {
+    ext::parent(
+        KEY_VALUE,
+        [
+            ext::text(MODULUS, key.n().to_string()),
+            ext::text(EXPONENT, key.e().to_string()),
+        ],
     )
 }
 
-/// Returns the children map for the `srv:owner` extension.
-pub fn public_key_to_extension(key: RsaPublicKey) -> BTreeMap<String, Vec<Extension>> {
-    BTreeMap::from([(
-        KEY_VALUE.to_string(),
-        vec![Extension {
-            name: format!("{EXTENSION_PREFIX}:{KEY_VALUE}"),
-            value: None,
-            attrs: BTreeMap::new(),
-            children: BTreeMap::from([
-                leaf(MODULUS, key.n().to_string()),
-                leaf(EXPONENT, key.e().to_string()),
-            ]),
-        }],
-    )])
-}
-
-fn child_value(ext: &Extension, local: &str) -> Result<String, FeedError> {
-    let missing = || FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX}:{local}").into());
-    ext.children
-        .get(local)
-        .and_then(|v| v.first())
-        .and_then(|e| e.value.clone())
-        .ok_or_else(missing)
-}
-
-/// Takes the `srv:RSAKeyValue` extension itself.
-pub fn extension_to_public_key(ext: Extension) -> Result<RsaPublicKey, FeedError> {
-    let modulus_raw = child_value(&ext, MODULUS)?;
-    let modulus = modulus_raw.parse::<BigUint>().map_err(|_| FeedError::InvalidField {
-        field: format!("{EXTENSION_PREFIX}:{MODULUS}").into(),
-        value: modulus_raw.clone().into(),
-    })?;
-
-    let exponent_raw = child_value(&ext, EXPONENT)?;
-    let exponent = exponent_raw.parse::<BigUint>().map_err(|_| FeedError::InvalidField {
-        field: format!("{EXTENSION_PREFIX}:{EXPONENT}").into(),
-        value: exponent_raw.clone().into(),
-    })?;
+/// Takes the `srv:RSAKeyValue` element itself.
+pub fn from_extension(key_value: &Extension) -> Result<RsaPublicKey, FeedError> {
+    let modulus_raw = ext::required_text(&key_value.children, MODULUS)?;
+    let exponent_raw = ext::required_text(&key_value.children, EXPONENT)?;
+    let modulus: BigUint = ext::parse(&ext::qualified(MODULUS), &modulus_raw)?;
+    let exponent: BigUint = ext::parse(&ext::qualified(EXPONENT), &exponent_raw)?;
 
     RsaPublicKey::new(modulus, exponent).map_err(|_| FeedError::InvalidField {
-        field: format!("{EXTENSION_PREFIX}:{KEY_VALUE}").into(),
+        field: ext::qualified(KEY_VALUE).into(),
         value: format!("n: '{modulus_raw}', e: '{exponent_raw}'").into(),
     })
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// A small key: real accounts use 2048 bits, which is slow to generate in debug builds.
+    pub fn sample() -> RsaPublicKey {
+        rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 512).unwrap().to_public_key()
+    }
+
+    #[test]
+    fn round_trips() {
+        let key = sample();
+        assert_eq!(key, from_extension(&to_extension(&key)).unwrap());
+    }
+
+    #[test]
+    fn rejects_garbage_modulus() {
+        let mut ext = to_extension(&sample());
+        ext.children.get_mut(MODULUS).unwrap()[0].value = Some("not a number".into());
+        assert!(matches!(from_extension(&ext), Err(FeedError::InvalidField { .. })));
+    }
 }

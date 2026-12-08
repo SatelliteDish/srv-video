@@ -1,188 +1,177 @@
+//! `GET /stream/{id}`: serves a video file, with HTTP range support for seeking.
 use actix_web::{
-    HttpRequest,
-    HttpResponse,
-    Result,
-    error,
-    http::header::{
-        ACCEPT_RANGES,
-        CONTENT_LENGTH,
-        CONTENT_RANGE,
-        IF_RANGE,
-        LAST_MODIFIED,
-        RANGE,
-    }, web
+    HttpRequest, HttpResponse, Result, error,
+    http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, IF_RANGE, LAST_MODIFIED, RANGE},
+    web,
 };
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use chrono::{DateTime, Utc};
+use futures::TryStreamExt as _;
+use slog::{error, o, warn};
+use srv_core::{host::video, protocol::VIDEO_MP4};
+use std::{io::SeekFrom, ops::RangeInclusive, path::PathBuf};
+use tap::TapFallible as _;
 use tokio::{
     fs::File,
+    io::{AsyncReadExt as _, AsyncSeekExt as _},
 };
 use tokio_util::io::ReaderStream;
-use futures::TryStreamExt;
-use slog::{
-    Logger,
-    o,
-    warn,
-    error,
-    crit,
-};
-use chrono::DateTime;
-use chrono::{
-    Utc,
-};
-use tap::{TapFallible as _, TapOptional};
-use srv_core::host::database::{self, get_db_connection};
-use std::{
-    fs::Metadata, io::SeekFrom, path::PathBuf, time::UNIX_EPOCH
-};
 
+use crate::AppState;
 
-const RANGE_START: &str = "bytes=";
-const RANGE_START_LEN: usize = RANGE_START.len();
+/// HTTP-date, as `Last-Modified` and `If-Range` use it.
+const HTTP_DATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
+pub async fn stream(
+    state: web::Data<AppState>,
+    id: web::Path<String>,
+    req: HttpRequest,
+) -> Result<HttpResponse> {
+    let log = state.log.new(o!("route" => format!("/stream/{id}")));
 
-async fn get_file_path(id: &str) -> PathBuf {
-    let db = get_db_connection().unwrap();
-    let video = database::videos::query_videos(&db).await.unwrap()
-        .into_iter().find(|f| id == f.id.as_str()).unwrap();
+    let path = video_path(&state, id.into_inner()).await
+        .tap_err(|e| warn!(log, "Could not look up video: {e}"))?;
+    let file = File::open(&path).await
+        .tap_err(|e| error!(log, "Video registered but can't be opened at {}: {e}", path.display()))
+        .map_err(error::ErrorNotFound)?;
+    let metadata = file.metadata().await.map_err(error::ErrorInternalServerError)?;
+    let len = metadata.len();
+    let modified: DateTime<Utc> = metadata.modified().map_err(error::ErrorInternalServerError)?.into();
+    let last_modified = modified.format(HTTP_DATE).to_string();
 
-    PathBuf::from(video.uri)
-}
+    let headers = req.headers();
+    let range_header = headers.get(RANGE).and_then(|h| h.to_str().ok());
+    // If-Range: only honour the range if the client's copy is still current.
+    let if_range_ok = headers
+        .get(IF_RANGE)
+        .and_then(|h| h.to_str().ok())
+        .is_none_or(|date| date == last_modified);
 
-
-pub async fn stream(root_log: web::Data<Logger>, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
-    let log = root_log.new(o!{"route" => format!("/stream/{id}")});
-
-    let path = get_file_path(&id).await;
-    warn!(log, "VID PATH: {}", &path.to_string_lossy());
-    // Open file async
-    let file = File::open(&path)
-        .await
-        .tap_err(|e| warn!(log, "Could not open file at {}:\n{e}", &path.to_string_lossy()))
-        .map_err(actix_web::error::ErrorNotFound)?; // Return 404
-
-    // Parse relevant metadata
-    let metadata = file.metadata()
-        .await
-        .tap_err(|e| crit!(log, "Could not retrieve metadata of file \"{}\"\n{e}", &path.to_string_lossy()))
-        .map_err(error::ErrorInternalServerError)?;
-
-    let file_modified: DateTime<Utc> = {
-        let mod_raw = metadata.modified()
-            .tap_err(|e| warn!(log, "Could not get file metadata for {}:\n{e}", &path.to_string_lossy()))
-            .map_err(error::ErrorInternalServerError)?;
-
-        let mod_epoch = mod_raw.duration_since(UNIX_EPOCH)
-            .tap_err(|e| error!(log, "Could not get epoch time\n{e}"))
-            .map_err(error::ErrorInternalServerError)?;
-
-        DateTime::from_timestamp(
-            mod_epoch.as_secs().cast_signed(),
-            0,
-        ).ok_or(error::ErrorInternalServerError("Internal Server Error"))
-            .tap_err(|e| error!(log, "Could not parse file time as DateTime:\n{e}"))?
+    let range = match range_header.filter(|_| if_range_ok).map(|h| parse_range(h, len)) {
+        Some(Ok(range)) => Some(range),
+        None | Some(Err(RangeError::Unsupported)) => None, // serve the whole file
+        Some(Err(RangeError::Malformed)) => return Err(error::ErrorBadRequest("Malformed Range header")),
+        Some(Err(RangeError::Unsatisfiable)) => {
+            return Ok(HttpResponse::RangeNotSatisfiable()
+                .insert_header((CONTENT_RANGE, format!("bytes */{len}")))
+                .finish());
+        }
     };
 
-    // Parse headers
-    let headers = req.headers();
-    let range_hdr = headers.get(RANGE);
-
-    // Decide whether to stream full file or range
-    // Stream range if:
-    //   - RANGE header exists
-    //   - No IF RANGE header
-    //   - IF RANGE timestamp matches
-    if let Some(hdr_val) = range_hdr {
-        // Stream ranges verified in handler, syntax verified here
-        let range_str = hdr_val.to_str()
-            .tap_err(|e| warn!(log, "unparseable Range header:\n{e}"))
-            .map_err(error::ErrorBadRequest)?;
-
-        if &range_str[..RANGE_START_LEN] != RANGE_START {
-            return Err(
-                error::ErrorBadRequest("Only byte ranges supported")
-            );
+    let mut response = match &range {
+        Some(range) => {
+            let mut res = HttpResponse::PartialContent();
+            res.insert_header((CONTENT_RANGE, format!("bytes {}-{}/{len}", range.start(), range.end())));
+            res
         }
+        None => HttpResponse::Ok(),
+    };
+    response
+        .content_type(VIDEO_MP4)
+        .insert_header((ACCEPT_RANGES, "bytes"))
+        .insert_header((LAST_MODIFIED, last_modified));
 
-        // Parse range
-        let mut split = range_str[RANGE_START_LEN..].split("-");
-        let start = split.next()
-            .tap_none(|| warn!(log, "Range header missing start"))
-            .ok_or(error::ErrorBadRequest("Invalid range, start required"))?
-            .parse::<u64>()
-            .tap_err(|e| warn!(log, "Range header start not parseable as u64:\n{e}"))
-            .map_err(error::ErrorBadRequest)?;
-        let end = split.next()
-            .filter(|s| !s.is_empty())
-            .map(|end| end.parse::<u64>())
-            .map_or(Ok(None), |v| v.map(Some)) // Convert Option<Result> to Result<Option>
-            .tap_err(|e| warn!(log, "Could not parse end of range as u64:\n{e}"))
-            .map_err(error::ErrorBadRequest)?;
+    let (start, count) = range.map_or((0, len), |r| (*r.start(), r.end() - r.start() + 1));
+    let mut file = file;
+    file.seek(SeekFrom::Start(start)).await.map_err(error::ErrorInternalServerError)?;
+    let body = ReaderStream::new(file.take(count)).map_err(error::ErrorInternalServerError);
 
-        if let Some(if_range_hdr) = headers.get(IF_RANGE) { // If Range exists
-            let if_range_str = if_range_hdr.to_str()
-                .tap_err(|e| warn!(log, "could not parse If Range header as str:\n{e}"))
-                .map_err(error::ErrorBadRequest)?;
+    Ok(response.insert_header((CONTENT_LENGTH, count)).streaming(body))
+}
 
-            let req_modified_date = DateTime::parse_from_rfc2822(if_range_str)
-                .map_err(error::ErrorBadRequest)?;
-            if file_modified== req_modified_date { // And matches
-                return stream_range(log, file, metadata, start, end, file_modified).await;
+/// rusqlite is blocking, so the lookup runs on actix's blocking pool.
+async fn video_path(state: &web::Data<AppState>, id: String) -> Result<PathBuf> {
+    let state = state.clone();
+    let found = web::block(move || {
+        let db = srv_core::host::open_db(&state.config)?;
+        video::get(&db, &id)
+    })
+    .await?
+    .map_err(error::ErrorInternalServerError)?;
+
+    found.map(|v| v.path).ok_or_else(|| error::ErrorNotFound("No such video"))
+}
+
+#[derive(Debug, PartialEq)]
+enum RangeError {
+    /// A unit other than bytes, or several ranges: ignore it and serve the whole file.
+    Unsupported,
+    Malformed,
+    Unsatisfiable,
+}
+
+/// Parses a `Range` header against a file of `len` bytes into an inclusive byte range.
+fn parse_range(header: &str, len: u64) -> Result<RangeInclusive<u64>, RangeError> {
+    let spec = header.trim().strip_prefix("bytes=").ok_or(RangeError::Unsupported)?;
+    if spec.contains(',') {
+        return Err(RangeError::Unsupported);
+    }
+    let (start, end) = spec.split_once('-').ok_or(RangeError::Malformed)?;
+    let parse = |s: &str| s.trim().parse::<u64>().map_err(|_| RangeError::Malformed);
+
+    let (start, end) = match (start.trim(), end.trim()) {
+        ("", "") => return Err(RangeError::Malformed),
+        // `-N`: the last N bytes.
+        ("", suffix) => {
+            let n = parse(suffix)?;
+            if n == 0 || len == 0 {
+                return Err(RangeError::Unsatisfiable);
             }
+            (len.saturating_sub(n), len - 1)
+        }
+        (start, "") => (parse(start)?, len.saturating_sub(1)),
+        (start, end) => (parse(start)?, parse(end)?.min(len.saturating_sub(1))),
+    };
 
-            // Fall through to full streaming
-        } else { // No If Range exists
-            return stream_range(log, file, metadata, start, end, file_modified).await;
+    if start >= len {
+        return Err(RangeError::Unsatisfiable);
+    }
+    if end < start {
+        return Err(RangeError::Malformed);
+    }
+    Ok(start..=end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RangeError::*, parse_range};
+
+    #[test]
+    fn closed_range() {
+        assert_eq!(parse_range("bytes=0-99", 1000), Ok(0..=99));
+    }
+
+    #[test]
+    fn open_ended_range() {
+        assert_eq!(parse_range("bytes=500-", 1000), Ok(500..=999));
+    }
+
+    #[test]
+    fn suffix_range() {
+        assert_eq!(parse_range("bytes=-100", 1000), Ok(900..=999));
+        assert_eq!(parse_range("bytes=-5000", 1000), Ok(0..=999));
+    }
+
+    #[test]
+    fn end_is_clamped_to_file() {
+        assert_eq!(parse_range("bytes=900-5000", 1000), Ok(900..=999));
+    }
+
+    #[test]
+    fn past_eof_is_unsatisfiable() {
+        assert_eq!(parse_range("bytes=1000-", 1000), Err(Unsatisfiable));
+        assert_eq!(parse_range("bytes=0-", 0), Err(Unsatisfiable));
+    }
+
+    #[test]
+    fn malformed() {
+        for header in ["bytes=", "bytes=-", "bytes=a-b", "bytes=5-1", "bytes=12"] {
+            assert_eq!(parse_range(header, 1000), Err(Malformed), "{header}");
         }
     }
 
-
-    // Stream full if:
-    //   - No RANGE header
-    //   - IF RANGE does timestamp doesn't match
-
-    stream_full(file, metadata, file_modified).await
-}
-
-async fn stream_full(file: File, metadata: Metadata, modified: DateTime<Utc>) -> Result<HttpResponse> {
-    let stream = ReaderStream::new(file)
-        .map_err(error::ErrorInternalServerError);
-
-    Ok(
-        HttpResponse::Ok()
-            .content_type("video/mp4")
-            .insert_header((CONTENT_LENGTH, metadata.len()))
-            .insert_header((ACCEPT_RANGES, "bytes"))
-            .insert_header((LAST_MODIFIED, modified.to_rfc2822()))
-            .streaming(stream)
-    )
-}
-
-async fn stream_range(
-    log: Logger,
-    mut file: File,
-    metadata: Metadata,
-    start: u64,
-    end_opt: Option<u64>,
-    modified: DateTime<Utc>,
-) -> Result<HttpResponse> {
-    let end = end_opt.unwrap_or(metadata.len() - 1);
-    let size = end - start;
-
-    file.seek(SeekFrom::Start(start)).await
-        .tap_err(|e| error!(log, "Requested start beyond max:\n{e}"))
-        .map_err(error::ErrorInternalServerError)?;
-    file = file.take(size).into_inner();
-
-
-    let stream = ReaderStream::new(file)
-        .map_err(error::ErrorInternalServerError);
-    Ok(
-        HttpResponse::PartialContent()
-            .content_type("video/mp4")
-            .insert_header((CONTENT_LENGTH, size + 1))
-            .insert_header((ACCEPT_RANGES, "bytes"))
-            .insert_header((CONTENT_RANGE, format!("bytes {start}-{end}/{}", metadata.len())))
-            .insert_header((LAST_MODIFIED, modified.to_rfc2822()))
-            .streaming(stream)
-    )
+    #[test]
+    fn unsupported_falls_back_to_full() {
+        assert_eq!(parse_range("items=0-1", 1000), Err(Unsupported));
+        assert_eq!(parse_range("bytes=0-1,5-6", 1000), Err(Unsupported));
+    }
 }

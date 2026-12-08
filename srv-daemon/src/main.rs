@@ -1,47 +1,49 @@
-use actix_web::{
-    App,
-    HttpServer,
-    Responder,
-    web,
+use actix_web::{App, HttpResponse, HttpServer, Result, error, web};
+use slog::{Drain as _, Logger, info, o};
+use srv_core::{
+    host::{HostConfig, feed_store},
+    protocol::{FEED_MIME, FEED_ROUTE, STREAM_ROUTE},
 };
-use slog::{
-    Drain,
-    info,
-    o,
-};
-use std::fs::read_to_string;
+use std::io;
 
 mod stream;
-mod config;
-use config::get_config;
 
-async fn feed() -> impl Responder {
-    let mut dir = srv_core::host::get_data_dir().unwrap();
-    dir.push("feed.xml");
-
-    read_to_string(dir)
+pub struct AppState {
+    pub config: HostConfig,
+    pub log: Logger,
 }
 
+async fn feed(state: web::Data<AppState>) -> Result<HttpResponse> {
+    let path = feed_store::path(&state.config).map_err(error::ErrorInternalServerError)?;
+    match tokio::fs::read(&path).await {
+        Ok(xml) => Ok(HttpResponse::Ok().content_type(FEED_MIME).body(xml)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(error::ErrorNotFound("No feed yet")),
+        Err(e) => Err(error::ErrorInternalServerError(e)),
+    }
+}
 
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    let config = get_config(None);
-
+fn logger() -> Logger {
     let decorator = slog_term::TermDecorator::new().build();
     let drain = slog_term::FullFormat::new(decorator).build().fuse();
     let drain = slog_async::Async::new(drain).build().fuse();
-    let _log = slog::Logger::root(drain, o!());
+    Logger::root(drain, o!())
+}
 
+#[actix_web::main]
+async fn main() -> io::Result<()> {
+    let config = HostConfig::load(None).map_err(io::Error::other)?;
+    let log = logger();
+    let (bind, port) = (config.server.bind.clone(), config.server.port);
 
-    info!(_log,"Listening on {}:{}", config.host(), config.port());
-    let log_data = web::Data::new(_log);
+    info!(log, "Listening on {bind}:{port}, public URL {}", config.public_url);
+    let state = web::Data::new(AppState { config, log });
     HttpServer::new(move || {
         App::new()
-            .app_data(log_data.clone())
-            .route("/feed.xml", web::get().to(feed))
-            .route("/stream/{path}", web::get().to(stream::stream))
+            .app_data(state.clone())
+            .route(FEED_ROUTE, web::get().to(feed))
+            .route(STREAM_ROUTE, web::get().to(stream::stream))
     })
-    .bind((config.host(), config.port()))?
+    .bind((bind, port))?
     .run()
     .await
 }

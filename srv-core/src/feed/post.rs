@@ -1,24 +1,19 @@
-use rss::{
-    Item as RssItem,
-    extension::Extension,
-};
+use rss::Item;
 use serde::{Deserialize, Serialize};
-use const_format::concatcp;
-use std::collections::{
-    BTreeMap,
-};
 
 use super::{
-    VideoSource,
-    EXTENSION_PREFIX,
-    FeedError,
-    metadata::{
-        VideoMetadata,
-        METADATA_KEY,
-    },
+    FeedError, VideoMetadata, VideoSource, ext,
+    metadata::METADATA_KEY,
+    source::SOURCE_KEY,
 };
 
-#[derive(Debug,Clone,Serialize,Deserialize)]
+const COMMENTS_KEY: &str = "comments";
+const RATINGS_KEY: &str = "ratings";
+const SOURCES_KEY: &str = "sources";
+const URL_ATTR: &str = "url";
+
+/// One video in a feed. Serialized as an RSS `<item>` carrying srv extensions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoPost {
     pub meta: VideoMetadata,
     pub comment_url: Option<String>,
@@ -26,104 +21,72 @@ pub struct VideoPost {
     pub src_set: Vec<VideoSource>,
 }
 
-impl From<VideoPost> for BTreeMap<String, Vec<Extension>> {
-    fn from(value: VideoPost) -> Self {
-        let VideoPost { meta, comment_url, rating_url, src_set } = value;
-        let mut out: Self = BTreeMap::new();
-        out.insert(
-            METADATA_KEY.to_string(),
-            vec![meta.into()],
-        );
-        if let Some(url) = comment_url {
-            let name = format!("{EXTENSION_PREFIX}:comments");
-            out.insert(
-                name.clone(),
-                vec![Extension {
-                    name,
-                    value: None,
-                    attrs: [("url".to_string(),url)].into(),
-                    children: BTreeMap::new(),
-                }],
-            );
-        }
-        if let Some(url) = rating_url {
-            let name = format!("{EXTENSION_PREFIX}:ratings");
-            out.insert(
-                name.clone(),
-                vec![Extension {
-                    name,
-                    value: None,
-                    attrs: [("url".to_string(),url)].into(),
-                    children: BTreeMap::new(),
-                }],
-            );
-        }
-        out.insert(
-            format!("{EXTENSION_PREFIX}:sources"),
-            vec![Extension {
-                name: format!("{EXTENSION_PREFIX}:sources"),
-                value: None,
-                attrs: BTreeMap::new(),
-                children: BTreeMap::from([
-                    (
-                        "source".to_string(),
-                        src_set.into_iter().map(VideoSource::into).collect(),
-                    )
-                ]),
-            }],
-        );
+impl From<VideoPost> for Item {
+    fn from(post: VideoPost) -> Self {
+        let VideoPost { meta, comment_url, rating_url, src_set } = post;
+        let (title, description) = (meta.title.clone(), meta.description.clone());
 
-        out
-    }
-}
+        let srv = std::iter::once(meta.into())
+            .chain(comment_url.map(|url| ext::with_attrs(COMMENTS_KEY, [(URL_ATTR, url)])))
+            .chain(rating_url.map(|url| ext::with_attrs(RATINGS_KEY, [(URL_ATTR, url)])))
+            .chain([ext::parent(SOURCES_KEY, src_set.into_iter().map(Into::into))]);
 
-
-impl From<VideoPost> for RssItem {
-    fn from(value: VideoPost) -> Self {
-        Self {
-            title: Some(value.meta.title.clone()),
-            description: value.meta.description.clone(),
-            extensions: BTreeMap::from([(format!("{EXTENSION_PREFIX}"),value.into())]),
+        Item {
+            title: Some(title),
+            description,
+            extensions: ext::into_extension_map(srv),
             ..Default::default()
         }
     }
 }
 
-impl TryFrom<RssItem> for VideoPost {
+impl TryFrom<&Item> for VideoPost {
     type Error = FeedError;
-    fn try_from(value: RssItem) -> Result<Self, Self::Error> {
-        let ext = value.extensions.get(EXTENSION_PREFIX)
-            .ok_or(FeedError::MissingRequiredField(EXTENSION_PREFIX.into()))?;
 
-        let url_attr = |key: &str| -> Option<String> {
-            ext.get(key)
-                .and_then(|v| v.first())
-                .and_then(|e| e.attrs.get("url").cloned())
-        };
+    fn try_from(item: &Item) -> Result<Self, Self::Error> {
+        let srv = ext::srv_elements(&item.extensions)?;
+        let url_of = |key| ext::first(srv, key).map(|e| ext::required_attr(e, URL_ATTR)).transpose();
 
-        let meta_ext = ext.get("Meta")
-            .and_then(|v| v.first())
-            .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX, ":Meta"].into()))?;
-
-        let src_set = ext.get("sources")
-            .ok_or(FeedError::MissingRequiredField(concatcp![EXTENSION_PREFIX, ":sources"].into()))?
+        let src_set = ext::all(&ext::require(srv, SOURCES_KEY)?.children, SOURCE_KEY)
             .iter()
-            .flat_map(|s| s.children.get("source").into_iter().flatten())
-            .map(|src| VideoSource::try_from(src.attrs.clone()))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(VideoSource::try_from)
+            .collect::<Result<_, _>>()?;
 
         Ok(VideoPost {
-            meta: VideoMetadata::try_from(meta_ext.clone())?,
-            comment_url: url_attr("comments"),
-            rating_url: url_attr("ratings"),
+            meta: VideoMetadata::try_from(ext::require(srv, METADATA_KEY)?)?,
+            comment_url: url_of(COMMENTS_KEY)?,
+            rating_url: url_of(RATINGS_KEY)?,
             src_set,
         })
     }
 }
 
-
 #[cfg(test)]
-mod test {
+pub(super) mod tests {
     use super::*;
+    use crate::feed::{metadata, source};
 
+    pub fn sample() -> VideoPost {
+        VideoPost {
+            meta: metadata::tests::sample(),
+            comment_url: Some("https://example.com/comments/abc".into()),
+            rating_url: Some("https://example.com/ratings/abc".into()),
+            src_set: vec![source::tests::sample()],
+        }
+    }
+
+    #[test]
+    fn round_trips() {
+        for post in [sample(), VideoPost { comment_url: None, rating_url: None, ..sample() }] {
+            let item: Item = post.clone().into();
+            assert_eq!(post, VideoPost::try_from(&item).unwrap());
+        }
+    }
+
+    #[test]
+    fn mirrors_title_and_description_into_plain_rss() {
+        let item: Item = sample().into();
+        assert_eq!(item.title.as_deref(), Some("Test"));
+        assert_eq!(item.description.as_deref(), Some("Description"));
+    }
 }

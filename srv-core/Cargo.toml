@@ -1,20 +1,32 @@
 [package]
 name = "srv-core"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+# Everything a host needs: its feed store, video DB, and config.
+host = ["dep:figment", "dep:nanoid"]
+# Everything a viewer needs: fetching feeds, the follow DB, and the feed cache.
+watch = ["dep:reqwest", "dep:blake3"]
 
 [dependencies]
-const_format = "0.2.36"
-derive_more = { version = "2.1.1", features = ["full"] }
-mime = "0.3.17"
-reqwest = "0.13.4"
-rand = "0.8"
-blake3 = "1.8.5"
-rusqlite = { version = "0.39.0", features = ["bundled"] }
-nanoid = "0.5.0"
-rsa = { version = "0.9", features = ["pem", "serde"] }
-rss = "2.0.13"
-serde = { version = "1.0.228", features = ["derive"] }
-thiserror = "2.0.18"
-serde_json = "1.0.150"
 directories = "6.0.0"
+rand = "0.8"
+rsa = { version = "0.9", features = ["pem", "serde"] }
+rss.workspace = true
+rusqlite = { version = "0.39.0", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2.0.18"
+
+# host
+figment = { version = "0.10", features = ["json", "env"], optional = true }
+nanoid = { version = "0.5.0", optional = true }
+
+# watch
+blake3 = { version = "1.8.5", optional = true }
+reqwest = { workspace = true, optional = true }
+
+[dev-dependencies]
+figment = { version = "0.10", features = ["json", "env", "test"] }

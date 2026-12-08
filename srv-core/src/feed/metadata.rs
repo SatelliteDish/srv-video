@@ -1,23 +1,20 @@
 use rss::extension::Extension;
 use serde::{Deserialize, Serialize};
-use const_format::concatcp;
-use std::collections::{
-    BTreeMap,
-    HashMap,
-};
-use crate::feed::FeedError;
+use std::collections::HashMap;
 
+use super::{FeedError, ext};
 
-pub const METADATA_KEY: &str = "Meta";
+pub(super) const METADATA_KEY: &str = "Meta";
 const TITLE_KEY: &str = "Title";
 const TAG_KEY: &str = "Tag";
 const RELATED_KEY: &str = "Related";
 const THUMBNAIL_KEY: &str = "Thumbnail";
 const DESCRIPTION_KEY: &str = "Description";
 const REFERENCE_KEY: &str = "Reference";
+const REFERENCE_TITLE_ATTR: &str = "title";
 
-/// Metadata for a video
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Metadata for a video. Serialized as `<srv:Meta>`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct VideoMetadata {
     /// The title for the video
     pub title: String,
@@ -29,195 +26,93 @@ pub struct VideoMetadata {
     pub tags: Vec<String>,
     /// Links to things mentioned in the video. Could be stuff like sponsor links or it could be
     /// things like a list of sources, or attribution for clips used
-    pub references: HashMap<String,Vec<String>>,
+    pub references: HashMap<String, Vec<String>>,
     /// Links to other videos, used to populate suggested videos
     pub related: Vec<String>,
 }
 
-impl From<VideoMetadata> for BTreeMap<String,Vec<Extension>> {
-    fn from(value: VideoMetadata) -> Self {
-        let mut out = BTreeMap::from([
-            (
-                TITLE_KEY.to_string(),
-                vec![Extension{
-                    name: TITLE_KEY.to_string(),
-                    value: Some(value.title),
-                    attrs: BTreeMap::new(),
-                    children: BTreeMap::new(),
-                }],
-            ),
-            (
-                TAG_KEY.to_string(),
-                value.tags.into_iter().map(|cat| Extension {
-                    name: TAG_KEY.to_string(),
-                    value: Some(cat),
-                    attrs: BTreeMap::new(),
-                    children: BTreeMap::new(),
-                }).collect(),
-            ),
-            (
-                RELATED_KEY.to_string(),
-                value.related.into_iter().map(|rel| Extension {
-                    name: RELATED_KEY.to_string(),
-                    value: Some(rel),
-                    attrs: BTreeMap::new(),
-                    children: BTreeMap::new(),
-                }).collect(),
-            ),
-        ]);
-        if let Some(thumb) = value.thumbnail {
-            out.insert(
-                THUMBNAIL_KEY.to_string(),
-                vec![Extension{
-                    name: THUMBNAIL_KEY.to_string(),
-                    value: Some(thumb),
-                    attrs: BTreeMap::new(),
-                    children: BTreeMap::new(),
-                }],
-            );
-        }
-        if let Some(desc) = value.description {
-            out.insert(
-                DESCRIPTION_KEY.to_string(),
-                vec![Extension{
-                    name: DESCRIPTION_KEY.into(),
-                    value: Some(desc),
-                    attrs: BTreeMap::new(),
-                    children: BTreeMap::new(),
-                }],
-            );
-        }
-
-        let references = value.references.into_iter()
-            .map(|(title, v)| v.into_iter().map(move|url| (title.clone(), url)))
-            .flatten();
-        out.insert(REFERENCE_KEY.to_string(), references.map(|(title,url)| Extension {
-            name: REFERENCE_KEY.to_string(),
-            value: Some(url),
-            attrs: BTreeMap::from([("title".to_string(), title)]),
-            children: BTreeMap::new(),
-        }).collect());
-
-        out
-    }
-}
-
 impl From<VideoMetadata> for Extension {
-    fn from(value: VideoMetadata) -> Self {
-        Self {
-            name: METADATA_KEY.to_string(),
-            value: None,
-            attrs: BTreeMap::new(),
-            children: value.into(),
-        }
+    fn from(meta: VideoMetadata) -> Self {
+        let VideoMetadata { title, thumbnail, description, tags, references, related } = meta;
+
+        let children = std::iter::once(ext::text(TITLE_KEY, title))
+            .chain(thumbnail.map(|t| ext::text(THUMBNAIL_KEY, t)))
+            .chain(description.map(|d| ext::text(DESCRIPTION_KEY, d)))
+            .chain(tags.into_iter().map(|t| ext::text(TAG_KEY, t)))
+            .chain(related.into_iter().map(|r| ext::text(RELATED_KEY, r)))
+            .chain(references.into_iter().flat_map(|(title, urls)| {
+                urls.into_iter().map(move |url| Extension {
+                    value: Some(url),
+                    ..ext::with_attrs(REFERENCE_KEY, [(REFERENCE_TITLE_ATTR, title.clone())])
+                })
+            }));
+
+        ext::parent(METADATA_KEY, children)
     }
 }
 
-impl TryFrom<Extension> for VideoMetadata {
+impl TryFrom<&Extension> for VideoMetadata {
     type Error = FeedError;
-    fn try_from(value: Extension) -> Result<Self, Self::Error> {
-        let chld = value.children();
-        let title: String = chld.get(TITLE_KEY).map(|ttl| {
-            ttl.get(0)
-                .map(|t| t.value.clone().ok_or(FeedError::InvalidField {
-                    field: TITLE_KEY.into(),
-                    value: "None".into(),
-                }))
-                .ok_or(FeedError::MissingRequiredField(TITLE_KEY.into()))
-        }).ok_or(FeedError::MissingRequiredField(TITLE_KEY.into()))???;
-        let thumbnail: Option<String> = if let Some(desc) = chld.get(THUMBNAIL_KEY) {
-            desc.get(0)
-                .map(|d| d.value.clone().ok_or(FeedError::InvalidField {
-                    field: THUMBNAIL_KEY.into(),
-                    value: "None".into(),
-                }))
-                .transpose()?
-        } else { None };
-        let description: Option<String> = if let Some(desc) = chld.get(DESCRIPTION_KEY) {
-            desc.get(0)
-                .map(|d| d.value.clone().ok_or(FeedError::InvalidField {
-                    field: DESCRIPTION_KEY.into(),
-                    value: "None".into(),
-                }))
-                .transpose()?
-        } else { None };
-        let tags: Vec<String> = chld.get(TAG_KEY).unwrap_or(&vec![])
-            .into_iter().map(|ext| ext.value.clone().ok_or(FeedError::InvalidField {
-                field: TAG_KEY.into(),
-                value: "None".into(),
-            }))
-            .collect::<Result<_,_>>()?;
-        let related: Vec<String> = chld.get(RELATED_KEY).unwrap_or(&vec![])
-            .into_iter().map(|ext| ext.value.clone().ok_or(FeedError::InvalidField {
-                field: RELATED_KEY.into(),
-                value: "None".into(),
-            }))
-            .collect::<Result<_,_>>()?;
-        let references: HashMap<String, Vec<String>> = chld.get(REFERENCE_KEY).unwrap_or(&vec![])
-            .into_iter()
-            .map(|ext| {
 
-                let key = ext.attrs.get("title")
-                    .ok_or(FeedError::MissingRequiredField(concatcp![REFERENCE_KEY,"[title]"].into()))?;
-                let val = ext.value.clone()
-                    .ok_or(FeedError::InvalidField {
-                        field: REFERENCE_KEY.into(),
-                        value: "None".into(),
-                    })?;
-                Ok((key.clone(), val))
-            })
-            .collect::<Result<Vec<(String, String)>, FeedError>>()?
-            .into_iter()
-            .fold(HashMap::new(), |mut map, (k, v)| {
-                map.entry(k).or_insert_with(Vec::new).push(v);
-                map
-            });
+    fn try_from(meta: &Extension) -> Result<Self, Self::Error> {
+        let fields = &meta.children;
 
+        let mut references: HashMap<String, Vec<String>> = HashMap::new();
+        for reference in ext::all(fields, REFERENCE_KEY) {
+            let title = ext::required_attr(reference, REFERENCE_TITLE_ATTR)?;
+            references.entry(title).or_default().push(ext::value_of(reference)?);
+        }
 
         Ok(VideoMetadata {
-            title,
-            thumbnail,
-            description,
-            tags,
-            related,
+            title: ext::required_text(fields, TITLE_KEY)?,
+            thumbnail: ext::optional_text(fields, THUMBNAIL_KEY)?,
+            description: ext::optional_text(fields, DESCRIPTION_KEY)?,
+            tags: ext::all_text(fields, TAG_KEY)?,
+            related: ext::all_text(fields, RELATED_KEY)?,
             references,
         })
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    #[test]
-    fn serializes_and_deserializes() {
-        let metadata = VideoMetadata {
+    pub fn sample() -> VideoMetadata {
+        VideoMetadata {
             title: "Test".into(),
-            thumbnail: Some("Test".into()),
+            thumbnail: Some("https://example.com/thumb.png".into()),
             description: Some("Description".into()),
-            tags: vec![
-                "Some".into(),
-                "good".into(),
-                "categories".into(),
-            ],
-            related: vec![
-                "A".into(),
-                "few".into(),
-                "related".into(),
-                "videos".into(),
-            ],
-            references: HashMap::from([
-                (
-                    "Sources".into(),
-                    vec![
-                        "wikipedia.com".into(),
-                    ],
-                ),
-            ]),
-        };
+            tags: vec!["Some".into(), "good".into(), "categories".into()],
+            related: vec!["A".into(), "few".into(), "related".into(), "videos".into()],
+            references: HashMap::from([(
+                "Sources".into(),
+                vec!["wikipedia.com".into(), "example.com".into()],
+            )]),
+        }
+    }
 
-        let transformed: Extension = metadata.clone().into();
+    #[test]
+    fn round_trips() {
+        let meta = sample();
+        let ext: Extension = meta.clone().into();
+        assert_eq!(ext.name, "srv:Meta");
+        assert_eq!(meta, VideoMetadata::try_from(&ext).unwrap());
+    }
 
-        assert_eq!(metadata, transformed.try_into().expect("Could not parse transformed metadata"));
+    #[test]
+    fn optional_fields_may_be_absent() {
+        let meta = VideoMetadata { title: "Only a title".into(), ..Default::default() };
+        let ext: Extension = meta.clone().into();
+        assert_eq!(meta, VideoMetadata::try_from(&ext).unwrap());
+    }
+
+    #[test]
+    fn title_is_required() {
+        let ext = ext::parent(METADATA_KEY, []);
+        assert!(matches!(
+            VideoMetadata::try_from(&ext),
+            Err(FeedError::MissingRequiredField(_))
+        ));
     }
 }

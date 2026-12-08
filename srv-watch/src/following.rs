@@ -1,23 +1,10 @@
-use clap::{
-    Subcommand,
-    Args,
+use anyhow::{Context as _, Result};
+use clap::{Args, Subcommand};
+use cli_table::{Cell as _, Table as _, format::Align, print_stdout};
+use srv_core::{
+    feed::VideoPost,
+    watch::{self, FollowedFeed, follow},
 };
-use cli_table::{
-    Cell,
-    Table,
-    format::Align,
-    print_stdout,
-};
-use srv_core::feed::VideoPost;
-use srv_core::watch::{
-    feed::{
-        get_feed,
-        unfollow,
-        FollowedFeed,
-    },
-};
-
-
 
 #[derive(Debug, Args)]
 pub struct FollowingArgs {
@@ -26,100 +13,105 @@ pub struct FollowingArgs {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum FollowingCommand {
-    Videos(FollowingVideosArgs),
-    Remove(FollowingRemoveArgs)
+enum FollowingCommand {
+    /// List a feed's videos, or play one
+    Videos(VideosArgs),
+    /// Unfollow a feed
+    Remove(RemoveArgs),
 }
 
 #[derive(Debug, Args)]
-pub struct FollowingVideosArgs {
-    feed_id: u32,
+struct VideosArgs {
+    /// Index from `srv-watch following`
+    feed_id: usize,
     #[command(subcommand)]
-    command: Option<FollowingVideosCommand>,
+    command: Option<VideosCommand>,
 }
-
-#[derive(Debug, Args)]
-pub struct FollowingRemoveArgs {
-    feed_id: u32,
-}
-
 
 #[derive(Debug, Subcommand)]
-pub enum FollowingVideosCommand {
-    Play(FollowingVideosPlayArgs),
+enum VideosCommand {
+    /// Open a video in the default player
+    Play(PlayArgs),
 }
 
 #[derive(Debug, Args)]
-pub struct FollowingVideosPlayArgs {
-    video_id: u32,
+struct PlayArgs {
+    /// Index from `srv-watch following videos <FEED_ID>`
+    video_id: usize,
 }
 
+#[derive(Debug, Args)]
+struct RemoveArgs {
+    /// Index from `srv-watch following`
+    feed_id: usize,
+}
 
+pub async fn run(args: FollowingArgs) -> Result<()> {
+    let db = watch::open_db()?;
+    let following = follow::list(&db)?;
 
-pub async fn handle_following_args(command: FollowingArgs) -> std::io::Result<()> {
-    let following = srv_core::watch::feed::get_following();
-
-    if let Some(cmd) = command.command {
-        handle_following_command(cmd, following).await
-    } else {
-        let table = following
-            .into_iter()
-            .enumerate()
-            .map(|(i,fl)| vec![
-                format!("{i}").cell(),
-                fl.name().cell().align(Align::Center),
-                fl.description().cell(),
-                fl.feed_url().cell(),
-            ]).table();
-        print_stdout(table)?;
-
-        Ok(())
+    match args.command {
+        None => print_following(&following),
+        Some(FollowingCommand::Videos(args)) => {
+            let mut picked = pick(following, args.feed_id, "feed")?;
+            let videos = &picked.refresh().await?.videos;
+            print_videos(videos)?;
+            if let Some(VideosCommand::Play(play)) = args.command {
+                play_video(videos, play.video_id)?;
+            }
+            Ok(())
+        }
+        Some(FollowingCommand::Remove(args)) => {
+            let picked = pick(following, args.feed_id, "feed")?;
+            follow::unfollow(&db, &picked.url)?;
+            println!("Unfollowed {}", picked.state.title());
+            Ok(())
+        }
     }
 }
 
-async fn handle_following_command(command: FollowingCommand, following: Vec<FollowedFeed>) -> std::io::Result<()> {
-    match command {
-        FollowingCommand::Videos(cmd) => handle_following_videos_args(cmd, following).await,
-        FollowingCommand::Remove(cmd) => handle_following_remove_args(cmd, following).await,
-    }
+fn pick<T>(items: Vec<T>, index: usize, what: &str) -> Result<T> {
+    let count = items.len();
+    items
+        .into_iter()
+        .nth(index)
+        .with_context(|| format!("no {what} {index}; there are {count}"))
 }
 
-async fn handle_following_videos_args(command: FollowingVideosArgs, following: Vec<FollowedFeed>) -> std::io::Result<()> {
-    let picked: &FollowedFeed = following.get(command.feed_id as usize).unwrap();
-    let feed = get_feed(&picked.url).await.unwrap();
-    let table = feed.videos.iter()
+fn print_following(following: &[FollowedFeed]) -> Result<()> {
+    let table = following
+        .iter()
         .enumerate()
-        .map(|(i,vd)| vec![
-            format!("{i}").cell(),
-            vd.meta.title.clone().cell(),
-            vd.meta.description.clone().unwrap_or("".to_string()).cell(),
-        ]).table();
-    print_stdout(table)?;
-
-    if let Some(args) = command.command {
-        handle_following_videos_command(args, feed.videos).await?;
-    }
-
-    Ok(())
+        .map(|(i, f)| {
+            vec![
+                i.cell(),
+                f.state.title().cell().align(Align::Center),
+                f.state.description().cell(),
+                f.url.as_str().cell(),
+            ]
+        })
+        .table();
+    Ok(print_stdout(table)?)
 }
 
-async fn handle_following_remove_args(command: FollowingRemoveArgs, following: Vec<FollowedFeed>) -> std::io::Result<()> {
-    let picked = following.get(command.feed_id as usize).unwrap();
-    unfollow(&picked.url);
-    Ok(())
+fn print_videos(videos: &[VideoPost]) -> Result<()> {
+    let table = videos
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            vec![
+                i.cell(),
+                v.meta.title.as_str().cell(),
+                v.meta.description.as_deref().unwrap_or("").cell(),
+            ]
+        })
+        .table();
+    Ok(print_stdout(table)?)
 }
 
-async fn handle_following_videos_command(command: FollowingVideosCommand, videos: Vec<VideoPost>) -> std::io::Result<()> {
-    match command {
-        FollowingVideosCommand::Play(args) => handle_following_videos_play_command(args, videos).await,
-    }
-}
-
-
-async fn handle_following_videos_play_command(command: FollowingVideosPlayArgs, videos: Vec<VideoPost>) -> std::io::Result<()> {
-    let selected = videos.get(command.video_id as usize).unwrap();
-    let url = &selected.src_set.get(0)
-        .unwrap().url;
-    open::that_detached(url)?;
+fn play_video(videos: &[VideoPost], index: usize) -> Result<()> {
+    let video = videos.get(index).with_context(|| format!("no video {index}"))?;
+    let source = video.src_set.first().context("video has no sources")?;
+    open::that_detached(&source.url)?;
     Ok(())
 }

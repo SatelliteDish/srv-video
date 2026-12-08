@@ -1,161 +1,102 @@
 use rss::extension::Extension;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
-use super::{
-    EXTENSION_PREFIX,
-    FeedError,
-};
+use super::{FeedError, ext};
 
+pub(super) const SOURCE_KEY: &str = "source";
+const URL_ATTR: &str = "url";
+const MIME_ATTR: &str = "mime";
+const WIDTH_ATTR: &str = "width";
+const HEIGHT_ATTR: &str = "height";
 
 // TODO - Create allowed source dimensions:
 // - dynamic
 // - 480p 720 x 480
 // - 720p 1080 x 720
 // - 1080p 1920 x 1080
-
-// #[derive(Debug,Display, Clone,Serialize,Deserialize)]
-// pub enum VideoMime {
-//     #[display("video/webm")]
-//     WebM,
-//     #[display("video/mp4")]
-//     Mp4,
-// }
-
-
-// #[derive(Debug,Clone,Serialize,Deserialize)]
+//
+// Sketch of the intended shape:
+//
+// pub enum VideoMime { WebM, Mp4 }
 // pub enum VideoSourceType {
 //     Dynamic,
-//     Static {
-//         sd: bool,
-//         hd: bool,
-//         fhd: bool,
-//         mimes: Vec<VideoMime>,
-//     },
+//     Static { sd: bool, hd: bool, fhd: bool, mimes: Vec<VideoMime> },
 // }
+// pub struct VideoSource { pub url: String, pub source_type: VideoSourceType }
 
-// #[derive(Debug,Clone,Serialize,Deserialize)]
-// pub struct VideoSource {
-//     pub url: String,
-//     pub source_type: VideoSourceType,
-// }
-
-// impl VideoSource {
-//     pub fn get_qualified_name() -> String {
-//         format!("{EXTENSION_PREFIX}:source")
-//     }
-// }
-
-// impl From<VideoSource> for Vec<BTreeMap<String,String>> {
-//     fn from(value: VideoSource) -> Self {
-//         match value.source_type {
-//             VideoSourceType::Dynamic => {
-//                 vec![BTreeMap::from([
-//                     ("url".to_string(), value.url),
-//                 ])]
-//             },
-//             VideoSourceType::Static { sd, hd, fhd, mimes } => {
-//                 let mut out = BTreeMap::from([
-//                     ("url".to_string(), value.url),
-//                     ("mime".to_string(), value.mime.to_string()),
-//                 ]);
-//                 if sd {
-//                     out.insert("width".to_string(), width.to_string());
-//                     out.insert("height".to_string(), height.to_string());
-//                 }
-
-//                 out
-//             }
-//         }
-//     }
-// }
-
-#[derive(Debug,Clone,Serialize,Deserialize)]
+/// One playable copy of a video. Serialized as `<srv:source url=".." mime=".." [width height] />`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoSource {
     pub url: String,
-    // If none provided, endpoint is dynamic and takes a "d" query param that takes an "x" separated
-    // string in the form of "<WIDTH>x<HEIGHT>"
+    /// If none provided, endpoint is dynamic and takes a "d" query param that takes an "x"
+    /// separated string in the form of "<WIDTH>x<HEIGHT>"
     pub dimensions: Option<(u64, u64)>,
     pub mime: String,
 }
 
-impl VideoSource {
-    pub fn get_qualified_name() -> String {
-        format!("{EXTENSION_PREFIX}:source")
-    }
-}
-
-impl From<VideoSource> for BTreeMap<String,String> {
-    fn from(value: VideoSource) -> Self {
-        let mut out = BTreeMap::from([
-                ("url".to_string(), value.url),
-                ("mime".to_string(), value.mime.to_string()),
-        ]);
-        if let Some((width,height)) = value.dimensions {
-            out.insert("width".to_string(), width.to_string());
-            out.insert("height".to_string(), height.to_string());
-        }
-
-        out
-    }
-}
-
 impl From<VideoSource> for Extension {
-    fn from(value: VideoSource) -> Self {
-        Self {
-            name: VideoSource::get_qualified_name(),
-            value: None,
-            attrs: value.into(),
-            children: BTreeMap::new(),
+    fn from(src: VideoSource) -> Self {
+        let mut attrs = vec![(URL_ATTR, src.url), (MIME_ATTR, src.mime)];
+        if let Some((width, height)) = src.dimensions {
+            attrs.push((WIDTH_ATTR, width.to_string()));
+            attrs.push((HEIGHT_ATTR, height.to_string()));
         }
+        ext::with_attrs(SOURCE_KEY, attrs)
     }
 }
 
-impl TryFrom<BTreeMap<String, String>> for VideoSource {
+impl TryFrom<&Extension> for VideoSource {
     type Error = FeedError;
-    fn try_from(value: BTreeMap<String, String>) -> Result<Self, Self::Error> {
-        let url = value.get("url")
-            .ok_or(FeedError::MissingRequiredField("url".into()))?
-            .to_string();
-        let mime_str = value.get("mime")
-            .ok_or(FeedError::MissingRequiredField("mime".into()))?;
-        // let mime: Mime = Mime::from_str(&mime_str)
-        //     .map_err(|_| FeedError::InvalidField { field: format!("mime"), value: mime_str.to_string() })?;
 
-        let dimensions = if let Some(width_str) = value.get("width") {
-            if let Some(height_str) = value.get("height") {
-                Ok(Some((
-                    width_str.parse::<u64>()
-                        .map_err(|_| FeedError::InvalidField {
-                            field: "width".into(),
-                            value: width_str.to_owned().into(),
-                        })?,
-                    height_str.parse::<u64>()
-                        .map_err(|_| FeedError::InvalidField {
-                            field: "height".into(),
-                            value: height_str.to_owned().into(),
-                        })?,
-                )))
-            } else {
-                Err(FeedError::MissingRequiredField("height".into()))
-            }
-        } else if let Some(_) = value.get("height") {
-            Err(FeedError::MissingRequiredField("width".into()))
-        } else {
-            Ok(None)
-        }?;
+    fn try_from(src: &Extension) -> Result<Self, Self::Error> {
+        let width = src.attrs.get(WIDTH_ATTR);
+        let height = src.attrs.get(HEIGHT_ATTR);
+        let dimensions = match (width, height) {
+            (Some(w), Some(h)) => Some((ext::parse(WIDTH_ATTR, w)?, ext::parse(HEIGHT_ATTR, h)?)),
+            (None, None) => None,
+            (Some(_), None) => return Err(FeedError::MissingRequiredField(HEIGHT_ATTR.into())),
+            (None, Some(_)) => return Err(FeedError::MissingRequiredField(WIDTH_ATTR.into())),
+        };
 
         Ok(VideoSource {
-            url,
-            mime: mime_str.to_string(),
+            url: ext::required_attr(src, URL_ATTR)?,
+            mime: ext::required_attr(src, MIME_ATTR)?,
             dimensions,
         })
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
+    pub fn sample() -> VideoSource {
+        VideoSource {
+            url: "https://example.com/stream/abc".into(),
+            dimensions: Some((1920, 1080)),
+            mime: "video/mp4".into(),
+        }
+    }
 
+    #[test]
+    fn round_trips_with_and_without_dimensions() {
+        for src in [sample(), VideoSource { dimensions: None, ..sample() }] {
+            let ext: Extension = src.clone().into();
+            assert_eq!(src, VideoSource::try_from(&ext).unwrap());
+        }
+    }
+
+    #[test]
+    fn rejects_half_specified_dimensions() {
+        let mut ext: Extension = sample().into();
+        ext.attrs.remove(HEIGHT_ATTR);
+        assert!(VideoSource::try_from(&ext).is_err());
+    }
+
+    #[test]
+    fn rejects_non_numeric_dimensions() {
+        let mut ext: Extension = sample().into();
+        ext.attrs.insert(WIDTH_ATTR.into(), "wide".into());
+        assert!(matches!(VideoSource::try_from(&ext), Err(FeedError::InvalidField { .. })));
+    }
 }

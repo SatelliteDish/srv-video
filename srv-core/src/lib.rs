@@ -1,5 +1,20 @@
-pub mod feed;
+//! Shared logic for every srv binary.
+//!
+//! - [`feed`]: the feed format itself (pure codec, no I/O)
+//! - [`protocol`]: constants hosts and clients must agree on
+//! - [`host`] (feature `host`): a host's feed store, videos and config
+//! - [`watch`] (feature `watch`): a viewer's follows and feed fetching
+//! - [`dirs`], [`db`], [`error`]: plumbing shared by both roles
 pub mod account;
+pub mod db;
+pub mod dirs;
+pub mod error;
+pub mod feed;
+pub mod protocol;
 
+#[cfg(feature = "host")]
 pub mod host;
+#[cfg(feature = "watch")]
 pub mod watch;
+
+pub use error::{Error, Result};

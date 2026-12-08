@@ -1,10 +1,9 @@
-use rsa::{
-    RsaPublicKey,
-    RsaPrivateKey,
-};
-use serde::{Serialize,Deserialize};
+use rsa::{RsaPrivateKey, RsaPublicKey};
+use serde::{Deserialize, Serialize};
 
+use crate::Result;
 
+const KEY_BITS: usize = 2048;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Account {
@@ -15,14 +14,14 @@ pub struct Account {
 }
 
 impl Account {
-    pub fn new() -> Self {
-        let mut rng = rand::thread_rng();
-        Self {
-            private_key: RsaPrivateKey::new(&mut rng, 2048).unwrap(),
+    /// Generates a fresh keypair. This takes a moment.
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            private_key: RsaPrivateKey::new(&mut rand::thread_rng(), KEY_BITS)?,
             username: None,
             pfp: None,
             description: None,
-        }
+        })
     }
 
     pub fn public_key(&self) -> RsaPublicKey {

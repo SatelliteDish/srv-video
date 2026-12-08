@@ -1,35 +1,30 @@
-use rss::{Channel, extension::Extension};
+//! The srv feed format: RSS 2.0 plus elements in the `srv:` namespace.
+//!
+//! This module is a pure codec with no filesystem or network access, so hosts, clients and any
+//! future backend share one definition of the spec. Each type converts to and from its
+//! `rss` representation next to its own definition.
+use rss::{Channel, Image};
+use rsa::RsaPublicKey;
 use serde::{Deserialize, Serialize};
+use std::{borrow::Cow, collections::BTreeMap};
 use thiserror::Error;
-use rsa::{
-    RsaPublicKey,
-};
 
+use crate::protocol::{EXTENSION_NAMESPACE_URL, EXTENSION_PREFIX};
 
-use std::{
-    borrow::Cow, collections::BTreeMap, fs, io, path::Path,
-};
-
+mod ext;
 mod metadata;
-pub use metadata::VideoMetadata;
-
+mod post;
+mod public_key;
 mod source;
+
+pub use metadata::VideoMetadata;
+pub use post::VideoPost;
 pub use source::VideoSource;
 
-mod post;
-pub use post::VideoPost;
+const OWNER_KEY: &str = "owner";
 
-mod public_key;
-use public_key::public_key_to_extension;
-
-use crate::feed::public_key::extension_to_public_key;
-
-pub const EXTENSION_PREFIX: &str = "srv";
-pub const EXTENSION_NAMESPACE_URL: &str = "https://srv-video.org/ns/1.0";
-
-
-
-#[derive(Debug,Error)]
+/// A feed that doesn't follow the srv spec.
+#[derive(Debug, Error)]
 pub enum FeedError {
     #[error("Missing required field \"{0}\"")]
     MissingRequiredField(Cow<'static, str>),
@@ -38,18 +33,11 @@ pub enum FeedError {
         field: Cow<'static, str>,
         value: Cow<'static, str>,
     },
-    #[error("Feed could not be parsed at all, are you sure this is a feed?")]
-    InvalidFeed,
-    #[error("Could not find feed at \"{0}\"")]
-    NotFound(String),
-    #[error("{0}")]
-    Io(#[from]io::Error),
-    #[error("{0}")]
-    Rss(#[from]rss::Error),
+    #[error("Feed could not be parsed as RSS: {0}")]
+    InvalidFeed(#[from] rss::Error),
 }
 
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Feed {
     pub title: String,
     pub owner: RsaPublicKey,
@@ -60,143 +48,108 @@ pub struct Feed {
 }
 
 impl Feed {
-    const OWNER_KEY: &str = "owner";
-
     pub fn new(title: String, owner: RsaPublicKey) -> Self {
         Self {
             title,
             owner,
-            link: String::default(),
-            description: String::default(),
-            videos: Vec::default(),
+            link: String::new(),
+            description: String::new(),
+            videos: Vec::new(),
             image: None,
         }
     }
 
-    pub fn title(&self) -> &str {
-        &self.title
+    pub fn from_xml(bytes: &[u8]) -> Result<Self, FeedError> {
+        Feed::try_from(&Channel::read_from(bytes)?)
     }
 
-    pub fn with_title(&mut self, title: String) -> &mut Self {
-        self.title = title;
-        self
-    }
-
-    pub fn link(&self) -> &str {
-        &self.link
-    }
-
-    pub fn with_link(&mut self, link: String) -> &mut Self {
-        self.link = link;
-        self
-    }
-
-    pub fn description(&self) -> &str {
-        &self.description
-    }
-
-    pub fn with_desctiption(&mut self, description: String) -> &mut Self {
-        self.description = description;
-        self
-    }
-
-    pub fn from_path(path: &Path) -> Result<Feed,FeedError> {
-        // Check path exists
-        if !fs::exists(&path).map_err(FeedError::Io)? {
-           return Err(
-                FeedError::NotFound(path.to_string_lossy().into_owned())
-            );
-        }
-
-
-        // Read file
-        let file = fs::File::open(&path)
-            .map_err(FeedError::Io)?;
-
-        // Parse to Feed
-        let stream = io::BufReader::new(&file);
-        Channel::read_from(stream)
-            .map(|fd| fd.try_into().unwrap())
-            .map_err(|_| FeedError::InvalidFeed)
-    }
-
-    pub fn write_to_path(self, path: &Path) -> Result<(), FeedError> {
-        let file = fs::File::create(&path)
-            .map_err(FeedError::Io)?;
-        Into::<Channel>::into(self).write_to(&file)
-            .map(|_| ())
-            .map_err(FeedError::Rss)
+    pub fn to_xml(self) -> Result<Vec<u8>, FeedError> {
+        Ok(Channel::from(self).write_to(Vec::new())?)
     }
 }
 
-impl TryFrom<Channel> for Feed {
+impl TryFrom<&Channel> for Feed {
     type Error = FeedError;
 
-   fn try_from(ch: Channel) -> Result<Self, Self::Error> {
-        let srv_ext = ch.extensions().get(EXTENSION_PREFIX)
-                        .ok_or(
-                            FeedError::MissingRequiredField(EXTENSION_PREFIX.into())
-                        )?;
-        let srv_owners =  srv_ext
-                .get(Self::OWNER_KEY)
-                .ok_or(FeedError::MissingRequiredField(Self::OWNER_KEY.into()))?;
-
-        let srv_owner_ext = srv_owners
-                    .get(0)
-                    .ok_or(
-                        FeedError::MissingRequiredField(Self::OWNER_KEY.into())
-                    )?;
-
-        let srv_owner_key = srv_owner_ext
-                .children
-                .get("RSAKeyValue")
-                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue key".into()))?;
-
+    fn try_from(ch: &Channel) -> Result<Self, Self::Error> {
+        let srv = ext::srv_elements(&ch.extensions)?;
+        let owner = ext::require(srv, OWNER_KEY)?;
 
         Ok(Self {
             title: ch.title.clone(),
-            owner: srv_owner_key
-                .get(0)
-                .ok_or(FeedError::MissingRequiredField("srv:RSAKeyValue values".into()))
-                .map(|ext| extension_to_public_key(ext.clone()))??,
+            owner: public_key::from_extension(ext::require(&owner.children, public_key::KEY_VALUE)?)?,
             link: ch.link.clone(),
             description: ch.description.clone(),
-            image: None,
-            videos: ch.items()
-                .into_iter()
-                .map(|it| VideoPost::try_from(it.clone()).unwrap())
-                .collect(),
+            image: ch.image.as_ref().map(|img| img.url.clone()),
+            videos: ch.items.iter().map(VideoPost::try_from).collect::<Result<_, _>>()?,
         })
     }
 }
 
 impl From<Feed> for Channel {
     fn from(feed: Feed) -> Self {
+        let Feed { title, owner, link, description, videos, image } = feed;
+        let owner = ext::parent(OWNER_KEY, [public_key::to_extension(&owner)]);
+
         Channel {
-            title: feed.title.to_string(),
-            link: feed.link.to_string(),
-            description: feed.description.to_string(),
-            namespaces: BTreeMap::from([
-                (
-                    EXTENSION_PREFIX.to_string(),
-                    EXTENSION_NAMESPACE_URL.to_string(),
-                )
-            ]),
-            items: feed.videos.into_iter().map(|v| v.into()).collect(),
-            extensions: BTreeMap::from([
-                (String::from("srv"), BTreeMap::from([
-                    (format!("owner"), vec![
-                        Extension {
-                            name: format!("{EXTENSION_PREFIX}:owner"),
-                            value: None,
-                            attrs: BTreeMap::new(),
-                            children: public_key_to_extension(feed.owner),
-                        }
-                    ]),
-                ])),
-            ]),
-            // TODO: add image support
+            image: image.map(|url| Image {
+                url,
+                title: title.clone(),
+                link: link.clone(),
+                ..Default::default()
+            }),
+            title,
+            link,
+            description,
+            namespaces: BTreeMap::from([(
+                EXTENSION_PREFIX.to_string(),
+                EXTENSION_NAMESPACE_URL.to_string(),
+            )]),
+            items: videos.into_iter().map(Into::into).collect(),
+            extensions: ext::into_extension_map([owner]),
             ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Feed {
+        Feed {
+            title: "My feed".into(),
+            owner: public_key::tests::sample(),
+            link: "https://example.com".into(),
+            description: "Videos about things".into(),
+            videos: vec![post::tests::sample(), post::tests::sample()],
+            image: Some("https://example.com/pfp.png".into()),
+        }
+    }
+
+    /// Goes through real XML, so it also checks every element is namespaced correctly
+    /// (the parser drops un-prefixed elements it doesn't know).
+    #[test]
+    fn round_trips_through_xml() {
+        let feed = sample();
+        let xml = feed.clone().to_xml().unwrap();
+        assert_eq!(feed, Feed::from_xml(&xml).unwrap());
+    }
+
+    #[test]
+    fn empty_feed_round_trips() {
+        let feed = Feed::new("Empty".into(), public_key::tests::sample());
+        assert_eq!(feed.clone(), Feed::from_xml(&feed.to_xml().unwrap()).unwrap());
+    }
+
+    #[test]
+    fn plain_rss_is_rejected() {
+        let xml = br#"<rss version="2.0"><channel><title>t</title><link>l</link><description>d</description></channel></rss>"#;
+        assert!(matches!(Feed::from_xml(xml), Err(FeedError::MissingRequiredField(_))));
+    }
+
+    #[test]
+    fn non_rss_is_rejected() {
+        assert!(matches!(Feed::from_xml(b"<html></html>"), Err(FeedError::InvalidFeed(_))));
     }
 }
