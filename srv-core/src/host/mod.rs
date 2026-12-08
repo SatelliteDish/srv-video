@@ -12,13 +12,21 @@ use crate::{Result, db};
 pub mod config;
 pub mod daemon;
 pub mod feed_store;
+pub mod image;
 pub mod video;
 
 pub use config::HostConfig;
 
-/// Order matters (videos reference feeds). Append-only once srv is released; until then,
-/// entries are edited in place and local databases are thrown away.
-const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1];
+/// A file the host serves, and its type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredFile {
+    pub path: PathBuf,
+    pub mime: String,
+}
+
+/// Order matters (videos reference feeds). Append-only: databases in use have already run
+/// the earlier entries, so changes go in a new one.
+const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2];
 
 /// A host's config plus an open database: what every host operation needs.
 ///

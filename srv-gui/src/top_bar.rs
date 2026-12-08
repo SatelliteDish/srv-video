@@ -1,8 +1,12 @@
-use iced::{ Alignment::{self, Center}, Element, Length::{self, Fill}, widget::{
-        button, container, row, text,
-    },
+//! The bar across the top: the mode switch on the left, close on the right.
+use iced::{
+    Alignment::Center,
+    Element,
+    Length::{Fill, Fixed},
+    widget::{button, container, row, space, text, tooltip},
 };
-use crate::{AppMode,  icon};
+
+use crate::{AppMode, icon, ui};
 
 #[derive(Debug, Clone)]
 pub enum TopBarAction {
@@ -11,52 +15,47 @@ pub enum TopBarAction {
 }
 
 #[derive(Debug)]
-pub struct TopBar {
-    title: String,
-}
+pub struct TopBar;
 
 impl TopBar {
     pub fn new() -> Self {
-        Self {
-            title: "SrvGui".to_string(),
-
-        }
+        Self
     }
 
-    pub fn view(&self, state: &AppMode) -> Element<'_, TopBarAction> {
-        row![
-            self.change_state_button(state),
-            container(text(&self.title))
-                .width(Fill)
-                .align_x(Center),
-            button(
-                icon::x()
-            )
-                .style(button::danger)
-                .on_press(TopBarAction::Close),
-        ].width(Fill).into()
-    }
-
-    fn change_state_button(&self, state: &AppMode) -> Element<'_, TopBarAction> {
-        let (btn_icon, msg) = match state {
-                AppMode::Watch => (
-                    icon::radio_tower(),
-                    TopBarAction::ChangeAppMode(AppMode::Host),
-                ),
-                AppMode::Host => (
-                    icon::eye(),
-                    TopBarAction::ChangeAppMode(AppMode::Watch),
-                ),
+    pub fn view(&self, mode: &AppMode) -> Element<'_, TopBarAction> {
+        let (mode_label, switch_hint) = match mode {
+            AppMode::Watch => ("Watching", "Switch to host mode"),
+            AppMode::Host => ("Hosting", "Switch to watch mode"),
         };
+        container(
+            row![
+                tooltip(
+                    self.mode_button(mode),
+                    container(text(switch_hint).size(13)).padding(6).style(container::rounded_box),
+                    tooltip::Position::Right,
+                ),
+                text(mode_label).size(16),
+                space().width(Fill),
+                text("srv").size(16).color(ui::GRAY),
+                space().width(Fill),
+                button(ui::glyph(icon::x())).style(button::danger).on_press(TopBarAction::Close),
+            ]
+            .spacing(12)
+            .align_y(Center),
+        )
+        .padding([6, 10])
+        .style(container::bordered_box)
+        .into()
+    }
 
-        button(
-            btn_icon
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center)
-        ).on_press(msg)
-            .width(Length::Fixed(50.0))
-            .height(Length::Fixed(50.0))
-            .style(match state {
+    fn mode_button(&self, mode: &AppMode) -> Element<'_, TopBarAction> {
+        let (icon, next) = match mode {
+            AppMode::Watch => (icon::radio_tower(), AppMode::Host),
+            AppMode::Host => (icon::eye(), AppMode::Watch),
+        };
+        button(container(ui::glyph(icon).size(20)).center(Fixed(24.0)))
+            .on_press(TopBarAction::ChangeAppMode(next))
+            .style(match mode {
                 AppMode::Host => button::primary,
                 AppMode::Watch => button::secondary,
             })

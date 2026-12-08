@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Host, feed_store};
+use super::{Host, StoredFile, feed_store, image};
 use crate::{
     Error, Result, dirs,
     feed::{VideoMetadata, VideoPost, VideoSource},
@@ -38,7 +38,6 @@ pub(super) const SCHEMA_V1: &str = "
 const VIDEO_DIR: &str = "videos";
 const STAGING_DIR: &str = "videos/.staging";
 const THUMBNAIL_DIR: &str = "thumbnails";
-const MAX_THUMBNAIL_BYTES: usize = 10 * 1024 * 1024;
 /// Chunk size for reading local files into an upload.
 pub const CHUNK_SIZE: usize = 8 * 1024 * 1024;
 
@@ -52,13 +51,6 @@ pub struct VideoInfo {
     pub size: u64,
     pub has_thumbnail: bool,
     pub created_at: u64,
-}
-
-/// A file to serve, and its type.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StoredFile {
-    pub path: PathBuf,
-    pub mime: String,
 }
 
 // ---- Media types ----
@@ -91,18 +83,6 @@ fn sniff_video(head: &[u8]) -> Option<Media> {
         });
     }
     None
-}
-
-fn sniff_image(head: &[u8]) -> Option<Media> {
-    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(Media { mime: "image/png", ext: "png" })
-    } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(Media { mime: "image/jpeg", ext: "jpg" })
-    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
-        Some(Media { mime: "image/webp", ext: "webp" })
-    } else {
-        None
-    }
 }
 
 fn unsupported_video() -> Error {
@@ -189,16 +169,7 @@ impl StagedUpload {
             Some(media) => media,
             None => sniff_video(&self.head).ok_or_else(unsupported_video)?,
         };
-        let thumbnail = thumbnail
-            .map(|bytes| {
-                if bytes.len() > MAX_THUMBNAIL_BYTES {
-                    return Err(Error::Invalid("thumbnail is larger than 10 MiB".into()));
-                }
-                let image = sniff_image(bytes)
-                    .ok_or_else(|| Error::Invalid("unsupported thumbnail type: use PNG, JPEG or WebP".into()))?;
-                Ok((bytes, image))
-            })
-            .transpose()?;
+        let thumbnail = thumbnail.map(|bytes| Ok::<_, Error>((bytes, image::validate(bytes, "thumbnail")?))).transpose()?;
 
         // TODO(transcode): produce the configured resolutions/formats here, each a VideoSource.
 
@@ -212,14 +183,11 @@ impl StagedUpload {
         self.placed.push(video_path);
 
         let thumbnail_rel = match thumbnail {
-            Some((bytes, image)) => {
-                dirs::ensure_dir(self.data_dir.join(THUMBNAIL_DIR))?;
-                let rel = format!("{THUMBNAIL_DIR}/{}.{}", self.id, image.ext);
-                let path = self.data_dir.join(&rel);
-                dirs::write_atomic(&path, bytes, false)?;
-                self.placed.push(path);
+            Some((bytes, kind)) => {
+                let rel = image::store(&self.data_dir, THUMBNAIL_DIR, &self.id, bytes, kind)?;
+                self.placed.push(self.data_dir.join(&rel));
                 meta.thumbnail = None; // rendered from the stored file instead
-                Some((rel, image.mime))
+                Some((rel, kind.mime))
             }
             None => None,
         };
@@ -475,17 +443,12 @@ mod tests {
     }
 
     #[test]
-    fn sniffs_media() {
+    fn sniffs_videos() {
         assert_eq!(sniff_video(&mp4(64)).unwrap().mime, "video/mp4");
         assert_eq!(sniff_video(b"\0\0\0\x14ftypqt  \0\0").unwrap().ext, "mov");
         assert_eq!(sniff_video(b"\x1A\x45\xDF\xA3\x9f\x42\x82\x84webm").unwrap().mime, "video/webm");
         assert_eq!(sniff_video(b"\x1A\x45\xDF\xA3\x9f\x42\x82\x88matroska").unwrap().ext, "mkv");
         assert_eq!(sniff_video(b"just some text, definitely not a video file at all"), None);
-
-        assert_eq!(sniff_image(PNG).unwrap().mime, "image/png");
-        assert_eq!(sniff_image(b"\xFF\xD8\xFF\xE0").unwrap().ext, "jpg");
-        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 ").unwrap().ext, "webp");
-        assert_eq!(sniff_image(b"GIF89a"), None);
     }
 
     #[test]

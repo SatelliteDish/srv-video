@@ -1,4 +1,4 @@
-//! An account is an RSA keypair plus an optional public profile. The key is the identity:
+//! An account is an RSA keypair plus an optional username. The key is the identity:
 //! its [`fingerprint`] identifies the account everywhere, and signing a challenge with it is
 //! how you prove you own it (see `api::auth`).
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -24,9 +24,9 @@ const ACCOUNT_FILE: &str = "account.json";
 pub struct Account {
     #[serde(with = "private_key_pem")]
     private_key: RsaPrivateKey,
+    /// The only profile field. Anything richer (pictures, bios) would need hosting, which most
+    /// viewers won't have. Old account files with extra fields still load; they're ignored.
     pub username: Option<String>,
-    pub pfp: Option<String>,
-    pub description: Option<String>,
 }
 
 impl Account {
@@ -36,7 +36,7 @@ impl Account {
     }
 
     pub fn from_key(private_key: RsaPrivateKey) -> Self {
-        Self { private_key, username: None, pfp: None, description: None }
+        Self { private_key, username: None }
     }
 
     /// The account stored for this user, created on first use.
@@ -173,6 +173,18 @@ pub(crate) mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn loads_files_with_old_profile_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(ACCOUNT_FILE);
+        let mut old: serde_json::Value = serde_json::to_value(sample()).unwrap();
+        old["username"] = "me".into();
+        old["pfp"] = "https://pics.example/me.png".into();
+        old["description"] = "hi".into();
+        fs::write(&path, old.to_string()).unwrap();
+        assert_eq!(Account::load_from(&path).unwrap().username.as_deref(), Some("me"));
     }
 
     #[test]

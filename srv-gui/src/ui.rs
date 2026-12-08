@@ -100,6 +100,30 @@ pub fn fixed_square<'a, M: 'a>(content: impl Into<Element<'a, M>>, size: f32) ->
     container(content).width(Fixed(size)).height(Fixed(size)).center(Fixed(size)).into()
 }
 
+/// Opens a link from a feed in the default browser or player. Feeds are untrusted, so only
+/// web URLs are opened, never `file://` or app-specific schemes.
+pub fn open_link(url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!("Not opening \"{url}\": only web links can be opened"));
+    }
+    open::that_detached(url).map_err(|e| format!("Could not open {url}: {e}"))
+}
+
+/// Shortens `s` to `max` characters, ending in "…" if cut.
+pub fn truncate(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}…", s[..cut].trim_end()),
+        None => s.to_string(),
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` for an hour or more.
+pub fn clock(secs: f64) -> String {
+    let secs = secs.max(0.0) as u64;
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut size = bytes as f64;
@@ -148,5 +172,15 @@ mod tests {
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(1_796_753_468), "2026-12-08");
         assert_eq!(date(951_782_400), "2000-02-29");
+        assert_eq!(clock(65.4), "1:05");
+        assert_eq!(clock(3725.0), "1:02:05");
+        assert_eq!(truncate("hello world", 5), "hello…");
+        assert_eq!(truncate("héllo", 10), "héllo");
+    }
+
+    #[test]
+    fn only_web_links_open() {
+        assert!(open_link("file:///etc/passwd").is_err());
+        assert!(open_link("javascript:alert(1)").is_err());
     }
 }

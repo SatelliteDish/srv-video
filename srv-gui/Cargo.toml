@@ -11,6 +11,7 @@ srv-core = { workspace = true, features = ["client", "watch"] }
 
 iced = { version = "0.14.0", features = ["tokio", "image"] }
 iced_video_player = "0.6.0"
+open = "5.3.5"
 rfd = "0.18"
 serde.workspace = true
 serde_json.workspace = true

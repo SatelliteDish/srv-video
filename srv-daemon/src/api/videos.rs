@@ -5,6 +5,7 @@ use futures::TryStreamExt as _;
 use srv_core::{
     api::videos::{META_PART, THUMBNAIL_PART, VIDEO_PART, VideoInfo, VideoMetadata},
     host::{Host, feed_store, video::{self, StagedUpload}},
+    protocol::MAX_IMAGE_BYTES,
 };
 
 use super::{Authed, feeds::owned};
@@ -13,7 +14,6 @@ use crate::{AppState, error::HttpError, with_host};
 type Json<T> = Result<web::Json<T>, HttpError>;
 
 const MAX_META_BYTES: usize = 256 * 1024;
-const MAX_THUMBNAIL_BYTES: usize = 10 * 1024 * 1024;
 
 /// The video, if `authed` may manage it (owns its feed, or is an admin).
 fn owned_video(host: &Host, id: &str, authed: &Authed) -> srv_core::Result<VideoInfo> {
@@ -68,7 +68,7 @@ pub async fn upload(
                 let bytes = read_small(field, MAX_META_BYTES).await?;
                 meta = Some(serde_json::from_slice(&bytes).map_err(|e| HttpError::bad_request(format!("bad metadata: {e}")))?);
             }
-            Some(THUMBNAIL_PART) => thumbnail = Some(read_small(field, MAX_THUMBNAIL_BYTES).await?),
+            Some(THUMBNAIL_PART) => thumbnail = Some(read_small(field, MAX_IMAGE_BYTES).await?),
             Some(VIDEO_PART) => {
                 if meta.is_none() {
                     return Err(HttpError::bad_request(format!("send the \"{META_PART}\" part before \"{VIDEO_PART}\"")));

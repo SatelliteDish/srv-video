@@ -23,7 +23,7 @@ use srv_core::{
         daemon::{self, LocalStatus},
     },
 };
-use std::{fmt, time::Duration};
+use std::{fmt, path::PathBuf, time::Duration};
 
 pub mod connection;
 mod feed;
@@ -410,6 +410,33 @@ impl HostMode {
         }
         None
     }
+}
+
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
+
+/// Opens the file dialog for one file of the given kind.
+async fn pick_file(title: &str, filter: &str, extensions: &[&str]) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter(filter, extensions)
+        .pick_file()
+        .await
+        .map(|f| f.path().to_path_buf())
+}
+
+async fn pick_image(title: &str) -> Option<PathBuf> {
+    pick_file(title, "Images", IMAGE_EXTENSIONS).await
+}
+
+/// Checks a picked image the way the host will (type and size), so a bad file is caught
+/// before anything uploads. `what` names it in the error ("thumbnail").
+fn check_image(path: &std::path::Path, what: &str) -> Result<(), String> {
+    let size = std::fs::metadata(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?.len();
+    if size > srv_core::protocol::MAX_IMAGE_BYTES as u64 {
+        return Err(format!("The {what} is {}; the limit is {}", ui::human_size(size), ui::human_size(srv_core::protocol::MAX_IMAGE_BYTES as u64)));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+    srv_core::host::image::validate(&bytes, what).map(|_| ()).map_err(|e| e.to_string())
 }
 
 async fn poll(connection: Connection, config: HostConfig, client: Option<ApiClient>) -> ServerState {

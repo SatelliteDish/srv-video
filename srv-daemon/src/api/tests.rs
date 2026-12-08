@@ -195,6 +195,35 @@ async fn feed_ownership() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
+#[actix_web::test]
+async fn feed_images() {
+    let f = fixture();
+    let app = app!(f);
+    let (admin, bob) = (login(&app, &f.admin).await, login(&app, &f.bob).await);
+    assert_eq!(create_feed(&app, &admin, &f.admin, "cats").await, StatusCode::OK);
+    let uri = spec::path(spec::feeds::FEED_IMAGE, "{slug}", "cats");
+    let png = b"\x89PNG\r\n\x1a\nimage-bytes".as_slice();
+    let put = |token: &str, body: &'static [u8]| authed(test::TestRequest::put().uri(&uri).set_payload(body), token);
+
+    assert_eq!(test::call_service(&app, put(&bob, png)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(test::call_service(&app, put(&admin, b"not an image")).await.status(), StatusCode::BAD_REQUEST);
+    let res = test::call_service(&app, put(&admin, png)).await;
+    assert_eq!(json_of(res).await["has_image_file"], true);
+
+    // Served publicly, and linked from the feed.
+    let res = test::call_service(&app, test::TestRequest::get().uri("/feeds/cats/image").to_request()).await;
+    assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+    assert_eq!(test::read_body(res).await.as_ref(), png);
+    let req = test::TestRequest::get().uri("/feeds/cats.xml").to_request();
+    let xml = String::from_utf8(test::call_and_read_body(&app, req).await.to_vec()).unwrap();
+    assert!(xml.contains("https://videos.example/feeds/cats/image"), "{xml}");
+
+    let res = test::call_service(&app, authed(test::TestRequest::delete().uri(&uri), &admin)).await;
+    assert_eq!(json_of(res).await["has_image_file"], false);
+    let res = test::call_service(&app, test::TestRequest::get().uri("/feeds/cats/image").to_request()).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
 /// A multipart body with the given `(name, bytes)` parts.
 fn multipart(parts: &[(&str, &[u8])]) -> (String, Vec<u8>) {
     const BOUNDARY: &str = "srvtestboundary";

@@ -7,11 +7,11 @@ use rusqlite::{OptionalExtension as _, Row, params};
 use serde::{Deserialize, Serialize};
 use std::fs;
 
-use super::{Host, video};
+use super::{Host, StoredFile, image, video};
 use crate::{
     Error, Result, account,
     feed::Feed,
-    unix_now,
+    protocol, unix_now,
 };
 
 pub(super) const SCHEMA_V1: &str = "
@@ -28,6 +28,14 @@ pub(super) const SCHEMA_V1: &str = "
     CREATE INDEX feeds_by_owner ON feeds (owner);
 ";
 
+/// An uploaded feed picture, served by the host. Used instead of `image` (a URL) when set.
+pub(super) const SCHEMA_V2: &str = "
+    ALTER TABLE feeds ADD COLUMN image_file TEXT;  -- relative to the data dir
+    ALTER TABLE feeds ADD COLUMN image_mime TEXT;
+";
+
+const IMAGE_DIR: &str = "feed-images";
+
 const MAX_SLUG_LEN: usize = 64;
 
 /// The editable parts of a feed.
@@ -36,6 +44,7 @@ pub struct FeedFields {
     pub title: String,
     pub link: String,
     pub description: String,
+    /// URL of an image hosted elsewhere. An uploaded image ([`set_image`]) takes priority.
     pub image: Option<String>,
 }
 
@@ -46,6 +55,9 @@ pub struct FeedInfo {
     pub owner: String,
     #[serde(flatten)]
     pub fields: FeedFields,
+    /// Whether the host stores an uploaded picture for this feed.
+    #[serde(default)]
+    pub has_image_file: bool,
     pub created_at: u64,
 }
 
@@ -79,6 +91,7 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
         slug: slug.to_string(),
         owner: account::fingerprint(owner),
         fields,
+        has_image_file: false,
         created_at: unix_now(),
     };
     let FeedFields { title, link, description, image } = &info.fields;
@@ -102,7 +115,7 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
     Ok(info)
 }
 
-const SELECT: &str = "SELECT slug, owner, title, link, description, image, created_at FROM feeds";
+const COLUMNS: &str = "slug, owner, title, link, description, image, created_at, image_file IS NOT NULL";
 
 fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
     Ok(FeedInfo {
@@ -115,11 +128,12 @@ fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
             image: row.get(5)?,
         },
         created_at: row.get(6)?,
+        has_image_file: row.get(7)?,
     })
 }
 
 pub fn get(host: &Host, slug: &str) -> Result<Option<FeedInfo>> {
-    Ok(host.db.query_row(&format!("{SELECT} WHERE slug = ?1"), [slug], from_row).optional()?)
+    Ok(host.db.query_row(&format!("SELECT {COLUMNS} FROM feeds WHERE slug = ?1"), [slug], from_row).optional()?)
 }
 
 /// Like [`get`], but a missing feed is an error.
@@ -128,11 +142,11 @@ pub fn require(host: &Host, slug: &str) -> Result<FeedInfo> {
 }
 
 pub fn list(host: &Host) -> Result<Vec<FeedInfo>> {
-    query(host, &format!("{SELECT} ORDER BY slug"), [])
+    query(host, &format!("SELECT {COLUMNS} FROM feeds ORDER BY slug"), [])
 }
 
 pub fn list_owned(host: &Host, owner_fingerprint: &str) -> Result<Vec<FeedInfo>> {
-    query(host, &format!("{SELECT} WHERE owner = ?1 ORDER BY slug"), [owner_fingerprint])
+    query(host, &format!("SELECT {COLUMNS} FROM feeds WHERE owner = ?1 ORDER BY slug"), [owner_fingerprint])
 }
 
 fn query(host: &Host, sql: &str, params: impl rusqlite::Params) -> Result<Vec<FeedInfo>> {
@@ -156,9 +170,54 @@ pub fn update(host: &Host, slug: &str, fields: FeedFields) -> Result<FeedInfo> {
     require(host, slug)
 }
 
+/// Stores an uploaded picture for the feed, replacing any previous one.
+pub fn set_image(host: &Host, slug: &str, bytes: &[u8]) -> Result<FeedInfo> {
+    let old = image_file(host, slug)?;
+    require(host, slug)?;
+    let kind = image::validate(bytes, "feed image")?;
+    let rel = image::store(host.data_dir(), IMAGE_DIR, slug, bytes, kind)?;
+    host.db.execute(
+        "UPDATE feeds SET image_file = ?2, image_mime = ?3 WHERE slug = ?1",
+        params![slug, rel, kind.mime],
+    )?;
+    // A new format means a new file name; the old one is now unused.
+    if let Some(old) = old
+        && old.path != host.data_dir().join(&rel)
+    {
+        let _ = fs::remove_file(old.path);
+    }
+    require(host, slug)
+}
+
+/// Removes the uploaded picture, so the feed's image URL (if any) is used again.
+pub fn remove_image(host: &Host, slug: &str) -> Result<FeedInfo> {
+    let old = image_file(host, slug)?;
+    require(host, slug)?;
+    host.db.execute("UPDATE feeds SET image_file = NULL, image_mime = NULL WHERE slug = ?1", [slug])?;
+    if let Some(old) = old {
+        let _ = fs::remove_file(old.path);
+    }
+    require(host, slug)
+}
+
+/// The uploaded picture to serve, if the feed has one.
+pub fn image_file(host: &Host, slug: &str) -> Result<Option<StoredFile>> {
+    let row: Option<(Option<String>, Option<String>)> = host
+        .db
+        .query_row("SELECT image_file, image_mime FROM feeds WHERE slug = ?1", [slug], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    Ok(match row {
+        Some((Some(rel), Some(mime))) => Some(StoredFile { path: host.data_dir().join(rel), mime }),
+        _ => None,
+    })
+}
+
 /// Deletes the feed, its videos, and their files.
 pub fn remove(host: &Host, slug: &str) -> Result<()> {
-    let files = video::files_in_feed(host, slug)?;
+    let mut files = video::files_in_feed(host, slug)?;
+    files.extend(image_file(host, slug)?.map(|f| f.path));
     if host.db.execute("DELETE FROM feeds WHERE slug = ?1", [slug])? == 0 {
         return Err(Error::NotFound(format!("feed \"{slug}\"")));
     }
@@ -174,15 +233,15 @@ pub fn render(host: &Host, slug: &str) -> Result<Feed> {
     let (info, owner_key) = host
         .db
         .query_row(
-            "SELECT slug, owner, title, link, description, image, created_at, owner_key
-             FROM feeds WHERE slug = ?1",
+            &format!("SELECT {COLUMNS}, owner_key FROM feeds WHERE slug = ?1"),
             [slug],
-            |row| Ok((from_row(row)?, row.get::<_, String>(7)?)),
+            |row| Ok((from_row(row)?, row.get::<_, String>(8)?)),
         )
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("feed \"{slug}\"")))?;
 
     let FeedFields { title, link, description, image } = info.fields;
+    let image = if info.has_image_file { Some(protocol::feed_image_url(&host.config.public_url, slug)) } else { image };
     Ok(Feed {
         title,
         link,
@@ -236,6 +295,46 @@ pub(crate) mod tests {
         remove(&host, "a").unwrap();
         assert_eq!(get(&host, "a").unwrap(), None);
         assert!(matches!(remove(&host, "a"), Err(Error::NotFound(_))));
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest-of-png";
+    const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0rest-of-jpeg";
+
+    #[test]
+    fn uploaded_images() {
+        let (host, _dir) = Host::for_test();
+        let owner = sample_account();
+        let with_url = FeedFields { image: Some("https://elsewhere.example/pic.png".into()), ..fields("A") };
+        create(&host, "a", &owner.public_key(), with_url).unwrap();
+        assert_eq!(render(&host, "a").unwrap().image.as_deref(), Some("https://elsewhere.example/pic.png"));
+
+        // An upload takes priority over the URL...
+        assert!(set_image(&host, "a", PNG).unwrap().has_image_file);
+        assert_eq!(render(&host, "a").unwrap().image.as_deref(), Some("https://host.example/feeds/a/image"));
+        let stored = image_file(&host, "a").unwrap().unwrap();
+        assert_eq!((stored.mime.as_str(), fs::read(&stored.path).unwrap().as_slice()), ("image/png", PNG));
+
+        // ...replacing it in another format removes the old file...
+        set_image(&host, "a", JPEG).unwrap();
+        assert!(!stored.path.exists());
+        assert_eq!(image_file(&host, "a").unwrap().unwrap().mime, "image/jpeg");
+
+        // ...and removing it brings the URL back.
+        assert!(!remove_image(&host, "a").unwrap().has_image_file);
+        assert_eq!(render(&host, "a").unwrap().image.as_deref(), Some("https://elsewhere.example/pic.png"));
+
+        assert!(set_image(&host, "a", b"not an image").is_err());
+        assert!(matches!(set_image(&host, "nope", PNG), Err(Error::NotFound(_))));
+    }
+
+    #[test]
+    fn removing_a_feed_removes_its_image() {
+        let (host, _dir) = Host::for_test();
+        create(&host, "a", &sample_account().public_key(), fields("A")).unwrap();
+        set_image(&host, "a", PNG).unwrap();
+        let path = image_file(&host, "a").unwrap().unwrap().path;
+        remove(&host, "a").unwrap();
+        assert!(!path.exists());
     }
 
     #[test]

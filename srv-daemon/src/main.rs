@@ -2,7 +2,7 @@ use actix_web::{App, HttpResponse, HttpServer, dev::ServerHandle, web};
 use slog::{Drain as _, Logger, info, o, warn};
 use srv_core::{
     host::{Host, HostConfig, daemon::ControlFile, feed_store},
-    protocol::{FEED_MIME, FEED_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
+    protocol::{FEED_IMAGE_ROUTE, FEED_MIME, FEED_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
     unix_now,
 };
 use std::{io, sync::OnceLock, time::Instant};
@@ -54,6 +54,7 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.route(FEED_ROUTE, web::get().to(feed))
         .route(STREAM_ROUTE, web::get().to(stream::stream))
         .route(THUMBNAIL_ROUTE, web::get().to(stream::thumbnail))
+        .route(FEED_IMAGE_ROUTE, web::get().to(stream::feed_image))
         .configure(api::routes);
 }
 

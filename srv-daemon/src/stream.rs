@@ -1,5 +1,5 @@
-//! `GET /stream/{id}` and `GET /thumbnail/{id}`: serve stored files, with HTTP range support
-//! so players can seek.
+//! The public file routes (videos, thumbnails, feed pictures), with HTTP range support so
+//! players can seek.
 use actix_web::{
     HttpRequest, HttpResponse, Result, error,
     http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, IF_RANGE, LAST_MODIFIED, RANGE},
@@ -8,7 +8,7 @@ use actix_web::{
 use chrono::{DateTime, Utc};
 use futures::TryStreamExt as _;
 use slog::{Logger, error, o};
-use srv_core::host::video::{self, StoredFile};
+use srv_core::host::{StoredFile, feed_store, video};
 use std::{io::SeekFrom, ops::RangeInclusive};
 use tap::TapFallible as _;
 use tokio::{
@@ -32,6 +32,12 @@ pub async fn thumbnail(state: web::Data<AppState>, id: web::Path<String>, req: H
     let log = state.log.new(o!("route" => format!("/thumbnail/{id}")));
     let file = with_host(&state, move |host| video::thumbnail_file(host, &id)).await?;
     serve(log, file.ok_or_else(|| error::ErrorNotFound("No such thumbnail"))?, &req).await
+}
+
+pub async fn feed_image(state: web::Data<AppState>, slug: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
+    let log = state.log.new(o!("route" => format!("/feeds/{slug}/image")));
+    let file = with_host(&state, move |host| feed_store::image_file(host, &slug)).await?;
+    serve(log, file.ok_or_else(|| error::ErrorNotFound("No uploaded image"))?, &req).await
 }
 
 async fn serve(log: Logger, stored: StoredFile, req: &HttpRequest) -> Result<HttpResponse> {

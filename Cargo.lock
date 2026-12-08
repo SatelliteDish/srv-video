@@ -5792,6 +5792,7 @@ dependencies = [
  "iced",
  "iced_lucide",
  "iced_video_player",
+ "open",
  "rfd",
  "serde",
  "serde_json",

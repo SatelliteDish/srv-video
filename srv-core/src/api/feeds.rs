@@ -7,6 +7,9 @@ pub use crate::host::feed_store::{FeedFields, FeedInfo};
 pub const FEEDS: &str = "/api/v1/feeds";
 /// `GET`, `PUT` [`FeedFields`], `DELETE`.
 pub const FEED: &str = "/api/v1/feeds/{slug}";
+/// `PUT` the image file as the body (PNG, JPEG or WebP, up to
+/// [`MAX_IMAGE_BYTES`](crate::protocol::MAX_IMAGE_BYTES)), or `DELETE` it.
+pub const FEED_IMAGE: &str = "/api/v1/feeds/{slug}/image";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateFeed {
@@ -45,6 +48,22 @@ impl super::ApiClient {
 
     pub async fn delete_feed(&self, slug: &str) -> crate::Result<()> {
         let url = self.url(&super::path(FEED, "{slug}", slug));
+        self.authed(|http| http.delete(&url)).await
+    }
+
+    /// Uploads `file` as the feed's picture, replacing any previous upload.
+    pub async fn set_feed_image(&self, slug: &str, file: &std::path::Path) -> crate::Result<FeedInfo> {
+        let bytes = tokio::fs::read(file).await?;
+        // Checked here too, so an oversized file fails with a clear message before uploading.
+        crate::host::image::validate(&bytes, "feed image")?;
+        let url = self.url(&super::path(FEED_IMAGE, "{slug}", slug));
+        self.authed(|http| http.put(&url).header(reqwest::header::CONTENT_TYPE, "application/octet-stream").body(bytes.clone()))
+            .await
+    }
+
+    /// Removes the uploaded picture, so the feed's image URL (if any) is used again.
+    pub async fn remove_feed_image(&self, slug: &str) -> crate::Result<FeedInfo> {
+        let url = self.url(&super::path(FEED_IMAGE, "{slug}", slug));
         self.authed(|http| http.delete(&url)).await
     }
 

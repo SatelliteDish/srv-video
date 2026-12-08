@@ -3,9 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
 use crate::{
-    Result, unix_now,
+    Error, Result, unix_now,
     dirs::{self, Role},
     feed::Feed,
+    protocol::MAX_IMAGE_BYTES,
 };
 
 /// Fetches and parses the feed at `url`, updating the cache on success.
@@ -15,6 +16,23 @@ pub async fn fetch_feed(url: &str) -> Result<Feed> {
     // The cache is an optimisation: failing to write it shouldn't fail the fetch.
     let _ = store(url, &feed);
     Ok(feed)
+}
+
+/// Downloads an image a feed links to. Feeds are untrusted, so only http(s) URLs are
+/// fetched, and the download stops at [`MAX_IMAGE_BYTES`] rather than trusting the server.
+pub async fn fetch_image(url: &str) -> Result<Vec<u8>> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(Error::Invalid(format!("not a web URL: {url}")));
+    }
+    let mut response = reqwest::get(url).await?.error_for_status()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+            return Err(Error::Invalid(format!("image is larger than {} MiB", MAX_IMAGE_BYTES / (1024 * 1024))));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

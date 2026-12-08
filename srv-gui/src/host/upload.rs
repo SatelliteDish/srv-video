@@ -21,11 +21,10 @@ use std::{
     },
 };
 
-use super::{Ctx, Page, videos::split_tags};
+use super::{Ctx, Page, check_image, pick_file, pick_image, videos::split_tags};
 use crate::{icon, ui};
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
 #[derive(Default)]
 pub struct State {
@@ -79,15 +78,6 @@ fn wrap(msg: Message) -> super::Message {
     super::Message::Upload(msg)
 }
 
-async fn pick(title: &str, filter: &str, extensions: &[&str]) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_title(title)
-        .add_filter(filter, extensions)
-        .pick_file()
-        .await
-        .map(|f| f.path().to_path_buf())
-}
-
 /// "my_cat-video.mp4" → "my cat video"
 fn title_from(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-', '.'], " ").trim().to_string()).unwrap_or_default()
@@ -125,7 +115,7 @@ impl State {
     pub fn update(&mut self, msg: Message, ctx: &Ctx) -> Task<super::Message> {
         match msg {
             Message::PickFile => {
-                return Task::perform(pick("Choose a video", "Videos", VIDEO_EXTENSIONS), |p| wrap(Message::FilePicked(p)));
+                return Task::perform(pick_file("Choose a video", "Videos", VIDEO_EXTENSIONS), |p| wrap(Message::FilePicked(p)));
             }
             Message::FilePicked(Some(path)) => {
                 if self.title.trim().is_empty() {
@@ -157,9 +147,12 @@ impl State {
                 }
             }
             Message::PickThumbnail => {
-                return Task::perform(pick("Choose a thumbnail", "Images", IMAGE_EXTENSIONS), |p| wrap(Message::ThumbnailPicked(p)));
+                return Task::perform(pick_image("Choose a thumbnail"), |p| wrap(Message::ThumbnailPicked(p)));
             }
-            Message::ThumbnailPicked(Some(path)) => self.thumbnail = Some(path),
+            Message::ThumbnailPicked(Some(path)) => match check_image(&path, "thumbnail") {
+                Ok(()) => self.thumbnail = Some(path),
+                Err(e) => self.notice = Some(Err(e)),
+            },
             Message::ClearThumbnail => self.thumbnail = None,
             Message::Publish => return self.publish(ctx),
             Message::Progress(done, total) => {
@@ -319,7 +312,7 @@ impl State {
             .into(),
             None => ui::icon_button(icon::image(), "Choose a thumbnail…", Some(wrap(Message::PickThumbnail))).into(),
         };
-        ui::field("Thumbnail (PNG, JPEG or WebP)", content)
+        ui::field("Thumbnail (PNG, JPEG or WebP, up to 5 MiB)", content)
     }
 
     fn references_view(&self) -> Element<'_, super::Message> {

@@ -1,43 +1,32 @@
+//! The sidebar in watch mode: the feeds you follow.
 use iced::{
-    Element, Length,
-    widget::{button, button::text as text_button, column, text},
+    Element,
+    Length::Fill,
+    widget::{button, column, text},
 };
 use srv_core::watch::FollowedFeed;
 
-#[derive(Debug, Clone)]
-pub enum FeedListMessage {
-    Select(FollowedFeed),
-}
+use super::Message;
+use crate::ui;
 
-#[derive(Debug, Default)]
-pub struct FeedList {
-    /// URL of the selected feed.
-    pub selected: Option<String>,
-}
-
-impl FeedList {
-    pub fn view<'e>(&'e self, feeds: &'e [FollowedFeed]) -> Element<'e, FeedListMessage> {
-        let items = feeds.iter().map(|feed| {
-            let active = self.selected.as_deref() == Some(feed.url.as_str());
-            feed_list_item(feed, active)
-        });
-
-        column![crate::ui::subtle("FOLLOWING"), column(items).spacing(4)].spacing(8).into()
+pub fn view<'a>(following: &'a [FollowedFeed], selected: Option<&str>) -> Element<'a, Message> {
+    let mut list = column![ui::subtle("FOLLOWING")].spacing(6);
+    if following.is_empty() {
+        return list.push(ui::subtle("Feeds you follow show up here.")).into();
     }
-
-    pub fn update(&mut self, msg: FeedListMessage) {
-        match msg {
-            FeedListMessage::Select(feed) => self.selected = Some(feed.url),
+    for feed in following {
+        let active = selected == Some(feed.url.as_str());
+        let mut label = column![text(feed.state.title())].spacing(2);
+        let description = feed.state.description();
+        if !description.is_empty() {
+            label = label.push(ui::subtle(ui::truncate(description, 40)));
         }
+        list = list.push(
+            button(label)
+                .width(Fill)
+                .style(if active { button::primary } else { button::text })
+                .on_press(Message::Select(feed.clone())),
+        );
     }
-}
-
-fn feed_list_item(feed: &FollowedFeed, active: bool) -> Element<'_, FeedListMessage> {
-    button(column![text(feed.state.title()), crate::ui::subtle(feed.state.description())])
-        .width(Length::Fill)
-        .on_press(FeedListMessage::Select(feed.clone()))
-        .style(move |theme, status| {
-            text_button(theme, if active { button::Status::Pressed } else { status })
-        })
-        .into()
+    list.into()
 }

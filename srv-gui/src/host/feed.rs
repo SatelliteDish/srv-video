@@ -1,14 +1,15 @@
 //! The Feed page: create a feed, or edit/delete the one selected in the sidebar.
 use iced::{
     Alignment::Center,
-    Element,
-    Length::Fill,
+    ContentFit, Element,
+    Length::{Fill, Fixed},
     Task,
-    widget::{button, column, row, scrollable, text, text_input},
+    widget::{button, column, image, row, scrollable, text, text_input},
 };
 use srv_core::api::feeds::{FeedFields, FeedInfo};
+use std::path::PathBuf;
 
-use super::Ctx;
+use super::{Ctx, check_image, pick_image};
 use crate::{icon, ui};
 
 #[derive(Debug, Default)]
@@ -21,7 +22,14 @@ pub struct State {
     title: String,
     link: String,
     description: String,
+    /// An image URL, used when there's no uploaded image.
     image: String,
+    /// A local image picked to upload on save.
+    image_file: Option<PathBuf>,
+    /// Whether the host has an uploaded image for this feed...
+    has_uploaded: bool,
+    /// ...and whether to delete it on save.
+    remove_uploaded: bool,
     busy: bool,
     confirm_delete: bool,
     notice: Option<Result<String, String>>,
@@ -34,8 +42,12 @@ pub enum Message {
     Link(String),
     Description(String),
     Image(String),
+    PickImage,
+    ImagePicked(Option<PathBuf>),
+    ClearImage,
     Submit,
-    Saved(Result<FeedInfo, String>),
+    /// `feed` is set if the feed itself was saved, even if the image step then failed.
+    Saved { feed: Option<FeedInfo>, error: Option<String> },
     Delete,
     ConfirmDelete(bool),
     Deleted(Result<(), String>),
@@ -80,6 +92,7 @@ impl State {
             link,
             description,
             image: image.unwrap_or_default(),
+            has_uploaded: feed.has_image_file,
             ..Self::default()
         };
     }
@@ -108,29 +121,58 @@ impl State {
             Message::Link(v) => self.link = v,
             Message::Description(v) => self.description = v,
             Message::Image(v) => self.image = v,
+            Message::PickImage => return Task::perform(pick_image("Choose the feed's image"), |p| wrap(Message::ImagePicked(p))),
+            Message::ImagePicked(None) => {}
+            Message::ImagePicked(Some(path)) => match check_image(&path, "feed image") {
+                // One image at a time: a file replaces the URL.
+                Ok(()) => {
+                    self.image_file = Some(path);
+                    self.image.clear();
+                }
+                Err(e) => self.notice = Some(Err(e)),
+            },
+            Message::ClearImage => {
+                if self.image_file.take().is_none() && self.has_uploaded {
+                    self.remove_uploaded = true;
+                }
+            }
             Message::Submit => {
                 let Some(client) = ctx.client.cloned() else { return Task::none() };
                 let (slug, fields, editing) = (self.slug.trim().to_string(), self.fields(), self.editing.is_some());
+                let (image_file, remove_uploaded) = (self.image_file.clone(), self.remove_uploaded);
                 self.busy = true;
                 return Task::perform(
                     async move {
-                        let result = if editing { client.update_feed(&slug, fields).await } else { client.create_feed(&slug, fields).await };
-                        result.map_err(|e| e.to_string())
+                        let saved = if editing { client.update_feed(&slug, fields).await } else { client.create_feed(&slug, fields).await };
+                        let feed = match saved {
+                            Ok(feed) => feed,
+                            Err(e) => return (None, Some(e.to_string())),
+                        };
+                        let image = match (image_file, remove_uploaded) {
+                            (Some(path), _) => client.set_feed_image(&slug, &path).await,
+                            (None, true) => client.remove_feed_image(&slug).await,
+                            (None, false) => return (Some(feed), None),
+                        };
+                        match image {
+                            Ok(feed) => (Some(feed), None),
+                            Err(e) => (Some(feed), Some(format!("Saved, but the image didn't update: {e}"))),
+                        }
                     },
-                    |r| wrap(Message::Saved(r)),
+                    |(feed, error)| wrap(Message::Saved { feed, error }),
                 );
             }
-            Message::Saved(result) => {
+            Message::Saved { feed, error } => {
                 self.busy = false;
-                match result {
-                    Ok(feed) => {
-                        let created = self.is_creating();
-                        self.edit(&feed);
-                        self.notice = Some(Ok(if created { "Feed created" } else { "Saved" }.into()));
-                        return Task::done(super::Message::ReloadFeeds(Some(feed.slug)));
-                    }
-                    Err(e) => self.notice = Some(Err(e)),
-                }
+                let created = self.is_creating();
+                let reload = feed.as_ref().map(|feed| {
+                    self.edit(feed);
+                    Task::done(super::Message::ReloadFeeds(Some(feed.slug.clone())))
+                });
+                self.notice = Some(match error {
+                    Some(e) => Err(e),
+                    None => Ok(if created { "Feed created" } else { "Saved" }.into()),
+                });
+                return reload.unwrap_or_else(Task::none);
             }
             Message::Delete => self.confirm_delete = true,
             Message::ConfirmDelete(false) => self.confirm_delete = false,
@@ -189,7 +231,7 @@ impl State {
         page = page
             .push(ui::field("Description", input("What's this feed about?", &self.description, Message::Description)))
             .push(ui::field("Website (optional)", input("https://…", &self.link, Message::Link)))
-            .push(ui::field("Image URL (optional)", input("https://…", &self.image, Message::Image)));
+            .push(ui::field("Image (optional)", self.image_view()));
 
         let can_submit = !self.busy && !self.title.trim().is_empty() && !self.slug.trim().is_empty();
         let mut actions = row![button(text(if creating { "Create feed" } else { "Save" })).on_press_maybe(can_submit.then_some(wrap(Message::Submit)))].spacing(8);
@@ -222,6 +264,44 @@ impl State {
             });
         }
         scrollable(page).into()
+    }
+}
+
+impl State {
+    /// A URL box with a button to pick a local file instead; or the chosen/uploaded image.
+    fn image_view(&self) -> Element<'_, super::Message> {
+        let change = |label| ui::icon_button(icon::folder_open(), label, Some(wrap(Message::PickImage)));
+        let remove = ui::icon_button(icon::x(), "Remove", Some(wrap(Message::ClearImage)));
+        if let Some(path) = &self.image_file {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return row![
+                image(image::Handle::from_path(path)).width(Fixed(72.0)).height(Fixed(72.0)).content_fit(ContentFit::Cover),
+                column![text(name), ui::subtle("Uploads when you save")].width(Fill),
+                change("Change…"),
+                remove,
+            ]
+            .spacing(10)
+            .align_y(Center)
+            .into();
+        }
+        if self.has_uploaded && !self.remove_uploaded {
+            return row![
+                ui::glyph(icon::image()).size(22),
+                text("Using an uploaded image").width(Fill),
+                change("Replace…"),
+                remove,
+            ]
+            .spacing(10)
+            .align_y(Center)
+            .into();
+        }
+        row![
+            text_input("https://…", &self.image).on_input(|v| wrap(Message::Image(v))),
+            change("Choose file…"),
+        ]
+        .spacing(8)
+        .align_y(Center)
+        .into()
     }
 }
 

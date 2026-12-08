@@ -1,7 +1,7 @@
 //! Handlers for the management API. Each file mirrors `srv_core::api::<same name>`, which
 //! holds the route paths and request/response types.
 use actix_web::web;
-use srv_core::api as spec;
+use srv_core::{api as spec, protocol::MAX_IMAGE_BYTES};
 
 use crate::error::HttpError;
 
@@ -33,6 +33,13 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
             .route(web::get().to(feeds::get))
             .route(web::put().to(feeds::update))
             .route(web::delete().to(feeds::remove)),
+    )
+    .service(
+        web::resource(spec::feeds::FEED_IMAGE)
+            // The default body limit (256 KiB) is too small for images.
+            .app_data(web::PayloadConfig::new(MAX_IMAGE_BYTES))
+            .route(web::put().to(feeds::set_image))
+            .route(web::delete().to(feeds::remove_image)),
     )
     .service(
         web::resource(spec::videos::FEED_VIDEOS)

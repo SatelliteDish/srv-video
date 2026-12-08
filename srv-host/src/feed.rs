@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use clap::{Args, Subcommand};
 use srv_core::{
     account::{self, Account},
@@ -12,6 +12,16 @@ pub enum FeedCommand {
     Create(CreateArgs),
     /// List this host's feeds
     List,
+    /// Upload a PNG, JPEG or WebP file as a feed's picture (used instead of its image URL)
+    Image {
+        slug: String,
+        /// The image file
+        #[arg(required_unless_present = "remove")]
+        file: Option<std::path::PathBuf>,
+        /// Remove the uploaded picture instead, going back to the image URL (if any)
+        #[arg(long, conflicts_with = "file")]
+        remove: bool,
+    },
     /// Delete a feed and all of its videos
     Remove { slug: String },
 }
@@ -57,6 +67,16 @@ pub fn run(host: &Host, cmd: FeedCommand) -> Result<()> {
                     account::short_fingerprint(&feed.owner),
                     protocol::feed_url(&host.config.public_url, &feed.slug)
                 );
+            }
+        }
+        FeedCommand::Image { slug, file, remove } => {
+            if remove {
+                feed_store::remove_image(host, &slug)?;
+                println!("Removed the uploaded picture for \"{slug}\"");
+            } else if let Some(file) = file {
+                let bytes = std::fs::read(&file).with_context(|| format!("could not read {}", file.display()))?;
+                feed_store::set_image(host, &slug, &bytes)?;
+                println!("Set the picture for \"{slug}\" ({})", protocol::feed_image_url(&host.config.public_url, &slug));
             }
         }
         FeedCommand::Remove { slug } => {

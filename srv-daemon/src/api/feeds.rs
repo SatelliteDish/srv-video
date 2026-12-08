@@ -54,6 +54,29 @@ pub async fn update(
     Ok(web::Json(feed))
 }
 
+pub async fn set_image(
+    state: web::Data<AppState>,
+    authed: Authed,
+    slug: web::Path<String>,
+    body: web::Bytes,
+) -> Json<FeedInfo> {
+    let feed = with_host(&state, move |host| {
+        owned(host, &slug, &authed)?;
+        feed_store::set_image(host, &slug, &body)
+    })
+    .await?;
+    Ok(web::Json(feed))
+}
+
+pub async fn remove_image(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>) -> Json<FeedInfo> {
+    let feed = with_host(&state, move |host| {
+        owned(host, &slug, &authed)?;
+        feed_store::remove_image(host, &slug)
+    })
+    .await?;
+    Ok(web::Json(feed))
+}
+
 pub async fn remove(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>) -> Result<HttpResponse, HttpError> {
     with_host(&state, move |host| {
         owned(host, &slug, &authed)?;

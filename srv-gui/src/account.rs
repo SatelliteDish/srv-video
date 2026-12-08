@@ -17,8 +17,6 @@ pub struct AccountState {
     account: Option<Account>,
     pub page_open: bool,
     username: String,
-    pfp: String,
-    description: String,
     status: Option<Result<String, String>>,
 }
 
@@ -27,8 +25,6 @@ pub enum Message {
     OpenPage,
     ClosePage,
     Username(String),
-    Pfp(String),
-    Description(String),
     Save,
     Copy(String),
     Export,
@@ -38,8 +34,6 @@ pub enum Message {
 impl AccountState {
     pub fn set(&mut self, account: Account) {
         self.username = account.username.clone().unwrap_or_default();
-        self.pfp = account.pfp.clone().unwrap_or_default();
-        self.description = account.description.clone().unwrap_or_default();
         self.account = Some(account);
     }
 
@@ -48,14 +42,9 @@ impl AccountState {
             Message::OpenPage => self.page_open = true,
             Message::ClosePage => self.page_open = false,
             Message::Username(v) => self.username = v,
-            Message::Pfp(v) => self.pfp = v,
-            Message::Description(v) => self.description = v,
             Message::Save => {
                 let Some(account) = &mut self.account else { return Task::none() };
-                let non_empty = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
-                account.username = non_empty(&self.username);
-                account.pfp = non_empty(&self.pfp);
-                account.description = non_empty(&self.description);
+                account.username = Some(self.username.trim().to_string()).filter(|s| !s.is_empty());
                 self.status = Some(account.save().map(|()| "Saved".into()).map_err(|e| e.to_string()));
             }
             Message::Copy(value) => {
@@ -124,10 +113,14 @@ impl AccountState {
         let content = column![
             row![ui::heading("Account").width(Fill), button(text("Close")).on_press(Message::ClosePage)].align_y(Center),
             ui::subtle("Your account is a keypair stored on this computer. Hosts know you by its fingerprint."),
-            ui::field("Username", text_input("Anonymous", &self.username).on_input(Message::Username)),
-            ui::field("Profile picture URL", text_input("https://…", &self.pfp).on_input(Message::Pfp)),
-            ui::field("About you", text_input("", &self.description).on_input(Message::Description)),
-            button(text("Save profile")).on_press(Message::Save),
+            ui::field(
+                "Username",
+                row![
+                    text_input("Anonymous", &self.username).on_input(Message::Username).on_submit(Message::Save),
+                    button(text("Save")).on_press(Message::Save),
+                ]
+                .spacing(8),
+            ),
             ui::field(
                 "Fingerprint",
                 row![
