@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::{Result, db};
 
 pub mod config;
+pub mod daemon;
 pub mod feed_store;
 pub mod video;
 

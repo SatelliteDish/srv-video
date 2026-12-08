@@ -83,7 +83,7 @@ fn add(host: &Host, args: AddArgs) -> Result<()> {
     };
 
     let video = video::publish_file(host, &args.feed, &args.path, meta, args.thumbnail.as_deref(), |done, total| {
-        let percent = if total == 0 { 100 } else { done * 100 / total };
+        let percent = (done * 100).checked_div(total).unwrap_or(100);
         eprint!("\rUploading {percent:>3}%");
         let _ = std::io::stderr().flush();
     })

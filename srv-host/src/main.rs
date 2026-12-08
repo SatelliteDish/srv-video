@@ -7,6 +7,7 @@ use srv_core::host::{Host, HostConfig};
 mod account;
 mod admin;
 mod feed;
+mod server;
 mod video;
 
 #[derive(Debug, Parser)]
@@ -26,6 +27,9 @@ enum CliCommand {
     /// Manage feeds
     #[command(subcommand)]
     Feed(feed::FeedCommand),
+    /// Run this host's server in the background
+    #[command(subcommand)]
+    Server(server::ServerCommand),
     /// Manage videos
     #[command(subcommand)]
     Video(video::VideoCommand),
@@ -37,6 +41,7 @@ fn main() -> Result<()> {
         CliCommand::Account => account::show(),
         CliCommand::Admin(cmd) => admin::run(cmd),
         CliCommand::Feed(cmd) => feed::run(&Host::open(config)?, cmd),
+        CliCommand::Server(cmd) => server::run(&config, cmd),
         CliCommand::Video(cmd) => video::run(&Host::open(config)?, cmd),
     }
 }

@@ -13,6 +13,14 @@ impl HttpError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self { status, message: message.into() }
     }
+
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, message)
+    }
+
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, message)
+    }
 }
 
 impl From<Error> for HttpError {
@@ -21,17 +29,24 @@ impl From<Error> for HttpError {
             Error::NotFound(_) => StatusCode::NOT_FOUND,
             Error::Conflict(_) => StatusCode::CONFLICT,
             Error::Invalid(_) | Error::Feed(_) => StatusCode::BAD_REQUEST,
+            Error::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Error::Forbidden(_) => StatusCode::FORBIDDEN,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        // Don't leak internals (paths, SQL) to clients.
-        let message = if status.is_server_error() { "Internal server error".to_string() } else { e.to_string() };
+        let message = match e {
+            // Don't leak internals (paths, SQL) to clients.
+            _ if status.is_server_error() => "Internal server error".to_string(),
+            // The client re-wraps these by status, so send just the detail.
+            Error::NotFound(m) | Error::Conflict(m) | Error::Invalid(m) | Error::Unauthorized(m) | Error::Forbidden(m) => m,
+            other => other.to_string(),
+        };
         Self { status, message }
     }
 }
 
 impl From<actix_web::error::BlockingError> for HttpError {
     fn from(_: actix_web::error::BlockingError) -> Self {
-        Self::new(StatusCode::SERVICE_UNAVAILABLE, "Server is overloaded")
+        Self::unavailable("Server is overloaded")
     }
 }
 

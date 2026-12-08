@@ -1,11 +1,13 @@
-use actix_web::{App, HttpResponse, HttpServer, web};
-use slog::{Drain as _, Logger, info, o};
+use actix_web::{App, HttpResponse, HttpServer, dev::ServerHandle, web};
+use slog::{Drain as _, Logger, info, o, warn};
 use srv_core::{
-    host::{Host, HostConfig, feed_store},
+    host::{Host, HostConfig, daemon::ControlFile, feed_store},
     protocol::{FEED_MIME, FEED_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
+    unix_now,
 };
-use std::io;
+use std::{io, sync::OnceLock, time::Instant};
 
+mod api;
 mod error;
 mod stream;
 
@@ -14,6 +16,22 @@ use error::HttpError;
 pub struct AppState {
     pub config: HostConfig,
     pub log: Logger,
+    pub auth: api::AuthState,
+    pub started: Instant,
+    /// Set once the server is running; the shutdown endpoint uses it.
+    pub server: OnceLock<ServerHandle>,
+}
+
+impl AppState {
+    pub fn new(config: HostConfig, log: Logger) -> srv_core::Result<Self> {
+        Ok(Self {
+            auth: api::AuthState::load_or_create(&config)?,
+            config,
+            log,
+            started: Instant::now(),
+            server: OnceLock::new(),
+        })
+    }
 }
 
 /// Runs `f` against a freshly opened [`Host`] on actix's blocking pool (rusqlite is sync).
@@ -31,6 +49,14 @@ async fn feed(state: web::Data<AppState>, slug: web::Path<String>) -> Result<Htt
     Ok(HttpResponse::Ok().content_type(FEED_MIME).body(xml))
 }
 
+/// Every route: the public ones viewers use, plus the management API.
+pub fn routes(cfg: &mut web::ServiceConfig) {
+    cfg.route(FEED_ROUTE, web::get().to(feed))
+        .route(STREAM_ROUTE, web::get().to(stream::stream))
+        .route(THUMBNAIL_ROUTE, web::get().to(stream::thumbnail))
+        .configure(api::routes);
+}
+
 fn logger() -> Logger {
     let decorator = slog_term::TermDecorator::new().build();
     let drain = slog_term::FullFormat::new(decorator).build().fuse();
@@ -43,17 +69,33 @@ async fn main() -> io::Result<()> {
     let config = HostConfig::load(None).map_err(io::Error::other)?;
     let log = logger();
     let (bind, port) = (config.server.bind.clone(), config.server.port);
+    let state = web::Data::new(AppState::new(config.clone(), log.clone()).map_err(io::Error::other)?);
 
-    info!(log, "Listening on {bind}:{port}, public URL {}", config.public_url);
-    let state = web::Data::new(AppState { config, log });
-    HttpServer::new(move || {
-        App::new()
-            .app_data(state.clone())
-            .route(FEED_ROUTE, web::get().to(feed))
-            .route(STREAM_ROUTE, web::get().to(stream::stream))
-            .route(THUMBNAIL_ROUTE, web::get().to(stream::thumbnail))
+    let server = HttpServer::new({
+        let state = state.clone();
+        move || App::new().app_data(state.clone()).configure(routes)
     })
-    .bind((bind, port))?
-    .run()
-    .await
+    .bind((bind.as_str(), port))?
+    .run();
+    let _ = state.server.set(server.handle());
+
+    let control = ControlFile {
+        pid: std::process::id(),
+        version: api::server::VERSION.into(),
+        started_at: unix_now(),
+        bind: bind.clone(),
+        port,
+    };
+    if let Err(e) = control.write(&config) {
+        warn!(log, "Could not write control file, local clients won't see this server: {e}");
+    }
+    info!(log, "Listening on {bind}:{port}, public URL {}", config.public_url);
+    if config.admins.is_empty() {
+        warn!(log, "No admins configured: run `srv-host admin add` to manage this host");
+    }
+
+    let result = server.await;
+    let _ = ControlFile::remove(&config);
+    info!(log, "Stopped");
+    result
 }

@@ -319,6 +319,10 @@ pub fn require(host: &Host, id: &str) -> Result<VideoInfo> {
     get(host, id)?.ok_or_else(|| Error::NotFound(format!("video \"{id}\"")))
 }
 
+pub fn count(host: &Host) -> Result<u64> {
+    Ok(host.db.query_row("SELECT COUNT(*) FROM videos", [], |row| row.get(0))?)
+}
+
 /// Newest first.
 pub fn list(host: &Host, feed: &str) -> Result<Vec<VideoInfo>> {
     host.db

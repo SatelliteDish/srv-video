@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-srv-core = { workspace = true, features = ["host"] }
+srv-core = { workspace = true, features = ["client"] }
 
 anyhow.workspace = true
 clap.workspace = true
+tokio.workspace = true

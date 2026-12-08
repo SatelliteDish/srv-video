@@ -3,6 +3,7 @@
 //! - [`feed`]: the feed format itself (pure codec, no I/O)
 //! - [`protocol`]: constants hosts and clients must agree on
 //! - [`host`] (feature `host`): a host's feed store, videos and config
+//! - [`api`] (feature `host`; client with `client`): the host management API
 //! - [`watch`] (feature `watch`): a viewer's follows and feed fetching
 //! - [`dirs`], [`db`], [`error`]: plumbing shared by both roles
 pub mod account;
@@ -12,6 +13,8 @@ pub mod error;
 pub mod feed;
 pub mod protocol;
 
+#[cfg(feature = "host")]
+pub mod api;
 #[cfg(feature = "host")]
 pub mod host;
 #[cfg(feature = "watch")]

@@ -17,6 +17,12 @@ pub enum Error {
     /// Input that breaks a rule: a bad slug, an unsupported file type, a file too large...
     #[error("{0}")]
     Invalid(String),
+    /// Not logged in, or the login failed.
+    #[error("Not authorized: {0}")]
+    Unauthorized(String),
+    /// Logged in, but not allowed to do this.
+    #[error("Forbidden: {0}")]
+    Forbidden(String),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error("Database error: {0}")]
@@ -27,7 +33,7 @@ pub enum Error {
     Key(#[from] rsa::Error),
     #[error(transparent)]
     Feed(#[from] FeedError),
-    #[cfg(feature = "watch")]
+    #[cfg(any(feature = "watch", feature = "client"))]
     #[error("Network error: {0}")]
     Http(#[from] reqwest::Error),
     #[cfg(feature = "host")]
