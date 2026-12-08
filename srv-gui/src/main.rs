@@ -1,38 +1,20 @@
-use std::collections::HashMap;
-
 use iced::{
-    Element,
-    Task,
-    Theme,
-    widget::{
-        column,
-        row,
-    },
+    Element, Task, Theme,
+    widget::{column, row},
 };
-use srv_core::feed::Feed;
-use srv_core::watch::feed::{
-    FeedState, FollowedFeed, get_feed, get_following,
+use srv_core::{
+    feed::Feed,
+    watch::{self, FollowedFeed, fetch_feed, follow},
 };
 
+mod feed_list;
 mod icon;
-
 mod main_pane;
-use main_pane::{
-    MainPane,
-    MainPaneMessage,
-};
-
-mod feed;
-use feed::{
-    FeedListMessage,
-    FeedList,
-};
-
 mod top_bar;
-use top_bar::{
-    TopBarAction,
-    TopBar,
-};
+
+use feed_list::{FeedList, FeedListMessage};
+use main_pane::{MainPane, MainPaneMessage};
+use top_bar::{TopBar, TopBarAction};
 
 #[derive(Debug, Clone)]
 enum AppMode {
@@ -43,41 +25,39 @@ enum AppMode {
 #[derive(Debug)]
 struct SrvState {
     top_bar: TopBar,
-    pub app_state: AppMode,
+    app_mode: AppMode,
     feed_list: FeedList,
-    feed: HashMap<String, FeedState>,
+    following: Vec<FollowedFeed>,
     main_pane: MainPane,
 }
 
 impl SrvState {
-    pub fn new() -> Self {
-        let following: HashMap<String, FeedState> = get_following()
-            .into_iter().map(|f| (f.url, f.feed))
-            .collect();
+    fn new() -> Self {
+        let following = watch::open_db()
+            .and_then(|db| follow::list(&db))
+            .unwrap_or_else(|e| {
+                eprintln!("Could not load followed feeds: {e}");
+                Vec::new()
+            });
 
         Self {
             top_bar: TopBar::new(),
-            app_state: AppMode::Watch,
-            feed: following,
-            feed_list: FeedList::new(),
+            app_mode: AppMode::Watch,
+            feed_list: FeedList::default(),
+            following,
             main_pane: MainPane::new(),
         }
     }
-
-    pub fn set_app_state(&mut self, state: AppMode) {
-        self.app_state = state;
-    }
 }
 
-
-#[derive(Debug,Clone)]
+#[derive(Debug, Clone)]
 enum Message {
     TopBar(TopBarAction),
     FeedList(FeedListMessage),
     MainPane(MainPaneMessage),
+    // TODO: show errors in the UI instead of only logging them.
+    Failed(String),
 }
-
-
 
 fn main() -> iced::Result {
     iced::application(SrvState::new, update, view)
@@ -85,55 +65,66 @@ fn main() -> iced::Result {
         .title("SrvGui")
         .font(icon::FONT)
         .run()
-
 }
 
-fn view<'app>(state: &'app SrvState) -> Element<'app, Message> {
-        column![
-            state.top_bar.view(&state.app_state).map(Message::TopBar),
-            row![
-                state.feed_list.view(state.feed.iter().collect()).map(Message::FeedList),
-                state.main_pane.view().map(Message::MainPane),
-            ],
-        ].into()
+fn view(state: &SrvState) -> Element<'_, Message> {
+    column![
+        state.top_bar.view(&state.app_mode).map(Message::TopBar),
+        row![
+            state.feed_list.view(&state.following).map(Message::FeedList),
+            state.main_pane.view().map(Message::MainPane),
+        ],
+    ]
+    .into()
 }
 
-async fn get_fresh_feed(mut feed: FollowedFeed) -> Feed {
-    feed.get_fresh_feed().await.unwrap().clone()
+/// Fetches a feed and whether it's followed, for the feed pane.
+async fn open_feed(mut feed: FollowedFeed) -> Result<(Feed, bool), String> {
+    feed.refresh().await.cloned().map(|f| (f, true)).map_err(|e| e.to_string())
 }
 
-async fn search(query: String) -> Feed {
-    get_feed(&query).await.unwrap()
+async fn search(url: String) -> Result<(Feed, bool), String> {
+    let feed = fetch_feed(&url).await.map_err(|e| e.to_string())?;
+    let followed = watch::open_db()
+        .and_then(|db| follow::is_followed(&db, &url))
+        .unwrap_or(false);
+    Ok((feed, followed))
 }
 
-fn update<'app>(state: &'app mut SrvState, msg: Message) -> Task<Message> {
+fn show_feed(result: Result<(Feed, bool), String>) -> Message {
+    match result {
+        Ok((feed, followed)) => Message::MainPane(MainPaneMessage::ShowFeed(feed, followed)),
+        Err(e) => Message::Failed(e),
+    }
+}
+
+fn update(state: &mut SrvState, msg: Message) -> Task<Message> {
     match msg {
         Message::TopBar(msg) => handle_top_bar(state, msg),
-        Message::FeedList(FeedListMessage::Select((_, feed))) => {
-            Task::perform(
-                get_fresh_feed(feed),
-                |f| Message::MainPane(MainPaneMessage::ShowFeed(f, true))
-            )
-        },
         Message::FeedList(msg) => {
-            state.feed_list.update(msg).into()
-        },
-        Message::MainPane(MainPaneMessage::Search(query)) => {
-            Task::perform(
-                search(query),
-                |f| Message::MainPane(MainPaneMessage::ShowFeed(f, false))
-            )
-        },
-        Message::MainPane(msg) => state.main_pane.update(msg).into(),
+            let FeedListMessage::Select(feed) = &msg;
+            let task = Task::perform(open_feed(feed.clone()), show_feed);
+            state.feed_list.update(msg);
+            task
+        }
+        Message::MainPane(MainPaneMessage::Search(url)) => Task::perform(search(url), show_feed),
+        Message::MainPane(msg) => {
+            state.main_pane.update(msg);
+            Task::none()
+        }
+        Message::Failed(e) => {
+            eprintln!("{e}");
+            Task::none()
+        }
     }
 }
 
 fn handle_top_bar(state: &mut SrvState, action: TopBarAction) -> Task<Message> {
     match action {
         TopBarAction::Close => iced::window::latest().and_then(iced::window::close),
-        TopBarAction::ChangeAppMode(msg) => {
-            state.set_app_state(msg);
+        TopBarAction::ChangeAppMode(mode) => {
+            state.app_mode = mode;
             Task::none()
-        },
+        }
     }
 }

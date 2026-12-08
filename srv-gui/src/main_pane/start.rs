@@ -31,7 +31,7 @@ impl StartPane {
             .into()
     }
 
-    pub fn update(&self, msg: StartPaneMessage) {
+    pub fn update(&self, _msg: StartPaneMessage) {
 
     }
 }

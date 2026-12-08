@@ -38,7 +38,7 @@ impl FeedPane {
         match &self.status {
             FeedPaneStatus::Waiting => todo!(),
             FeedPaneStatus::Ready(feed, followed) => {
-                let Feed { title, owner, link, description, videos, image } = feed;
+                let Feed { title, description, videos, .. } = feed;
                 let video_elements: Vec<Element<'_, FeedPaneMessage>> = videos.into_iter()
                     .map(video_display)
                     .collect();
