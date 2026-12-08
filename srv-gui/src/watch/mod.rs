@@ -16,6 +16,7 @@ use srv_core::{
 };
 use std::{sync::Arc, time::Duration};
 
+mod explore;
 mod feed_list;
 mod feed_page;
 mod home;
@@ -38,6 +39,12 @@ pub struct WatchMode {
     clients: social::Clients,
     /// Whether "Up next" is expanded.
     recommendations_open: bool,
+    /// The home page's recommendations, and the sidebar's Explore. Rebuilt when the feeds you
+    /// follow change.
+    home: Option<recommendations::State>,
+    explore: Option<explore::State>,
+    following_open: bool,
+    explore_open: bool,
     /// A video to open once its feed loads (from a pasted link, or a members-only suggestion).
     pending_video: Option<String>,
     error: Option<String>,
@@ -64,9 +71,16 @@ pub enum Message {
     Share(String),
     Images(images::Message),
     Social(social::Message),
-    Recommendations(recommendations::Message),
-    /// Opens the recommendation at this index.
-    OpenRecommendation(usize),
+    Recommendations(recommendations::Source, recommendations::Message),
+    /// Opens the recommendation at this index of that list.
+    OpenRecommendation(recommendations::Source, usize),
+    /// A new shuffle of the home page.
+    RefreshHome,
+    Explore(explore::Message),
+    /// Opens the Explore feed at this index.
+    OpenExplored(usize),
+    ToggleFollowing,
+    ToggleExplore,
     ToggleRecommendations,
     /// Refresh cached feeds for recommendations.
     Warm,
@@ -74,6 +88,11 @@ pub enum Message {
     /// Handled by the app: opens the account menu.
     NeedAccount,
     DismissError,
+}
+
+/// A seed for shuffling recommendations: different every time.
+fn new_seed() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
 }
 
 /// Whether a members-only feed was served with access tokens, i.e. to a member.
@@ -133,6 +152,10 @@ impl WatchMode {
             images: images::Images::default(),
             clients: social::Clients::default(),
             recommendations_open: true,
+            home: None,
+            explore: None,
+            following_open: true,
+            explore_open: true,
             pending_video: None,
             error: None,
         };
@@ -171,6 +194,40 @@ impl WatchMode {
         Task::perform(recommend::warm(followed), |()| Message::Warmed)
     }
 
+    /// What watch mode starts with: refreshing cached feeds, the home page and Explore.
+    pub fn start(&mut self) -> Task<Message> {
+        Task::batch([self.warm(), self.discover()])
+    }
+
+    fn followed_urls(&self) -> Vec<String> {
+        self.following.iter().map(|f| f.url.clone()).collect()
+    }
+
+    /// (Re)builds the home page and Explore from the feeds you follow.
+    fn discover(&mut self) -> Task<Message> {
+        let seed = new_seed();
+        let followed = self.followed_urls();
+        let (explore, explore_task) = explore::State::new(followed.clone(), seed);
+        self.explore = Some(explore);
+        let home_task = if followed.is_empty() {
+            self.home = None;
+            Task::none()
+        } else {
+            let (home, task) =
+                recommendations::State::new(recommendations::Source::Home, recommend::Recommender::home(followed, seed), seed);
+            self.home = Some(home);
+            task.map(|m| Message::Recommendations(recommendations::Source::Home, m))
+        };
+        Task::batch([explore_task.map(Message::Explore), home_task])
+    }
+
+    fn recommendations_mut(&mut self, source: recommendations::Source) -> Option<&mut recommendations::State> {
+        match source {
+            recommendations::Source::Home => self.home.as_mut(),
+            recommendations::Source::Video => self.video.as_mut().and_then(|v| v.recommendations.as_mut()),
+        }
+    }
+
     pub fn subscription(&self) -> iced::Subscription<Message> {
         iced::time::every(WARM_EVERY).map(|_| Message::Warm)
     }
@@ -181,11 +238,11 @@ impl WatchMode {
         let Some(feed) = page.feed() else { return Task::none() };
         let followed = self.following.iter().map(|f| f.url.clone()).collect();
         // A new order each time a video is opened.
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let seed = new_seed();
         let recommender = recommend::Recommender::new(&page.url, Arc::new(feed.clone()), &video.post, followed, seed);
-        let (state, task) = recommendations::State::new(recommender, seed);
+        let (state, task) = recommendations::State::new(recommendations::Source::Video, recommender, seed);
         video.recommendations = Some(state);
-        task.map(Message::Recommendations)
+        task.map(|m| Message::Recommendations(recommendations::Source::Video, m))
     }
 
     fn is_followed(&self, url: &str) -> bool {
@@ -276,6 +333,7 @@ impl WatchMode {
                     Ok(_) => {
                         page.followed = true;
                         self.reload_following();
+                        return self.discover();
                     }
                     Err(e) => self.error = Some(format!("Could not follow this feed: {e}")),
                 }
@@ -286,6 +344,7 @@ impl WatchMode {
                     Ok(_) => {
                         page.followed = false;
                         self.reload_following();
+                        return self.discover();
                     }
                     Err(e) => self.error = Some(format!("Could not unfollow this feed: {e}")),
                 }
@@ -303,14 +362,28 @@ impl WatchMode {
                 };
                 return Task::batch([social, self.recommend()]);
             }
-            Message::Recommendations(msg) => {
-                let Some(state) = self.video.as_mut().and_then(|v| v.recommendations.as_mut()) else { return Task::none() };
+            Message::Recommendations(source, msg) => {
+                let Some(state) = self.recommendations_mut(source) else { return Task::none() };
                 let (task, thumbnails) = state.update(msg);
-                return Task::batch([task.map(Message::Recommendations), self.images.request(thumbnails).map(Message::Images)]);
+                return Task::batch([
+                    task.map(move |m| Message::Recommendations(source, m)),
+                    self.images.request(thumbnails).map(Message::Images),
+                ]);
             }
-            Message::OpenRecommendation(index) => {
-                let Some(rec) = self.video.as_ref().and_then(|v| v.recommendations.as_ref()).and_then(|r| r.items.get(index)).cloned()
-                else {
+            Message::RefreshHome => return self.discover(),
+            Message::Explore(msg) => {
+                if let Some(explore) = &mut self.explore {
+                    return explore.update(msg).map(Message::Explore);
+                }
+            }
+            Message::OpenExplored(index) => {
+                let Some(item) = self.explore.as_ref().and_then(|e| e.items.get(index)).cloned() else { return Task::none() };
+                return self.open_feed(item.url, item.feed.title.clone());
+            }
+            Message::ToggleFollowing => self.following_open = !self.following_open,
+            Message::ToggleExplore => self.explore_open = !self.explore_open,
+            Message::OpenRecommendation(source, index) => {
+                let Some(rec) = self.recommendations_mut(source).and_then(|r| r.items.get(index)).cloned() else {
                     return Task::none();
                 };
                 // Members-only feeds need loading for this account (for its access tokens).
@@ -368,14 +441,33 @@ impl WatchMode {
     }
 
     pub fn sidebar(&self) -> Element<'_, Message> {
-        feed_list::view(&self.following, self.feed.as_ref().map(|p| p.url.as_str()))
+        let selected = self.feed.as_ref().map(|p| p.url.as_str());
+        let mut sidebar = column![
+            feed_list::section("FOLLOWING", self.following_open, Message::ToggleFollowing),
+        ]
+        .spacing(6);
+        if self.following_open {
+            sidebar = sidebar.push(feed_list::view(&self.following, selected));
+        }
+        sidebar = sidebar.push(iced::widget::space().height(ui::SPACING)).push(feed_list::section(
+            "EXPLORE",
+            self.explore_open,
+            Message::ToggleExplore,
+        ));
+        if let (true, Some(explore)) = (self.explore_open, &self.explore) {
+            sidebar = sidebar.push(explore.view(selected));
+        }
+        sidebar.into()
     }
 
     pub fn content(&self) -> Element<'_, Message> {
         let page = match (&self.video, &self.feed) {
             (Some(video), _) => video.view(self.clients.account(), &self.images, self.recommendations_open),
             (None, Some(feed)) => feed.view(&self.images),
-            (None, None) => home::view(!self.following.is_empty()),
+            (None, None) => match &self.home {
+                Some(home) => home.page(&self.images),
+                None => home::view(!self.following.is_empty()),
+            },
         };
 
         let mut content = column![self.toolbar()].spacing(ui::SPACING + 4);

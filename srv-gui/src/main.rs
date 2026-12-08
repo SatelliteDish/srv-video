@@ -57,7 +57,7 @@ fn main() -> iced::Result {
 
 impl App {
     fn new() -> (Self, Task<Message>) {
-        let app = Self {
+        let mut app = Self {
             top_bar: TopBar::new(),
             mode: AppMode::Watch,
             account: account::AccountState::default(),
@@ -66,7 +66,7 @@ impl App {
             confirm_close: None,
             sidebar_open: true,
         };
-        let warm = app.watch.warm().map(Message::Watch);
+        let warm = app.watch.start().map(Message::Watch);
         (app, Task::batch([account::load().map(Message::Account), warm]))
     }
 

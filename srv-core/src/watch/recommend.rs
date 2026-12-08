@@ -10,6 +10,12 @@
 //! - T0: the video's own related videos, and matching videos from D0
 //! - Tk: matching videos from Dk, and the rest of D(k-1)
 //!
+//! Without a current video (the home page, [`Recommender::home`]), there is no D0 and every
+//! video counts as matching, so the tiers are simply the feeds you follow, then the feeds they
+//! recommend, and so on.
+//!
+//! [`Explorer`] walks the same graph for feeds rather than videos: the sidebar's "Explore".
+//!
 //! Tiers are shuffled, and handed out in capped chunks: each chunk takes a few fresh picks
 //! from its tier plus some left over from earlier tiers, so a big tier never blocks the ones
 //! after it. Feeds are only fetched once a tier needs them, and cached on disk (see
@@ -67,6 +73,10 @@ fn tags(post: &VideoPost) -> HashSet<String> {
 #[derive(Debug)]
 pub struct Planner {
     tags: HashSet<String>,
+    /// No current video to match against: every video matches.
+    match_all: bool,
+    /// A fetched level came back empty, so there are no feeds further out.
+    ended: bool,
     /// Videos already placed in a tier (or the current one).
     seen: HashSet<(String, String)>,
     /// The creator's related videos, resolved.
@@ -84,9 +94,26 @@ impl Planner {
     pub fn new(feed_url: &str, feed: Arc<Feed>, video: &VideoPost, seed: u64) -> Self {
         Self {
             tags: tags(video),
+            match_all: false,
+            ended: false,
             seen: HashSet::from([key(feed_url, video)]),
             explicit: Vec::new(),
             levels: vec![vec![(feed_url.to_string(), feed)]],
+            tiers: Vec::new(),
+            next_chunk: 0,
+            rng: StdRng::seed_from_u64(seed),
+        }
+    }
+
+    /// Starts with no current video: for the home page.
+    pub fn home(seed: u64) -> Self {
+        Self {
+            tags: HashSet::new(),
+            match_all: true,
+            ended: false,
+            seen: HashSet::new(),
+            explicit: Vec::new(),
+            levels: vec![Vec::new()],
             tiers: Vec::new(),
             next_chunk: 0,
             rng: StdRng::seed_from_u64(seed),
@@ -112,12 +139,18 @@ impl Planner {
         self.levels.get(k).map_or(&[], Vec::as_slice)
     }
 
+    /// Adds the next distance of feeds. An empty one means the graph has ended.
     pub fn push_level(&mut self, feeds: Vec<(String, Arc<Feed>)>) {
+        self.ended |= feeds.is_empty();
         self.levels.push(feeds);
     }
 
+    pub fn has_ended(&self) -> bool {
+        self.ended
+    }
+
     fn matches(&self, post: &VideoPost) -> bool {
-        !self.tags.is_disjoint(&tags(post))
+        self.match_all || !self.tags.is_disjoint(&tags(post))
     }
 
     /// Builds tier `k` from what's known. Needs levels up to `k` (missing ones count as empty).
@@ -161,8 +194,7 @@ impl Planner {
     /// last level found no new feeds (so later tiers would be empty too).
     pub fn is_done(&self) -> bool {
         // With L levels, the last empty, tiers past L-1 can only draw on empty levels.
-        let graph_ended = self.levels.last().is_some_and(Vec::is_empty);
-        graph_ended && self.tiers.len() >= self.levels.len() && self.tiers.iter().all(Vec::is_empty)
+        self.ended && self.tiers.len() >= self.levels.len() && self.tiers.iter().all(Vec::is_empty)
     }
 
     /// The next chunk: fresh picks from its tier, then leftovers from earlier tiers (oldest
@@ -272,6 +304,11 @@ impl Recommender {
         }
     }
 
+    /// Recommendations for the home page: the feeds you follow, then what they recommend.
+    pub fn home(followed: Vec<String>, seed: u64) -> Self {
+        Self { planner: Planner::home(seed), followed, related_videos: Vec::new(), source: FeedSource::default(), started: false }
+    }
+
     /// Resolves the creator's related videos (`feed#guid` links) by fetching their feeds.
     async fn resolve_related(&mut self) {
         let refs: Vec<VideoRef> = self.related_videos.iter().filter_map(|r| VideoRef::parse(r).ok()).collect();
@@ -315,7 +352,7 @@ impl Recommender {
             self.resolve_related().await;
         }
         let want = self.planner.next_tier() + ahead;
-        while self.planner.levels() <= want && self.planner.levels.last().is_none_or(|l| !l.is_empty()) {
+        while self.planner.levels() <= want && !self.planner.has_ended() {
             self.grow().await;
         }
     }
@@ -343,6 +380,105 @@ impl Recommender {
 
     pub fn is_done(&self) -> bool {
         self.planner.is_done()
+    }
+}
+
+/// A feed suggested in "Explore".
+#[derive(Debug, Clone)]
+pub struct ExploreFeed {
+    pub url: String,
+    pub feed: Arc<Feed>,
+    /// How many feeds one step closer recommend it.
+    pub recommended_by: usize,
+    /// 2 for feeds the feeds you follow recommend, 3 for what those recommend, and so on.
+    pub distance: usize,
+}
+
+/// The feeds `frontier` recommends that aren't `known`: most-recommended first, then in the
+/// order they were found. At most [`MAX_FEEDS_PER_LEVEL`].
+fn rank_candidates(frontier: &[Arc<Feed>], known: &HashSet<String>) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for feed in frontier {
+        let mut once = HashSet::new();
+        for url in feed.related.iter().filter(|u| once.insert(*u)) {
+            if known.contains(url) || !crate::feed::reference::is_web_url(url) {
+                continue;
+            }
+            match counts.iter_mut().find(|(u, _)| u == url) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((url.clone(), 1)),
+            }
+        }
+    }
+    // Stable, so ties keep the order they were found in.
+    counts.sort_by_key(|c| std::cmp::Reverse(c.1));
+    counts.truncate(MAX_FEEDS_PER_LEVEL);
+    counts
+}
+
+/// Feeds to explore, page by page: the ones the feeds you follow recommend, then the ones
+/// those recommend, and so on outward. Feeds you follow are never suggested.
+#[derive(Debug)]
+pub struct Explorer {
+    followed: Vec<String>,
+    source: FeedSource,
+    known: HashSet<String>,
+    /// The last level reached: its feeds' related feeds are the next level.
+    frontier: Vec<Arc<Feed>>,
+    queue: std::collections::VecDeque<ExploreFeed>,
+    distance: usize,
+    started: bool,
+    ended: bool,
+}
+
+impl Explorer {
+    pub fn new(followed: Vec<String>) -> Self {
+        Self {
+            known: followed.iter().cloned().collect(),
+            followed,
+            source: FeedSource::default(),
+            frontier: Vec::new(),
+            queue: Default::default(),
+            distance: 1,
+            started: false,
+            ended: false,
+        }
+    }
+
+    /// Fetches the next level out.
+    async fn grow(&mut self) {
+        if !self.started {
+            self.started = true;
+            let followed = new_feeds(&self.followed, &HashSet::new());
+            self.frontier = self.source.get_all(followed, FRESH_FOR_SECS).await.into_iter().map(|(_, f)| f).collect();
+        }
+        let ranked = rank_candidates(&self.frontier, &self.known);
+        self.known.extend(ranked.iter().map(|(u, _)| u.clone()));
+        let counts: HashMap<String, usize> = ranked.iter().cloned().collect();
+        let fetched = self.source.get_all(ranked.into_iter().map(|(u, _)| u).collect(), FRESH_FOR_SECS).await;
+        self.distance += 1;
+        self.ended = fetched.is_empty();
+        self.frontier = fetched.iter().map(|(_, f)| f.clone()).collect();
+        let distance = self.distance;
+        self.queue.extend(fetched.into_iter().map(|(url, feed)| ExploreFeed {
+            recommended_by: counts.get(&url).copied().unwrap_or(1),
+            url,
+            feed,
+            distance,
+        }));
+    }
+
+    /// Up to `n` more feeds. Empty once there are none left.
+    pub async fn next_page(&mut self, n: usize) -> Vec<ExploreFeed> {
+        while self.queue.len() < n && !self.ended {
+            self.grow().await;
+        }
+        let n = n.min(self.queue.len());
+        self.queue.drain(..n).collect()
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.ended && self.queue.is_empty()
     }
 }
 
@@ -465,6 +601,37 @@ mod tests {
         };
         assert_eq!(order(3), order(3));
         assert!((0..20).any(|s| order(s) != order(3)), "different seeds give different orders");
+    }
+
+    #[test]
+    fn home_pages_go_outward_from_what_you_follow() {
+        let mut p = Planner::home(1);
+        p.push_level(vec![("b".into(), feed(vec![post("b1", &["x"]), post("b2", &[])]))]);
+        p.push_level(vec![("c".into(), feed(vec![post("c1", &[])]))]);
+        p.push_level(Vec::new());
+        let mut tiers = Vec::new();
+        while !p.is_done() {
+            for r in p.next_chunk() {
+                tiers.push((r.tier, r.post.guid.unwrap()));
+            }
+        }
+        tiers.sort();
+        assert_eq!(tiers, [(1, "b1".into()), (1, "b2".into()), (2, "c1".into())]);
+    }
+
+    #[test]
+    fn explore_ranks_the_most_recommended_first() {
+        let with_related = |urls: &[&str]| {
+            let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 512).unwrap().to_public_key();
+            Arc::new(Feed { related: urls.iter().map(|u| u.to_string()).collect(), ..Feed::new("f".into(), key) })
+        };
+        let frontier = [
+            with_related(&["https://x/1.xml", "https://x/2.xml", "https://x/2.xml"]),
+            with_related(&["https://x/2.xml", "https://x/followed.xml", "not a url"]),
+        ];
+        let known = HashSet::from(["https://x/followed.xml".to_string()]);
+        let ranked = rank_candidates(&frontier, &known);
+        assert_eq!(ranked, [("https://x/2.xml".to_string(), 2), ("https://x/1.xml".to_string(), 1)]);
     }
 
     #[test]

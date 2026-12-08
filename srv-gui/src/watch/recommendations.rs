@@ -1,5 +1,5 @@
-//! "Up next": the recommendations under a video's details (see
-//! `srv_core::watch::recommend`). Pages load on demand, and the feeds the next page needs are
+//! Recommended videos (see `srv_core::watch::recommend`): "Up next" under a video's details,
+//! and the home page. Pages load on demand, and the feeds the next page needs are
 //! fetched in the background after each one.
 use iced::{
     Alignment::Center,
@@ -7,7 +7,7 @@ use iced::{
     Length::{Fill, Fixed},
     Task,
     futures::lock::Mutex,
-    widget::{button, column, container, grid, image, row, text},
+    widget::{button, column, container, grid, image, row, scrollable, text},
 };
 use srv_core::watch::recommend::{Recommendation, Recommender};
 use std::sync::Arc;
@@ -20,9 +20,18 @@ const CARD_WIDTH: f32 = 330.0;
 const THUMB_W: f32 = 128.0;
 const THUMB_H: f32 = 72.0;
 
+/// Which list a message is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// "Up next" for the open video.
+    Video,
+    Home,
+}
+
 #[derive(Debug)]
 pub struct State {
-    /// Tells this video's responses apart from a previous one's.
+    source: Source,
+    /// Tells this list's responses apart from a previous one's.
     id: u64,
     recommender: Arc<Mutex<Recommender>>,
     pub items: Vec<Recommendation>,
@@ -39,8 +48,8 @@ pub enum Message {
 
 impl State {
     /// Starts recommending for a video, loading the first page.
-    pub fn new(recommender: Recommender, id: u64) -> (Self, Task<Message>) {
-        let mut state = Self { id, recommender: Arc::new(Mutex::new(recommender)), items: Vec::new(), loading: false, done: false };
+    pub fn new(source: Source, recommender: Recommender, id: u64) -> (Self, Task<Message>) {
+        let mut state = Self { source, id, recommender: Arc::new(Mutex::new(recommender)), items: Vec::new(), loading: false, done: false };
         let task = state.load();
         (state, task)
     }
@@ -83,7 +92,7 @@ impl State {
         }
     }
 
-    /// The section: a header that collapses it, then the cards and "Load more".
+    /// "Up next": a header that collapses it, then the cards and "Load more".
     pub fn view<'a>(&'a self, images: &'a Images, open: bool) -> Element<'a, WatchMessage> {
         let glyph = if open { icon::chevron_down() } else { icon::chevron_right() };
         let mut label = row![ui::glyph(glyph), text("Up next").size(18)].spacing(8).align_y(Center);
@@ -94,8 +103,26 @@ impl State {
         if !open {
             return header.into();
         }
+        column![header, self.cards(images)].spacing(ui::SPACING).into()
+    }
 
-        let cards = self.items.iter().enumerate().map(|(i, r)| card(r, i, images));
+    /// The home page: everything recommended from the feeds you follow.
+    pub fn page<'a>(&'a self, images: &'a Images) -> Element<'a, WatchMessage> {
+        let header = row![
+            column![ui::heading("Recommended"), ui::subtle("From the feeds you follow, and the feeds they recommend")]
+                .spacing(4)
+                .width(Fill),
+            ui::icon_button(icon::rotate_cw(), "Refresh", (!self.loading).then_some(WatchMessage::RefreshHome)),
+        ]
+        .align_y(Center);
+        column![header, scrollable(self.cards(images).padding(iced::padding::right(12))).height(Fill)]
+            .spacing(ui::SPACING * 2)
+            .into()
+    }
+
+    fn cards<'a>(&'a self, images: &'a Images) -> iced::widget::Column<'a, WatchMessage> {
+        let source = self.source;
+        let cards = self.items.iter().enumerate().map(|(i, r)| card(r, WatchMessage::OpenRecommendation(source, i), images));
         let footer: Element<'a, WatchMessage> = if self.loading {
             ui::subtle("Finding videos…").into()
         } else if self.done {
@@ -106,15 +133,17 @@ impl State {
             })
             .into()
         } else {
-            button(text("Load more")).style(button::secondary).on_press(WatchMessage::Recommendations(Message::LoadMore)).into()
+            button(text("Load more"))
+                .style(button::secondary)
+                .on_press(WatchMessage::Recommendations(source, Message::LoadMore))
+                .into()
         };
-        column![header, grid(cards).fluid(CARD_WIDTH).spacing(8).height(Fixed(THUMB_H + 8.0)), container(footer).center_x(Fill)]
+        column![grid(cards).fluid(CARD_WIDTH).spacing(8).height(Fixed(THUMB_H + 8.0)), container(footer).center_x(Fill)]
             .spacing(ui::SPACING)
-            .into()
     }
 }
 
-fn card<'a>(r: &'a Recommendation, index: usize, images: &'a Images) -> Element<'a, WatchMessage> {
+fn card<'a>(r: &'a Recommendation, on_press: WatchMessage, images: &'a Images) -> Element<'a, WatchMessage> {
     let thumbnail: Element<'a, WatchMessage> = match r.post.meta.thumbnail.as_deref().and_then(|url| images.get(url)) {
         Some(handle) => image(handle.clone()).width(Fixed(THUMB_W)).height(Fixed(THUMB_H)).content_fit(ContentFit::Cover).into(),
         None => container(ui::glyph(icon::film()).color(ui::GRAY)).center(Fixed(THUMB_H)).width(Fixed(THUMB_W)).style(container::rounded_box).into(),
@@ -126,6 +155,6 @@ fn card<'a>(r: &'a Recommendation, index: usize, images: &'a Images) -> Element<
     button(row![thumbnail, info.width(Fill)].spacing(8))
         .style(button::text)
         .padding(4)
-        .on_press(WatchMessage::OpenRecommendation(index))
+        .on_press(on_press)
         .into()
 }
