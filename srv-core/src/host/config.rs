@@ -125,4 +125,3 @@ pub fn get_config(config_str: Option<&str>) -> SrvHostConfig {
         address: builder.address.unwrap_or(def.address),
     }
 }
-

@@ -4,7 +4,7 @@ use clap::{
     Args,
 };
 use srv_core::{account::Account, feed::Feed};
-use srv_host_core::feed::{
+use srv_core::host::feed::{
     self,
     AddVideoRequestBuilder,
 };

@@ -4,7 +4,7 @@ use std::{
     str::FromStr as _,
     path::Path,
 };
-use srv_core::feed::{
+use crate::feed::{
     Feed,
     VideoPost,
     VideoSource,
@@ -12,9 +12,9 @@ use srv_core::feed::{
 use mime::Mime;
 use std::collections::HashMap;
 
-use crate::{config::get_config, database::{get_db_connection, videos::register_video}, ensure_dir};
+use super::super::{config::get_config, database::{get_db_connection, videos::register_video}, ensure_dir};
 
-use crate::{
+use super::{
     get_data_dir,
     IoErr,
 };
@@ -177,7 +177,7 @@ pub async fn post_to_feed(req: AddVideoRequest) -> Result<(), FeedErr> {
 
     // Build VideoPost from req
     let post = VideoPost {
-        meta: srv_core::feed::VideoMetadata {
+        meta: crate::feed::VideoMetadata {
             title: req.title,
             thumbnail: req.thumbnail,
             description: req.description,
@@ -204,3 +204,4 @@ pub async fn post_to_feed(req: AddVideoRequest) -> Result<(), FeedErr> {
 fn save_and_optimize_video() {
 
 }
+

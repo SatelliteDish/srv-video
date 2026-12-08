@@ -7,7 +7,7 @@
 */
 
 
-use srv_host_core::get_config_dir;
+use srv_core::host::get_config_dir;
 use serde::Deserialize;
 use std::{
     env,

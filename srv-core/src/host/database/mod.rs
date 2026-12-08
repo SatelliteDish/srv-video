@@ -4,7 +4,7 @@ use std::{
     result,
 };
 
-use crate::{
+use super::{
     get_data_dir,
     SrvHostError,
     IoErr,
@@ -40,3 +40,4 @@ pub fn get_db_connection() -> Result<Connection> {
     Connection::open(dir.as_path())
         .map_err(SrvHostDbErr::from)
 }
+

@@ -30,7 +30,7 @@ use chrono::{
     Utc,
 };
 use tap::{TapFallible as _, TapOptional};
-use srv_host_core::database::{self, get_db_connection};
+use srv_core::host::database::{self, get_db_connection};
 use std::{
     fs::Metadata, io::SeekFrom, path::PathBuf, time::UNIX_EPOCH
 };

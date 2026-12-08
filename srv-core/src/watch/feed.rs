@@ -1,4 +1,4 @@
-use srv_core::feed::{Feed, VideoPost};
+use crate::feed::{Feed, VideoPost};
 use thiserror::Error;
 use rss::Channel;
 use std::time::{
@@ -6,7 +6,7 @@ use std::time::{
     SystemTime,
 };
 
-use crate::{
+use super::{
     cache::cache_feed, database::{
         follow::{
             self, delete_from_following, get_followed_feed,
@@ -186,3 +186,4 @@ pub async fn feed_is_followed(url: &str) -> bool {
         Err(_) => false,
     }
 }
+

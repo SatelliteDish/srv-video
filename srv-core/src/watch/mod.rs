@@ -38,3 +38,4 @@ pub fn get_cache_dir() -> Option<PathBuf> {
 
     Some(ensure_dir(dir).to_path_buf())
 }
+

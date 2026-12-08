@@ -9,7 +9,7 @@ use cli_table::{
     print_stdout,
 };
 use srv_core::feed::VideoPost;
-use srv_watch_core::{
+use srv_core::watch::{
     feed::{
         get_feed,
         unfollow,
@@ -57,7 +57,7 @@ pub struct FollowingVideosPlayArgs {
 
 
 pub async fn handle_following_args(command: FollowingArgs) -> std::io::Result<()> {
-    let following = srv_watch_core::feed::get_following();
+    let following = srv_core::watch::feed::get_following();
 
     if let Some(cmd) = command.command {
         handle_following_command(cmd, following).await

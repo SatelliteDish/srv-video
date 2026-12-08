@@ -10,11 +10,8 @@ use iced::{
     },
 };
 use srv_core::feed::Feed;
-use srv_watch_core::feed::{
-    get_following,
-    FollowedFeed,
-    FeedState,
-    get_feed,
+use srv_core::watch::feed::{
+    FeedState, FollowedFeed, get_feed, get_following,
 };
 
 mod icon;
@@ -101,7 +98,7 @@ fn view<'app>(state: &'app SrvState) -> Element<'app, Message> {
         ].into()
 }
 
-async fn get_fresh_feed(mut feed: FeedState) -> Feed {
+async fn get_fresh_feed(mut feed: FollowedFeed) -> Feed {
     feed.get_fresh_feed().await.unwrap().clone()
 }
 

@@ -12,3 +12,4 @@ pub enum WatchError {
     #[error("{0}")]
     FeedErr(#[from]FeedError),
 }
+

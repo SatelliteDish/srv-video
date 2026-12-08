@@ -1,9 +1,9 @@
 use rusqlite::{Connection, OptionalExtension};
 use thiserror::Error;
 use const_format::concatcp;
-use srv_core::feed::Feed;
+use crate::feed::Feed;
 
-use crate::{
+use super::super::{
     database::DatabaseError,
     feed::FollowedFeed,
 };
@@ -68,7 +68,7 @@ pub fn get_followed_feed(db: &Connection, url: &str) -> Result<Option<FollowedFe
         .map_err(DatabaseError::from)?
         .query_row([url], |sub| Ok(FollowedFeed {
             url: sub.get(0)?,
-            feed: crate::feed::FeedState::Stale {
+            feed: super::super::feed::FeedState::Stale {
                 name: sub.get(1)?,
                 description: sub.get(2)?,
                 pfp: sub.get(3).ok(),
@@ -86,7 +86,7 @@ pub fn get_all_followed_feeds(db: &Connection) -> Result<Vec<FollowedFeed>> {
         .map_err(DatabaseError::from)?
         .query_map([], |sub| Ok(FollowedFeed {
             url: sub.get(0)?,
-            feed: crate::feed::FeedState::Stale {
+            feed: super::super::feed::FeedState::Stale {
                 name: sub.get(1)?,
                 description: sub.get(2)?,
                 pfp: sub.get(3).ok(),
@@ -109,3 +109,4 @@ pub fn delete_from_following(db: &Connection, url: &str) -> Result<()> {
 
     Ok(())
 }
+

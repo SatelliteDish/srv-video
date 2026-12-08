@@ -3,12 +3,12 @@ use serde::{Serialize,Deserialize};
 use std::{
     fs, io::{Read, Write}, path::PathBuf,
 };
-use srv_core::feed::{
+use crate::feed::{
     Feed,
     VideoPost,
 };
 
-use crate::{
+use super::{
     get_cache_dir,
     ensure_dir,
 };

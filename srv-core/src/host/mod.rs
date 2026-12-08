@@ -79,3 +79,4 @@ pub fn get_config_dir() -> result::Result<PathBuf,IoErr> {
     ensure_dir(dir)
         .map(|d| d.to_path_buf())
 }
+

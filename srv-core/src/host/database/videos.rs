@@ -59,3 +59,4 @@ pub async fn query_videos(db: &Connection) -> Result<Vec<VideoEntry>> {
         .collect::<result::Result<Vec<VideoEntry>,_>>()
         .map_err(DbVideoErr::from)
 }
+

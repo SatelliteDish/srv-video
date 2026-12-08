@@ -10,7 +10,7 @@ use iced::{
         text,
     },
 };
-use srv_watch_core::feed::FeedState;
+use srv_core::watch::feed::FeedState;
 
 // Url and Feed
 type FeedListEntry<'e> = (&'e String, &'e FeedState);
@@ -53,7 +53,7 @@ impl FeedList {
             .into()
     }
 
-    pub fn update(&mut self, msg: FeedListMessage<'_>) {
+    pub fn update(&mut self, msg: FeedListMessage) {
         match msg {
             FeedListMessage::Select((url, _)) => self.selected = Some(url.to_string()),
         }
@@ -69,7 +69,7 @@ pub fn feed_list_item(feed_list: FeedListEntry<'_>, active: bool) -> Element<'_,
         text(title),
         text(description),
     ])
-        .on_press(FeedListMessage::Select((url, feed)))
+        .on_press(FeedListMessage::Select((url.clone(), feed.clone())))
         .style(move|style, status| {
             text_button(style, if active { button::Status::Pressed } else { status })
         })

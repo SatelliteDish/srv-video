@@ -16,7 +16,7 @@ mod config;
 use config::get_config;
 
 async fn feed() -> impl Responder {
-    let mut dir = srv_host_core::get_data_dir().unwrap();
+    let mut dir = srv_core::host::get_data_dir().unwrap();
     dir.push("feed.xml");
 
     read_to_string(dir)

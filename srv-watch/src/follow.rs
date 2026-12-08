@@ -1,5 +1,5 @@
 use clap::Args;
-use srv_watch_core::feed::{
+use srv_core::watch::feed::{
     follow_feed,
     get_feed,
 };

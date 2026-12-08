@@ -1,5 +1,5 @@
 use thiserror::Error;
-use srv_core::feed::{
+use crate::feed::{
     Feed,
 };
 
@@ -33,3 +33,4 @@ pub async fn save_feed(feed: Feed) -> Result<(), FeedErr> {
 
     Ok(feed.write_to_path(&path).unwrap())
 }
+
