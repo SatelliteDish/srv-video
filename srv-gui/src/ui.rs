@@ -8,6 +8,16 @@ use iced::{
 
 use crate::icon;
 
+/// Runs `f` on its own thread, for slow blocking work (key generation, file I/O) that would
+/// freeze the UI.
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.await.unwrap_or_else(|_| Err("stopped unexpectedly".into()))
+}
+
 pub const SIDEBAR_WIDTH: f32 = 250.0;
 pub const PAGE_PADDING: u16 = 24;
 pub const SPACING: u32 = 12;

@@ -12,6 +12,9 @@ pub const SHUTDOWN: &str = "/api/v1/server/shutdown";
 pub struct Health {
     pub version: String,
     pub uptime_secs: u64,
+    /// The server's [`BUILD_ID`](crate::BUILD_ID). Empty from servers that don't report one.
+    #[serde(default)]
+    pub build: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

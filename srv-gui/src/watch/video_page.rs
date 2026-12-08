@@ -1,13 +1,14 @@
-//! A video: the player on top, its details (description, tags, links) underneath.
+//! A video: the player on top; underneath, its details (views, rating, description, tags,
+//! links) and comments.
 use iced::{
     Alignment::Center,
     Element,
     Length::{Fill, FillPortion},
     widget::{button, column, container, row, scrollable, text},
 };
-use srv_core::feed::VideoPost;
+use srv_core::{account::Account, feed::VideoPost};
 
-use super::{Message, player::Player};
+use super::{Message, player::Player, social};
 use crate::{icon, ui};
 
 #[derive(Debug)]
@@ -18,18 +19,26 @@ pub struct State {
     pub player: Result<Player, String>,
     /// Set once Share has copied the link, so the button can say so.
     pub shared: bool,
+    /// Views, rating and comments, if the post's host offers them.
+    pub social: Option<social::State>,
+    /// A members-only video the active account can't watch.
+    locked: bool,
 }
 
 impl State {
-    pub fn new(post: VideoPost, feed_title: String) -> Self {
+    /// `owner` is the feed owner's fingerprint. `locked` videos are members-only ones the
+    /// active account can't watch: they show why instead of trying to play.
+    pub fn new(post: VideoPost, feed_title: String, owner: Option<String>, locked: bool) -> Self {
         let player = match post.src_set.first() {
+            _ if locked => Err("This video is for members of this feed. Choose an account that's on its list.".into()),
             Some(source) => Player::new(&source.url),
             None => Err("This post doesn't include a video".into()),
         };
-        Self { post, feed_title, player, shared: false }
+        let social = if locked { None } else { social::State::new(&post, owner) };
+        Self { post, feed_title, player, shared: false, social, locked }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view<'a>(&'a self, account: Option<&'a Account>) -> Element<'a, Message> {
         let share = || {
             let (glyph, label) = if self.shared { (icon::check(), "Link copied") } else { (icon::copy(), "Share") };
             ui::icon_button(glyph, label, self.post.src_set.first().map(|s| Message::Share(s.url.clone())))
@@ -38,6 +47,17 @@ impl State {
 
         let player: Element<'_, Message> = match &self.player {
             Ok(player) => player.view().map(Message::Player),
+            Err(e) if self.locked => container(
+                column![
+                    ui::notice(icon::shield(), e.as_str()),
+                    ui::icon_button(icon::user(), "Choose an account", Some(Message::NeedAccount)).style(button::primary),
+                ]
+                .spacing(12)
+                .align_x(Center),
+            )
+            .center(Fill)
+            .style(container::dark)
+            .into(),
             Err(e) => container(column![ui::notice(icon::alert(), e.as_str()), share()].spacing(12).align_x(Center))
                 .center(Fill)
                 .style(container::dark)
@@ -45,14 +65,17 @@ impl State {
         };
 
         let meta = &self.post.meta;
-        let mut details = column![
-            row![
-                column![ui::heading(&meta.title), ui::subtle(format!("from {}", self.feed_title))].spacing(4).width(Fill),
-                share(),
-            ]
-            .align_y(Center),
-        ]
-        .spacing(ui::SPACING);
+        let mut byline = format!("from {}", self.feed_title);
+        if let Some(views) = self.social.as_ref().and_then(social::State::views_label) {
+            byline = format!("{byline}  ·  {views}");
+        }
+        let mut title_row = row![column![ui::heading(&meta.title), ui::subtle(byline)].spacing(4).width(Fill)]
+            .spacing(8)
+            .align_y(Center);
+        if let Some(rating) = self.social.as_ref().and_then(|s| s.rating_buttons(account)) {
+            title_row = title_row.push(rating);
+        }
+        let mut details = column![title_row.push(share())].spacing(ui::SPACING);
         if !meta.tags.is_empty() {
             details = details.push(ui::subtle(meta.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join("  ")));
         }
@@ -67,6 +90,9 @@ impl State {
         }
         if !meta.related.is_empty() {
             details = details.push(link_list("Related videos", &meta.related));
+        }
+        if let Some(social) = &self.social {
+            details = details.push(social.view(account));
         }
 
         column![

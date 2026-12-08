@@ -196,7 +196,8 @@ impl State {
     }
 
     fn row_view<'a>(&'a self, video: &'a VideoInfo, base: &str) -> Element<'a, super::Message> {
-        let mut info = vec![ui::human_size(video.size), ui::date(video.created_at)];
+        let views = if video.views == 1 { "1 view".to_string() } else { format!("{} views", video.views) };
+        let mut info = vec![ui::human_size(video.size), ui::date(video.created_at), views];
         if !video.meta.tags.is_empty() {
             info.push(video.meta.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "));
         }

@@ -16,7 +16,7 @@ pub use fetch::fetch_feed;
 pub use follow::{FeedState, FeedSummary, FollowedFeed};
 
 /// Append-only: never edit or reorder a shipped entry, add a new one.
-const MIGRATIONS: &[&str] = &[follow::SCHEMA_V1];
+const MIGRATIONS: &[&str] = &[follow::SCHEMA_V1, follow::SCHEMA_V2, follow::SCHEMA_V3];
 
 pub fn open_db() -> Result<Connection> {
     db::open(&dirs::data_dir(Role::Watch)?, MIGRATIONS)

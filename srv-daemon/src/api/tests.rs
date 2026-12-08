@@ -308,3 +308,333 @@ async fn upload_list_edit_delete() {
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     assert_eq!(files_under(&f.data_dir, "videos") + files_under(&f.data_dir, "thumbnails"), 0);
 }
+
+/// Creates feed "cats" owned by the admin with one video in it. Returns the video id.
+async fn video_fixture<S, B>(app: &S, f: &Fixture) -> String
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
+    B: MessageBody,
+{
+    let admin = login(app, &f.admin).await;
+    assert_eq!(create_feed(app, &admin, &f.admin, "cats").await, StatusCode::OK);
+    let meta = br#"{"title":"Kitten","thumbnail":null,"description":null,"tags":[],"references":{},"related":[]}"#;
+    let video = mp4();
+    let (content_type, body) = multipart(&[("meta", meta), ("video", &video)]);
+    let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
+    let req = authed(test::TestRequest::post().uri(&uri).insert_header((header::CONTENT_TYPE, content_type)).set_payload(body), &admin);
+    let res = test::call_service(app, req).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    json_of(res).await["id"].as_str().unwrap().to_string()
+}
+
+fn named(name: &str) -> Account {
+    let mut account = account();
+    account.username = Some(name.into());
+    account
+}
+
+#[actix_web::test]
+async fn comments_are_signed_and_follow_renames() {
+    use srv_core::api::social::NewComment;
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let uri = spec::path(spec::social::COMMENTS, "{id}", &id);
+    let post = |token: &str, comment: &NewComment| authed(test::TestRequest::post().uri(&uri).set_json(comment), token);
+
+    let mut alice = named("Alice");
+    let token = login(&app, &alice).await;
+    let first = NewComment::sign(&alice, "videos.example", &id, "hello");
+
+    // Logging in is required, as the key that signed it.
+    let res = test::call_service(&app, test::TestRequest::post().uri(&uri).set_json(&first).to_request()).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let bob = login(&app, &f.bob).await;
+    assert_eq!(test::call_service(&app, post(&bob, &first)).await.status(), StatusCode::FORBIDDEN);
+    // Altered after signing.
+    let tampered = NewComment { body: "goodbye".into(), ..first.clone() };
+    assert_eq!(test::call_service(&app, post(&token, &tampered)).await.status(), StatusCode::BAD_REQUEST);
+    // Signed for another host.
+    let elsewhere = NewComment::sign(&alice, "evil.example", &id, "hello");
+    assert_eq!(test::call_service(&app, post(&token, &elsewhere)).await.status(), StatusCode::BAD_REQUEST);
+
+    assert_eq!(test::call_service(&app, post(&token, &first)).await.status(), StatusCode::OK);
+    assert_eq!(test::call_service(&app, post(&token, &first)).await.status(), StatusCode::CONFLICT); // replayed
+    alice.username = Some("Alicia".into());
+    let second = NewComment::sign(&alice, "videos.example", &id, "renamed");
+    assert_eq!(test::call_service(&app, post(&token, &second)).await.status(), StatusCode::OK);
+
+    // Public, and every comment shows the latest name.
+    let list = json_of(test::call_service(&app, test::TestRequest::get().uri(&uri).to_request()).await).await;
+    let names: Vec<_> = list.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Alicia", "Alicia"]);
+    let comments: Vec<srv_core::api::social::Comment> = serde_json::from_value(list).unwrap();
+    assert!(comments.iter().all(|c| c.verify()));
+
+    // Only the author or the feed's owner can delete.
+    let delete = |token: &str, cid: &str| authed(test::TestRequest::delete().uri(&spec::path(spec::social::COMMENT, "{cid}", cid)), token);
+    assert_eq!(test::call_service(&app, delete(&bob, &comments[0].id)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(test::call_service(&app, delete(&token, &comments[0].id)).await.status(), StatusCode::NO_CONTENT);
+    let owner = login(&app, &f.admin).await;
+    assert_eq!(test::call_service(&app, delete(&owner, &comments[1].id)).await.status(), StatusCode::NO_CONTENT);
+}
+
+#[actix_web::test]
+async fn ratings_are_one_per_account() {
+    use srv_core::api::social::{RateRequest, Rated, Vote};
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let uri = spec::path(spec::social::RATING, "{id}", &id);
+    let alice = account();
+    let token = login(&app, &alice).await;
+    let rate = |vote| {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        authed(test::TestRequest::put().uri(&uri).set_json(RateRequest::sign(&alice, "videos.example", Rated::Video(&id), vote)), &token)
+    };
+
+    let res = json_of(test::call_service(&app, rate(Some(Vote::Like))).await).await;
+    assert_eq!(res, json!({ "likes": 1, "dislikes": 0, "mine": "like" }));
+    let res = json_of(test::call_service(&app, rate(Some(Vote::Like))).await).await;
+    assert_eq!(res["likes"], 1);
+    let res = json_of(test::call_service(&app, rate(Some(Vote::Dislike))).await).await;
+    assert_eq!(res, json!({ "likes": 0, "dislikes": 1, "mine": "dislike" }));
+
+    // Anyone sees the counts; only you see yours.
+    let public = json_of(test::call_service(&app, test::TestRequest::get().uri(&uri).to_request()).await).await;
+    assert_eq!(public, json!({ "likes": 0, "dislikes": 1, "mine": null }));
+    let mine = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &token)).await).await;
+    assert_eq!(mine["mine"], "dislike");
+    let bob = login(&app, &f.bob).await;
+    let theirs = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &bob)).await).await;
+    assert_eq!(theirs["mine"], Value::Null);
+
+    // Someone else's signed rating can't be submitted under your login.
+    let req = authed(test::TestRequest::put().uri(&uri).set_json(RateRequest::sign(&alice, "videos.example", Rated::Video(&id), None)), &bob);
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::FORBIDDEN);
+
+    let res = json_of(test::call_service(&app, rate(None)).await).await;
+    assert_eq!(res, json!({ "likes": 0, "dislikes": 0, "mine": null }));
+}
+
+#[actix_web::test]
+async fn views_and_feed_links() {
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let uri = spec::path(spec::social::VIEWS, "{id}", &id);
+    for expected in 1..=3 {
+        let res = json_of(test::call_service(&app, test::TestRequest::post().uri(&uri).to_request()).await).await;
+        assert_eq!(res["views"], expected);
+    }
+    let res = json_of(test::call_service(&app, test::TestRequest::get().uri(&uri).to_request()).await).await;
+    assert_eq!(res["views"], 3);
+    let missing = spec::path(spec::social::VIEWS, "{id}", "nope");
+    let res = test::call_service(&app, test::TestRequest::post().uri(&missing).to_request()).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    let xml = String::from_utf8(test::call_and_read_body(&app, test::TestRequest::get().uri("/feeds/cats.xml").to_request()).await.to_vec()).unwrap();
+    for route in [spec::social::COMMENTS, spec::social::RATING, spec::social::VIEWS] {
+        let url = format!("https://videos.example{}", spec::path(route, "{id}", &id));
+        assert!(xml.contains(&url), "{url} in {xml}");
+    }
+}
+
+#[actix_web::test]
+async fn comments_can_be_rated() {
+    use srv_core::api::social::{Comment, NewComment, RateRequest, Rated, Vote};
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let comments_uri = spec::path(spec::social::COMMENTS, "{id}", &id);
+
+    let alice = named("Alice");
+    let alice_token = login(&app, &alice).await;
+    let req = authed(test::TestRequest::post().uri(&comments_uri).set_json(NewComment::sign(&alice, "videos.example", &id, "hi")), &alice_token);
+    let comment: Comment = test::call_and_read_body_json(&app, req).await;
+
+    let bob = account();
+    let bob_token = login(&app, &bob).await;
+    let uri = spec::path(spec::social::COMMENT_RATING, "{cid}", &comment.id);
+    let rate = |who: &Account, token: &str, target: Rated, vote| {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        authed(test::TestRequest::put().uri(&uri).set_json(RateRequest::sign(who, "videos.example", target, vote)), token)
+    };
+
+    let res = json_of(test::call_service(&app, rate(&bob, &bob_token, Rated::Comment(&comment.id), Some(Vote::Like))).await).await;
+    assert_eq!(res, json!({ "likes": 1, "dislikes": 0, "mine": "like" }));
+    let res = json_of(test::call_service(&app, rate(&bob, &bob_token, Rated::Comment(&comment.id), Some(Vote::Dislike))).await).await;
+    assert_eq!(res, json!({ "likes": 0, "dislikes": 1, "mine": "dislike" }));
+    // A video rating can't be used on a comment, and you can't submit someone else's.
+    let res = test::call_service(&app, rate(&bob, &bob_token, Rated::Video(&comment.id), Some(Vote::Like))).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let res = test::call_service(&app, rate(&bob, &alice_token, Rated::Comment(&comment.id), Some(Vote::Like))).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // Everyone sees the counts in the list; only Bob sees his choice.
+    let public = json_of(test::call_service(&app, test::TestRequest::get().uri(&comments_uri).to_request()).await).await;
+    assert_eq!(public[0]["rating"], json!({ "likes": 0, "dislikes": 1, "mine": null }));
+    let mine = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&comments_uri), &bob_token)).await).await;
+    assert_eq!(mine[0]["rating"]["mine"], "dislike");
+    let theirs = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&comments_uri), &alice_token)).await).await;
+    assert_eq!(theirs[0]["rating"]["mine"], Value::Null);
+}
+
+#[actix_web::test]
+async fn replies() {
+    use srv_core::api::social::{Comment, NewComment};
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let uri = spec::path(spec::social::COMMENTS, "{id}", &id);
+    let alice = named("Alice");
+    let token = login(&app, &alice).await;
+    let post = |c: NewComment| authed(test::TestRequest::post().uri(&uri).set_json(c), &token);
+
+    let top: Comment = test::call_and_read_body_json(&app, post(NewComment::sign(&alice, "videos.example", &id, "top"))).await;
+    let reply: Comment =
+        test::call_and_read_body_json(&app, post(NewComment::sign_reply(&alice, "videos.example", &id, Some(&top.id), "reply"))).await;
+    assert_eq!(reply.parent.as_deref(), Some(top.id.as_str()));
+    let deeper = NewComment::sign_reply(&alice, "videos.example", &id, Some(&reply.id), "deeper");
+    assert_eq!(test::call_service(&app, post(deeper)).await.status(), StatusCode::BAD_REQUEST);
+    let list = json_of(test::call_service(&app, test::TestRequest::get().uri(&uri).to_request()).await).await;
+    let bodies: Vec<_> = list.as_array().unwrap().iter().map(|c| c["body"].as_str().unwrap()).collect();
+    assert_eq!(bodies, ["top", "reply"]);
+}
+
+#[actix_web::test]
+async fn health_reports_the_build() {
+    let f = fixture();
+    let app = app!(f);
+    let res = test::call_service(&app, test::TestRequest::get().uri(spec::server::HEALTH).to_request()).await;
+    assert_eq!(json_of(res).await["build"], srv_core::BUILD_ID);
+}
+
+/// Sets the feed's access mode as `token`'s account. Returns the status.
+async fn set_access<S, B>(app: &S, token: &str, slug: &str, mode: &str) -> StatusCode
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
+    B: MessageBody,
+{
+    let uri = spec::path(spec::access::ACCESS, "{slug}", slug);
+    test::call_service(app, authed(test::TestRequest::put().uri(&uri).set_json(json!({ "access": mode })), token)).await.status()
+}
+
+/// Replaces a list as `token`'s account. Returns the status.
+async fn set_list<S, B>(app: &S, token: &str, slug: &str, kind: &str, who: &[&Account]) -> StatusCode
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
+    B: MessageBody,
+{
+    let uri = spec::path(spec::access::ACCESS_LIST, "{slug}", slug).replace("{kind}", kind);
+    let entries: Vec<_> = who.iter().map(|a| json!({ "fingerprint": a.fingerprint(), "note": "test" })).collect();
+    test::call_service(app, authed(test::TestRequest::put().uri(&uri).set_json(entries), token)).await.status()
+}
+
+#[actix_web::test]
+async fn blocked_accounts_cant_interact_and_are_hidden() {
+    use srv_core::api::social::{NewComment, RateRequest, Rated, Vote};
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let owner = login(&app, &f.admin).await;
+    let comments = spec::path(spec::social::COMMENTS, "{id}", &id);
+    let alice = named("Alice");
+    let token = login(&app, &alice).await;
+    let post = |body: &str| authed(test::TestRequest::post().uri(&comments).set_json(NewComment::sign(&alice, "videos.example", &id, body)), &token);
+    assert_eq!(test::call_service(&app, post("before")).await.status(), StatusCode::OK);
+
+    // Only the owner (or an admin) manages lists.
+    let bob = login(&app, &f.bob).await;
+    assert_eq!(set_list(&app, &bob, "cats", "block", &[&alice]).await, StatusCode::FORBIDDEN);
+    assert_eq!(set_list(&app, &owner, "cats", "block", &[&alice]).await, StatusCode::OK);
+    assert_eq!(set_list(&app, &owner, "cats", "nonsense", &[&alice]).await, StatusCode::BAD_REQUEST);
+
+    assert_eq!(test::call_service(&app, post("after")).await.status(), StatusCode::FORBIDDEN);
+    let rate = authed(
+        test::TestRequest::put()
+            .uri(&spec::path(spec::social::RATING, "{id}", &id))
+            .set_json(RateRequest::sign(&alice, "videos.example", Rated::Video(&id), Some(Vote::Like))),
+        &token,
+    );
+    assert_eq!(test::call_service(&app, rate).await.status(), StatusCode::FORBIDDEN);
+    let list = json_of(test::call_service(&app, test::TestRequest::get().uri(&comments).to_request()).await).await;
+    assert_eq!(list, json!([]), "their comment is hidden");
+    // Watching still works: blocking only stops interaction.
+    let res = test::call_service(&app, test::TestRequest::get().uri(&format!("/stream/{id}")).to_request()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    assert_eq!(set_list(&app, &owner, "cats", "block", &[]).await, StatusCode::OK);
+    let list = json_of(test::call_service(&app, test::TestRequest::get().uri(&comments).to_request()).await).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "unblocking brings it back");
+}
+
+#[actix_web::test]
+async fn private_feeds_are_for_members() {
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let owner = login(&app, &f.admin).await;
+    let member = named("Member");
+    let member_token = login(&app, &member).await;
+    let bob = login(&app, &f.bob).await;
+    assert_eq!(set_access(&app, &owner, "cats", "private").await, StatusCode::OK);
+    assert_eq!(set_list(&app, &owner, "cats", "allow", &[&member]).await, StatusCode::OK);
+    let get = |uri: &str| test::TestRequest::get().uri(uri);
+
+    // The feed: anonymous → sign in, unlisted → no, listed or owner → yes, with tokens.
+    assert_eq!(test::call_service(&app, get("/feeds/cats.xml").to_request()).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(test::call_service(&app, authed(get("/feeds/cats.xml"), &bob)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(test::call_service(&app, authed(get("/feeds/cats.xml"), &owner)).await.status(), StatusCode::OK);
+    let res = test::call_service(&app, authed(get("/feeds/cats.xml"), &member_token)).await;
+    assert_eq!(res.headers().get(header::CACHE_CONTROL).unwrap(), "private, no-store");
+    let feed = srv_core::feed::Feed::from_xml(&test::read_body(res).await).unwrap();
+    assert_eq!(feed.access, srv_core::feed::Access::Private);
+    let post = &feed.videos[0];
+    let local = |url: &str| url.strip_prefix("https://videos.example").unwrap().to_string();
+    let stream = local(&post.src_set[0].url);
+    assert!(stream.contains("?access="), "{stream}");
+
+    // The stream works with the token (players can't send headers), and not without.
+    let res = test::call_service(&app, get(&stream).insert_header((header::RANGE, "bytes=0-9")).to_request()).await;
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(test::call_service(&app, get(&format!("/stream/{id}")).to_request()).await.status(), StatusCode::UNAUTHORIZED);
+    // A token for another feed doesn't work, and nor does a login token.
+    assert_eq!(test::call_service(&app, get(&format!("/stream/{id}?access={member_token}")).to_request()).await.status(), StatusCode::UNAUTHORIZED);
+
+    // Comments: members only, with the token from the feed or a login.
+    let comments = local(post.comment_url.as_ref().unwrap());
+    assert_eq!(test::call_service(&app, get(&comments).to_request()).await.status(), StatusCode::OK);
+    let bare = spec::path(spec::social::COMMENTS, "{id}", &id);
+    assert_eq!(test::call_service(&app, get(&bare).to_request()).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(test::call_service(&app, authed(get(&bare), &bob)).await.status(), StatusCode::FORBIDDEN);
+
+    // Removing a member stops their token at once.
+    assert_eq!(set_list(&app, &owner, "cats", "allow", &[]).await, StatusCode::OK);
+    assert_eq!(test::call_service(&app, get(&stream).to_request()).await.status(), StatusCode::FORBIDDEN);
+}
+
+#[actix_web::test]
+async fn teasers_show_the_feed_but_not_the_videos() {
+    let f = fixture();
+    let app = app!(f);
+    let id = video_fixture(&app, &f).await;
+    let owner = login(&app, &f.admin).await;
+    let bob = login(&app, &f.bob).await;
+    assert_eq!(set_access(&app, &owner, "cats", "teaser").await, StatusCode::OK);
+    let get = |uri: &str| test::TestRequest::get().uri(uri);
+
+    let xml = test::call_and_read_body(&app, get("/feeds/cats.xml").to_request()).await;
+    let feed = srv_core::feed::Feed::from_xml(&xml).unwrap();
+    assert_eq!(feed.access, srv_core::feed::Access::Teaser);
+    assert!(!feed.videos[0].src_set[0].url.contains("access="));
+    assert_eq!(test::call_service(&app, get(&format!("/stream/{id}")).to_request()).await.status(), StatusCode::UNAUTHORIZED);
+    // Signed in but not listed: the same public teaser.
+    let xml = test::call_and_read_body(&app, authed(get("/feeds/cats.xml"), &bob)).await;
+    assert!(!String::from_utf8_lossy(&xml).contains("access="));
+
+    let lists = json_of(test::call_service(&app, authed(get(&spec::path(spec::access::ACCESS, "{slug}", "cats")), &owner)).await).await;
+    assert_eq!(lists, json!({ "access": "teaser", "block": [], "allow": [] }));
+    assert_eq!(set_access(&app, &bob, "cats", "public").await, StatusCode::FORBIDDEN);
+    assert_eq!(set_access(&app, &owner, "cats", "secret").await, StatusCode::BAD_REQUEST);
+}

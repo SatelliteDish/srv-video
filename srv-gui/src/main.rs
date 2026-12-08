@@ -6,12 +6,9 @@ use iced::{
     Element,
     Length::{Fill, Fixed},
     Subscription, Task, Theme,
-    futures::channel::oneshot,
     widget::{button, column, container, row, scrollable, text},
     window,
 };
-use srv_core::account::Account;
-
 mod account;
 mod host;
 mod icon;
@@ -43,7 +40,6 @@ enum Message {
     Watch(watch::Message),
     Host(host::Message),
     Account(account::Message),
-    AccountLoaded(Result<Account, String>),
     CloseRequested(window::Id),
     CloseAnswered(bool),
 }
@@ -58,16 +54,6 @@ fn main() -> iced::Result {
         .run()
 }
 
-/// Loads (or on first run, generates) the account off the UI thread: key generation takes
-/// a moment.
-async fn load_account() -> Result<Account, String> {
-    let (tx, rx) = oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(Account::load_or_create().map_err(|e| e.to_string()));
-    });
-    rx.await.unwrap_or_else(|_| Err("account loading stopped unexpectedly".into()))
-}
-
 impl App {
     fn new() -> (Self, Task<Message>) {
         let app = Self {
@@ -78,7 +64,7 @@ impl App {
             host: host::HostMode::new(),
             confirm_close: None,
         };
-        (app, Task::perform(load_account(), Message::AccountLoaded))
+        (app, account::load().map(Message::Account))
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
@@ -88,21 +74,32 @@ impl App {
             }
             Message::TopBar(TopBarAction::ChangeAppMode(mode)) => {
                 self.mode = mode;
-                self.account.page_open = false;
+                self.account.close_page();
                 if mode == AppMode::Host {
                     return Task::done(Message::Host(host::Message::Tick));
                 }
                 Task::none()
             }
+            Message::Watch(watch::Message::NeedAccount) | Message::Host(host::Message::NeedAccount) => {
+                self.account.open_menu();
+                Task::none()
+            }
             Message::Watch(msg) => self.watch.update(msg).map(Message::Watch),
             Message::Host(msg) => self.host.update(msg).map(Message::Host),
-            Message::Account(msg) => self.account.update(msg).map(Message::Account),
-            Message::AccountLoaded(Ok(account)) => {
-                self.account.set(account.clone());
-                self.host.set_account(account).map(Message::Host)
-            }
-            Message::AccountLoaded(Err(e)) => {
-                self.watch.update(watch::Message::Failed(format!("Could not load your account: {e}"))).map(Message::Watch)
+            Message::Account(msg) => {
+                let before = self.account.active().map(|a| (a.fingerprint(), a.username.clone()));
+                let task = self.account.update(msg).map(Message::Account);
+                let after = self.account.active().map(|a| (a.fingerprint(), a.username.clone()));
+                if before == after {
+                    return task;
+                }
+                let active = self.account.active().cloned();
+                let mut tasks = vec![task, self.watch.set_account(active.clone()).map(Message::Watch)];
+                // Only a different key matters to host mode; a rename would just reconnect it.
+                if before.map(|b| b.0) != after.map(|a| a.0) {
+                    tasks.push(self.host.set_account(active).map(Message::Host));
+                }
+                Task::batch(tasks)
             }
             Message::CloseRequested(id) => {
                 if self.host.is_uploading() {
@@ -146,7 +143,7 @@ impl App {
         .padding(10)
         .style(container::bordered_box);
 
-        let content = if self.account.page_open {
+        let content = if self.account.is_page_open() {
             self.account.page().map(Message::Account)
         } else {
             match self.mode {

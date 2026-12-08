@@ -25,10 +25,25 @@ const SECRET_FILE: &str = "jwt_secret";
 /// Outstanding challenges are capped, so nobody can fill memory by requesting them.
 const MAX_PENDING: usize = 10_000;
 
+/// How long a members-only feed's access tokens last. Each use still re-checks the feed's
+/// list, so removing someone takes effect at once.
+pub const ACCESS_TOKEN_LIFETIME_SECS: u64 = 6 * 60 * 60;
+
+/// What an access token says: `sub` may watch `feed` (see `host::access`). Signed with a key
+/// of its own, so access tokens and login tokens can't stand in for each other.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct AccessClaims {
+    sub: String,
+    feed: String,
+    exp: u64,
+}
+
 /// Token signing keys plus the challenges waiting to be answered.
 pub struct AuthState {
     encoding: EncodingKey,
     decoding: DecodingKey,
+    access_encoding: EncodingKey,
+    access_decoding: DecodingKey,
     /// nonce → (fingerprint it was issued to, expiry)
     pending: Mutex<HashMap<String, (String, u64)>>,
 }
@@ -50,9 +65,13 @@ impl AuthState {
     }
 
     pub fn from_secret(secret: &[u8]) -> Self {
+        use sha2::{Digest as _, Sha256};
+        let access_secret = Sha256::new().chain_update(secret).chain_update(b"access").finalize();
         Self {
             encoding: EncodingKey::from_secret(secret),
             decoding: DecodingKey::from_secret(secret),
+            access_encoding: EncodingKey::from_secret(&access_secret),
+            access_decoding: DecodingKey::from_secret(&access_secret),
             pending: Mutex::new(HashMap::new()),
         }
     }
@@ -69,10 +88,25 @@ impl AuthState {
         let validation = Validation::new(Algorithm::HS256);
         jsonwebtoken::decode::<Claims>(token, &self.decoding, &validation).ok().map(|d| d.claims)
     }
+
+    /// A token letting `fingerprint` watch `feed`, for its video URLs.
+    pub fn issue_access(&self, fingerprint: &str, feed: &str) -> Result<String> {
+        let claims = AccessClaims { sub: fingerprint.into(), feed: feed.into(), exp: unix_now() + ACCESS_TOKEN_LIFETIME_SECS };
+        jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &self.access_encoding)
+            .map_err(|e| Error::Invalid(format!("could not issue token: {e}")))
+    }
+
+    /// Who an access token for `feed` was issued to, if it's valid.
+    pub fn verify_access(&self, token: &str, feed: &str) -> Option<String> {
+        let validation = Validation::new(Algorithm::HS256);
+        let claims = jsonwebtoken::decode::<AccessClaims>(token, &self.access_decoding, &validation).ok()?.claims;
+        (claims.feed == feed).then_some(claims.sub)
+    }
 }
 
-/// Audiences this host answers to: its public authority, and loopback on its own port.
-fn audiences(config: &HostConfig) -> [String; 4] {
+/// Audiences this host answers to: its public authority, and loopback on its own port. Logins,
+/// comments and ratings must name one of them.
+pub(crate) fn audiences(config: &HostConfig) -> [String; 4] {
     let port = config.server.port;
     [
         authority_of(&config.public_url),
@@ -155,6 +189,43 @@ impl Authed {
         } else {
             Err(Error::Forbidden("you don't own this".into()))
         }
+    }
+}
+
+/// Whoever is asking, if they say: a login (bearer token) or a feed access token
+/// (`?access=`, for players that can't send headers). Never fails: anonymous viewers are
+/// fine on public feeds. Use [`Viewer::fingerprint`] once the feed is known.
+#[derive(Debug, Clone, Default)]
+pub struct Viewer {
+    login: Option<String>,
+    access_token: Option<String>,
+}
+
+impl Viewer {
+    /// The viewer's fingerprint for `feed`: from their login, or an access token issued for
+    /// that feed.
+    pub fn fingerprint(&self, auth: &AuthState, feed: &str) -> Option<String> {
+        self.login.clone().or_else(|| self.access_token.as_deref().and_then(|t| auth.verify_access(t, feed)))
+    }
+}
+
+impl FromRequest for Viewer {
+    type Error = HttpError;
+    type Future = Ready<std::result::Result<Self, HttpError>>;
+
+    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
+        let state = req.app_data::<web::Data<AppState>>().expect("AppState is registered");
+        let login = req
+            .headers()
+            .get(AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .and_then(|token| state.auth.verify(token.trim()))
+            .map(|claims| claims.sub);
+        let access_token = web::Query::<HashMap<String, String>>::from_query(req.query_string())
+            .ok()
+            .and_then(|q| q.get("access").cloned());
+        ready(Ok(Viewer { login, access_token }))
     }
 }
 

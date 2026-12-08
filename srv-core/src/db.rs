@@ -34,7 +34,7 @@ fn configure(conn: &Connection) -> Result<()> {
 
 /// Runs every migration at or after the database's `user_version`, then bumps it.
 /// Migrations are append-only: never edit one that has shipped, add a new one.
-fn migrate(conn: &mut Connection, migrations: &[&str]) -> Result<()> {
+pub(crate) fn migrate(conn: &mut Connection, migrations: &[&str]) -> Result<()> {
     let applied: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let tx = conn.transaction()?;
     for (i, sql) in migrations.iter().enumerate().skip(applied as usize) {

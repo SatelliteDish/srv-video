@@ -10,6 +10,7 @@ use iced::{
     widget::{button, column, container, row, text_input},
 };
 use srv_core::{
+    account::{self, Account},
     feed::{Feed, VideoPost},
     watch::{self, FollowedFeed, fetch_feed, follow},
 };
@@ -19,6 +20,7 @@ mod feed_page;
 mod home;
 mod images;
 mod player;
+mod social;
 mod video_page;
 
 use crate::{icon, ui};
@@ -30,6 +32,8 @@ pub struct WatchMode {
     feed: Option<feed_page::State>,
     video: Option<video_page::State>,
     images: images::Images,
+    /// The active account and a logged-in client per host, for rating and commenting.
+    clients: social::Clients,
     error: Option<String>,
 }
 
@@ -39,7 +43,8 @@ pub enum Message {
     UrlChanged(String),
     OpenUrl,
     Back,
-    FeedLoaded { url: String, result: Result<Box<Feed>, String> },
+    /// The feed, and whether the active account may watch it (for members-only feeds).
+    FeedLoaded { url: String, result: Result<(Box<Feed>, bool), feed_page::LoadError> },
     Retry,
     Follow,
     Unfollow,
@@ -49,8 +54,51 @@ pub enum Message {
     /// Copies a video's link, for sending to someone.
     Share(String),
     Images(images::Message),
-    Failed(String),
+    Social(social::Message),
+    /// Handled by the app: opens the account menu.
+    NeedAccount,
     DismissError,
+}
+
+/// Whether a members-only feed was served with access tokens, i.e. to a member.
+fn has_access_tokens(feed: &Feed) -> bool {
+    feed.videos.iter().any(|v| v.src_set.iter().any(|s| s.url.contains("access=")))
+}
+
+/// Loads a feed. Members-only feeds are fetched again signed in (if there's an account), so
+/// the host can include this account's access tokens. Returns the feed and whether the
+/// account is a member.
+async fn load_feed(url: String, account: Option<Account>) -> Result<(Box<Feed>, bool), feed_page::LoadError> {
+    use feed_page::LoadError;
+    use srv_core::{Error, api::ApiClient};
+
+    let signed_in = async |account: Account| {
+        ApiClient::for_url(&url, account)?.fetch_feed(&url).await
+    };
+    match fetch_feed(&url).await {
+        Ok(feed) if !feed.access.members_only() => Ok((Box::new(feed), false)),
+        // A teaser: public, but only members get video links that work.
+        Ok(teaser) => match account {
+            None => Ok((Box::new(teaser), false)),
+            Some(account) => match signed_in(account).await {
+                Ok(feed) => {
+                    let member = has_access_tokens(&feed) || feed.videos.is_empty();
+                    Ok((Box::new(feed), member))
+                }
+                Err(Error::Forbidden(_) | Error::Unauthorized(_)) => Ok((Box::new(teaser), false)),
+                Err(e) => Err(LoadError::Other(e.to_string())),
+            },
+        },
+        Err(Error::Unauthorized(_)) => match account {
+            None => Err(LoadError::SignIn),
+            Some(account) => match signed_in(account).await {
+                Ok(feed) => Ok((Box::new(feed), true)),
+                Err(Error::Forbidden(_)) => Err(LoadError::NotListed),
+                Err(e) => Err(LoadError::Other(e.to_string())),
+            },
+        },
+        Err(e) => Err(LoadError::Other(e.to_string())),
+    }
 }
 
 /// Lets people paste `videos.example.com/feeds/cats.xml` without the scheme.
@@ -67,6 +115,7 @@ impl WatchMode {
             feed: None,
             video: None,
             images: images::Images::default(),
+            clients: social::Clients::default(),
             error: None,
         };
         mode.reload_following();
@@ -80,6 +129,23 @@ impl WatchMode {
         }
     }
 
+    /// Switches accounts, refreshing the open video's ratings so yours are shown.
+    pub fn set_account(&mut self, account: Option<Account>) -> Task<Message> {
+        self.clients.set_account(account);
+        // Members-only feeds give each account its own video links, so load them again.
+        if let Some(page) = &self.feed {
+            let members_only = page.feed().is_some_and(|f| f.access.members_only());
+            if members_only || matches!(page.status, feed_page::Status::SignIn | feed_page::Status::NotListed) {
+                let (url, title) = (page.url.clone(), page.title().to_string());
+                return self.open_feed(url, title);
+            }
+        }
+        match self.video.as_mut().and_then(|v| v.social.as_mut()) {
+            Some(social) => social.reload(&mut self.clients).map(Message::Social),
+            None => Task::none(),
+        }
+    }
+
     fn is_followed(&self, url: &str) -> bool {
         self.following.iter().any(|f| f.url == url)
     }
@@ -88,9 +154,10 @@ impl WatchMode {
     fn open_feed(&mut self, url: String, title: String) -> Task<Message> {
         self.video = None;
         self.feed = Some(feed_page::State::loading(url.clone(), title, self.is_followed(&url)));
+        let account = self.clients.account().cloned();
         Task::perform(
             async move {
-                let result = fetch_feed(&url).await.map(Box::new).map_err(|e| e.to_string());
+                let result = load_feed(url.clone(), account).await;
                 (url, result)
             },
             |(url, result)| Message::FeedLoaded { url, result },
@@ -121,8 +188,13 @@ impl WatchMode {
                 // Ignore a slow response for a feed that's no longer open.
                 let Some(page) = self.feed.as_mut().filter(|p| p.url == url) else { return Task::none() };
                 page.status = match result {
-                    Ok(feed) => feed_page::Status::Ready(feed),
-                    Err(e) => feed_page::Status::Failed(e),
+                    Ok((feed, member)) => {
+                        page.member = member;
+                        feed_page::Status::Ready(feed)
+                    }
+                    Err(feed_page::LoadError::SignIn) => feed_page::Status::SignIn,
+                    Err(feed_page::LoadError::NotListed) => feed_page::Status::NotListed,
+                    Err(feed_page::LoadError::Other(e)) => feed_page::Status::Failed(e),
                 };
                 // Keep the sidebar's title/description current for feeds you follow.
                 if let (true, Some(feed)) = (page.followed, page.feed().cloned())
@@ -162,8 +234,20 @@ impl WatchMode {
             }
             Message::OpenVideo(post) => {
                 let feed_title = self.feed.as_ref().map_or_else(String::new, |p| p.title().to_string());
-                self.video = Some(video_page::State::new(*post, feed_title));
+                let owner = self.feed.as_ref().and_then(|p| p.feed()).map(|f| account::fingerprint(&f.owner));
+                // A teaser's videos only play for members.
+                let locked = self.feed.as_ref().is_some_and(|p| !p.member && p.feed().is_some_and(|f| f.access.members_only()));
+                let video = self.video.insert(video_page::State::new(*post, feed_title, owner, locked));
+                if let Some(social) = &mut video.social {
+                    return social.open(&mut self.clients).map(Message::Social);
+                }
             }
+            Message::Social(msg) => {
+                if let Some(social) = self.video.as_mut().and_then(|v| v.social.as_mut()) {
+                    return social.update(msg, &mut self.clients).map(Message::Social);
+                }
+            }
+            Message::NeedAccount => {}
             Message::Player(msg) => {
                 if let Some(Ok(player)) = self.video.as_mut().map(|v| v.player.as_mut()) {
                     player.update(msg);
@@ -181,7 +265,6 @@ impl WatchMode {
                 return iced::clipboard::write(url);
             }
             Message::Images(msg) => self.images.update(msg),
-            Message::Failed(e) => self.error = Some(e),
             Message::DismissError => self.error = None,
         }
         Task::none()
@@ -193,7 +276,7 @@ impl WatchMode {
 
     pub fn content(&self) -> Element<'_, Message> {
         let page = match (&self.video, &self.feed) {
-            (Some(video), _) => video.view(),
+            (Some(video), _) => video.view(self.clients.account()),
             (None, Some(feed)) => feed.view(&self.images),
             (None, None) => home::view(!self.following.is_empty()),
         };

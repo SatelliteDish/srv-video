@@ -1,5 +1,7 @@
 //! Feeds the viewer follows. The DB keeps a summary of each, so the list can be shown without
 //! fetching every feed; [`FollowedFeed::refresh`] fetches the full feed on demand.
+//!
+//! Following is entirely local: hosts aren't told who follows them.
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use super::fetch_feed;
@@ -13,6 +15,16 @@ pub(super) const SCHEMA_V1: &str = "
         link        TEXT NOT NULL,
         image       TEXT
     );
+";
+
+/// Added follow tokens for host follower counts, since removed (see V3).
+pub(super) const SCHEMA_V2: &str = "
+    ALTER TABLE follows ADD COLUMN token TEXT;
+";
+
+/// Follows are local only again.
+pub(super) const SCHEMA_V3: &str = "
+    ALTER TABLE follows DROP COLUMN token;
 ";
 
 /// What the DB remembers about a followed feed.

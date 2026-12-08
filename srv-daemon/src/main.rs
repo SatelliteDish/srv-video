@@ -1,7 +1,12 @@
-use actix_web::{App, HttpResponse, HttpServer, dev::ServerHandle, web};
+use actix_web::{App, HttpResponse, HttpServer, dev::ServerHandle, http::header::CACHE_CONTROL, web};
 use slog::{Drain as _, Logger, info, o, warn};
 use srv_core::{
-    host::{Host, HostConfig, daemon::ControlFile, feed_store},
+    host::{
+        Host, HostConfig,
+        access::{self, Action},
+        daemon::ControlFile,
+        feed_store,
+    },
     protocol::{FEED_IMAGE_ROUTE, FEED_MIME, FEED_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
     unix_now,
 };
@@ -44,9 +49,30 @@ where
     Ok(web::block(move || f(&Host::open(config)?)).await??)
 }
 
-async fn feed(state: web::Data<AppState>, slug: web::Path<String>) -> Result<HttpResponse, HttpError> {
-    let xml = with_host(&state, move |host| Ok(feed_store::render(host, &slug)?.to_xml()?)).await?;
-    Ok(HttpResponse::Ok().content_type(FEED_MIME).body(xml))
+/// The feed's XML. Members of a members-only feed get access tokens in their video URLs (see
+/// `feed_store::render_for`); a fully private feed is only served to them.
+async fn feed(state: web::Data<AppState>, viewer: api::Viewer, slug: web::Path<String>) -> Result<HttpResponse, HttpError> {
+    let st = state.clone();
+    let (xml, personal) = with_host(&state, move |host| {
+        let info = feed_store::require(host, &slug)?;
+        let who = viewer.fingerprint(&st.auth, &slug);
+        access::require(host, &info, who.as_deref(), Action::See)?;
+        let token = match who {
+            Some(fp) if info.access.members_only() && access::is_allowed(host, &info, Some(&fp))? => {
+                Some(st.auth.issue_access(&fp, &slug)?)
+            }
+            _ => None,
+        };
+        let xml = feed_store::render_for(host, &slug, token.as_deref())?.to_xml()?;
+        Ok((xml, token.is_some() || info.access == srv_core::feed::Access::Private))
+    })
+    .await?;
+    let mut response = HttpResponse::Ok();
+    if personal {
+        // Holds someone's access tokens, or members-only content: never cache it in between.
+        response.insert_header((CACHE_CONTROL, "private, no-store"));
+    }
+    Ok(response.content_type(FEED_MIME).body(xml))
 }
 
 /// Every route: the public ones viewers use, plus the management API.

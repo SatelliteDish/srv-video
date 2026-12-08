@@ -5,12 +5,14 @@ use srv_core::{api as spec, protocol::MAX_IMAGE_BYTES};
 
 use crate::error::HttpError;
 
+pub mod access;
 pub mod auth;
 pub mod feeds;
 pub mod server;
+pub mod social;
 pub mod videos;
 
-pub use auth::{AuthState, Authed};
+pub use auth::{AuthState, Authed, Viewer};
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.app_data(
@@ -22,6 +24,21 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
     .route(spec::server::STATUS, web::get().to(server::status))
     .route(spec::server::SHUTDOWN, web::post().to(server::shutdown))
     .route(spec::auth::CHALLENGE, web::post().to(auth::challenge))
+    .service(
+        web::resource(spec::access::ACCESS)
+            .route(web::get().to(access::get))
+            .route(web::put().to(access::set_mode)),
+    )
+    .service(
+        web::resource(spec::access::ACCESS_LIST)
+            // Imported lists can be long.
+            .app_data(
+                web::JsonConfig::default()
+                    .limit(spec::access::MAX_LIST_BYTES)
+                    .error_handler(|e, _| HttpError::bad_request(e.to_string()).into()),
+            )
+            .route(web::put().to(access::set_list)),
+    )
     .route(spec::auth::TOKEN, web::post().to(auth::token))
     .service(
         web::resource(spec::feeds::FEEDS)
@@ -50,6 +67,23 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
         web::resource(spec::videos::VIDEO)
             .route(web::put().to(videos::update))
             .route(web::delete().to(videos::remove)),
+    )
+    .service(
+        web::resource(spec::social::COMMENTS)
+            .route(web::get().to(social::list_comments))
+            .route(web::post().to(social::add_comment)),
+    )
+    .route(spec::social::COMMENT, web::delete().to(social::delete_comment))
+    .route(spec::social::COMMENT_RATING, web::put().to(social::rate_comment))
+    .service(
+        web::resource(spec::social::RATING)
+            .route(web::get().to(social::get_rating))
+            .route(web::put().to(social::rate)),
+    )
+    .service(
+        web::resource(spec::social::VIEWS)
+            .route(web::get().to(social::get_views))
+            .route(web::post().to(social::record_view)),
     );
 }
 

@@ -9,6 +9,7 @@ use super::{
 
 const COMMENTS_KEY: &str = "comments";
 const RATINGS_KEY: &str = "ratings";
+const VIEWS_KEY: &str = "views";
 const SOURCES_KEY: &str = "sources";
 const URL_ATTR: &str = "url";
 
@@ -19,19 +20,24 @@ pub struct VideoPost {
     /// it to the video id; clients use it to tell posts apart.
     pub guid: Option<String>,
     pub meta: VideoMetadata,
+    /// Where viewers read and post comments (see `api::social`).
     pub comment_url: Option<String>,
+    /// Where viewers read and set likes/dislikes.
     pub rating_url: Option<String>,
+    /// Where viewers read and add to the view count.
+    pub views_url: Option<String>,
     pub src_set: Vec<VideoSource>,
 }
 
 impl From<VideoPost> for Item {
     fn from(post: VideoPost) -> Self {
-        let VideoPost { guid, meta, comment_url, rating_url, src_set } = post;
+        let VideoPost { guid, meta, comment_url, rating_url, views_url, src_set } = post;
         let (title, description) = (meta.title.clone(), meta.description.clone());
 
         let srv = std::iter::once(meta.into())
             .chain(comment_url.map(|url| ext::with_attrs(COMMENTS_KEY, [(URL_ATTR, url)])))
             .chain(rating_url.map(|url| ext::with_attrs(RATINGS_KEY, [(URL_ATTR, url)])))
+            .chain(views_url.map(|url| ext::with_attrs(VIEWS_KEY, [(URL_ATTR, url)])))
             .chain([ext::parent(SOURCES_KEY, src_set.into_iter().map(Into::into))]);
 
         Item {
@@ -61,6 +67,7 @@ impl TryFrom<&Item> for VideoPost {
             meta: VideoMetadata::try_from(ext::require(srv, METADATA_KEY)?)?,
             comment_url: url_of(COMMENTS_KEY)?,
             rating_url: url_of(RATINGS_KEY)?,
+            views_url: url_of(VIEWS_KEY)?,
             src_set,
         })
     }
@@ -77,13 +84,14 @@ pub(super) mod tests {
             meta: metadata::tests::sample(),
             comment_url: Some("https://example.com/comments/abc".into()),
             rating_url: Some("https://example.com/ratings/abc".into()),
+            views_url: Some("https://example.com/views/abc".into()),
             src_set: vec![source::tests::sample()],
         }
     }
 
     #[test]
     fn round_trips() {
-        let bare = VideoPost { guid: None, comment_url: None, rating_url: None, ..sample() };
+        let bare = VideoPost { guid: None, comment_url: None, rating_url: None, views_url: None, ..sample() };
         for post in [sample(), bare] {
             let item: Item = post.clone().into();
             assert_eq!(post, VideoPost::try_from(&item).unwrap());

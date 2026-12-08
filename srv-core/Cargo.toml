@@ -23,6 +23,7 @@ client = [
 
 [dependencies]
 base64 = "0.22"
+csv = "1"
 directories = "6.0.0"
 rand = "0.8"
 rsa = { version = "0.9", features = ["pem", "serde"] }

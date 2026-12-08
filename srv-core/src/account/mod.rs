@@ -1,6 +1,8 @@
 //! An account is an RSA keypair plus an optional username. The key is the identity:
 //! its [`fingerprint`] identifies the account everywhere, and signing a challenge with it is
 //! how you prove you own it (see `api::auth`).
+//!
+//! A computer can hold several accounts; [`profiles`] stores them and tracks which is active.
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use rsa::{
     RsaPrivateKey, RsaPublicKey,
@@ -12,20 +14,22 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{fs, path::Path};
 
-use crate::{
-    Error, Result,
-    dirs::{self, Role},
-};
+use crate::{Error, Result, dirs};
+
+pub mod profiles;
+
+pub use profiles::Profiles;
 
 const KEY_BITS: usize = 2048;
-const ACCOUNT_FILE: &str = "account.json";
+/// Shown (and sent with comments) for accounts without a username.
+pub const ANONYMOUS: &str = "Anonymous";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     #[serde(with = "private_key_pem")]
     private_key: RsaPrivateKey,
     /// The only profile field. Anything richer (pictures, bios) would need hosting, which most
-    /// viewers won't have. Old account files with extra fields still load; they're ignored.
+    /// viewers won't have. Hosts learn it from your comments.
     pub username: Option<String>,
 }
 
@@ -39,27 +43,34 @@ impl Account {
         Self { private_key, username: None }
     }
 
-    /// The account stored for this user, created on first use.
-    // TODO: passphrase-encrypt the key at rest (encrypted PKCS#8).
+    /// The active account, creating and activating one if this computer has none. For the
+    /// CLI tools; the GUI lets you create or import one instead.
     pub fn load_or_create() -> Result<Self> {
-        let path = dirs::config_dir(Role::User)?.join(ACCOUNT_FILE);
-        if path.try_exists()? {
-            return Self::load_from(&path);
+        let profiles = Profiles::open()?;
+        if let Some(account) = profiles.active()? {
+            return Ok(account);
         }
         let account = Self::new()?;
-        account.save_to(&path)?;
+        profiles.add(account.clone())?;
         Ok(account)
     }
 
+    /// Saves changes (a new username) to this account's profile.
     pub fn save(&self) -> Result<()> {
-        self.save_to(&dirs::config_dir(Role::User)?.join(ACCOUNT_FILE))
+        Profiles::open()?.save(self)
     }
 
-    fn load_from(path: &Path) -> Result<Self> {
+    /// The username, or [`ANONYMOUS`].
+    pub fn display_name(&self) -> &str {
+        self.username.as_deref().unwrap_or(ANONYMOUS)
+    }
+
+    // TODO: passphrase-encrypt the key at rest (encrypted PKCS#8).
+    pub(crate) fn load_from(path: &Path) -> Result<Self> {
         Ok(serde_json::from_slice(&fs::read(path)?)?)
     }
 
-    fn save_to(&self, path: &Path) -> Result<()> {
+    pub(crate) fn save_to(&self, path: &Path) -> Result<()> {
         dirs::write_atomic(path, &serde_json::to_vec_pretty(self)?, true)
     }
 
@@ -147,6 +158,10 @@ pub(crate) mod tests {
         Account::from_key(RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap())
     }
 
+    pub fn sample_named(name: &str) -> Account {
+        Account { username: Some(name.into()), ..sample() }
+    }
+
     #[test]
     fn signatures_verify_only_for_the_signer_and_message() {
         let (alice, bob) = (sample(), sample());
@@ -160,7 +175,7 @@ pub(crate) mod tests {
     #[test]
     fn saves_and_loads() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(ACCOUNT_FILE);
+        let path = dir.path().join("account.json");
         let mut account = sample();
         account.username = Some("me".into());
         account.save_to(&path).unwrap();
@@ -173,18 +188,6 @@ pub(crate) mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
-    }
-
-    #[test]
-    fn loads_files_with_old_profile_fields() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(ACCOUNT_FILE);
-        let mut old: serde_json::Value = serde_json::to_value(sample()).unwrap();
-        old["username"] = "me".into();
-        old["pfp"] = "https://pics.example/me.png".into();
-        old["description"] = "hi".into();
-        fs::write(&path, old.to_string()).unwrap();
-        assert_eq!(Account::load_from(&path).unwrap().username.as_deref(), Some("me"));
     }
 
     #[test]

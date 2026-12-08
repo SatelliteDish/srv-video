@@ -1,6 +1,6 @@
 // Generated automatically by iced_lucide at build time.
 // Do not edit manually.
-// e83790d280e01e4c9d4c5f4bb2aca6e99afa4382e30885f41bc833982f1538b5
+// a71807090a765620b06f2f5c1db8883f347fba30a8a52fefb1ee1615cc6accb9
 use iced::Font;
 use iced::widget::{Text, text};
 
@@ -13,6 +13,7 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("alert", "\u{E193}"),
     ("arrow_left", "\u{E048}"),
     ("check", "\u{E06C}"),
+    ("chevrons_up_down", "\u{E211}"),
     ("circle", "\u{E076}"),
     ("copy", "\u{E09E}"),
     ("external_link", "\u{E0B9}"),
@@ -20,6 +21,8 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("film", "\u{E0D0}"),
     ("folder_open", "\u{E247}"),
     ("image", "\u{E0F6}"),
+    ("key", "\u{E4A3}"),
+    ("message", "\u{E117}"),
     ("muted", "\u{E1AC}"),
     ("pause", "\u{E12E}"),
     ("pencil", "\u{E1F9}"),
@@ -32,9 +35,14 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("search", "\u{E151}"),
     ("server", "\u{E153}"),
     ("settings", "\u{E154}"),
+    ("shield", "\u{E158}"),
     ("square", "\u{E167}"),
+    ("thumbs_down", "\u{E189}"),
+    ("thumbs_up", "\u{E18A}"),
     ("trash", "\u{E18E}"),
     ("upload", "\u{E19E}"),
+    ("user", "\u{E468}"),
+    ("user_plus", "\u{E1A2}"),
     ("volume", "\u{E1AB}"),
     ("x", "\u{E1B2}"),
 ];
@@ -49,6 +57,10 @@ pub fn arrow_left<'a>() -> Text<'a> {
 
 pub fn check<'a>() -> Text<'a> {
     icon("\u{E06C}")
+}
+
+pub fn chevrons_up_down<'a>() -> Text<'a> {
+    icon("\u{E211}")
 }
 
 pub fn circle<'a>() -> Text<'a> {
@@ -77,6 +89,14 @@ pub fn folder_open<'a>() -> Text<'a> {
 
 pub fn image<'a>() -> Text<'a> {
     icon("\u{E0F6}")
+}
+
+pub fn key<'a>() -> Text<'a> {
+    icon("\u{E4A3}")
+}
+
+pub fn message<'a>() -> Text<'a> {
+    icon("\u{E117}")
 }
 
 pub fn muted<'a>() -> Text<'a> {
@@ -127,8 +147,20 @@ pub fn settings<'a>() -> Text<'a> {
     icon("\u{E154}")
 }
 
+pub fn shield<'a>() -> Text<'a> {
+    icon("\u{E158}")
+}
+
 pub fn square<'a>() -> Text<'a> {
     icon("\u{E167}")
+}
+
+pub fn thumbs_down<'a>() -> Text<'a> {
+    icon("\u{E189}")
+}
+
+pub fn thumbs_up<'a>() -> Text<'a> {
+    icon("\u{E18A}")
 }
 
 pub fn trash<'a>() -> Text<'a> {
@@ -137,6 +169,14 @@ pub fn trash<'a>() -> Text<'a> {
 
 pub fn upload<'a>() -> Text<'a> {
     icon("\u{E19E}")
+}
+
+pub fn user<'a>() -> Text<'a> {
+    icon("\u{E468}")
+}
+
+pub fn user_plus<'a>() -> Text<'a> {
+    icon("\u{E1A2}")
 }
 
 pub fn volume<'a>() -> Text<'a> {

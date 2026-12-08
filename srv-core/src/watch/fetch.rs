@@ -9,9 +9,16 @@ use crate::{
     protocol::MAX_IMAGE_BYTES,
 };
 
-/// Fetches and parses the feed at `url`, updating the cache on success.
+/// Fetches and parses the feed at `url`, updating the cache on success. A members-only feed
+/// fails with `Unauthorized` (sign in and fetch it with `ApiClient::fetch_feed`).
 pub async fn fetch_feed(url: &str) -> Result<Feed> {
-    let bytes = reqwest::get(url).await?.error_for_status()?.bytes().await?;
+    let response = reqwest::get(url).await?;
+    match response.status().as_u16() {
+        401 => return Err(Error::Unauthorized("this feed is for members".into())),
+        403 => return Err(Error::Forbidden("this feed isn't available to you".into())),
+        _ => {}
+    }
+    let bytes = response.error_for_status()?.bytes().await?;
     let feed = Feed::from_xml(&bytes)?;
     // The cache is an optimisation: failing to write it shouldn't fail the fetch.
     let _ = store(url, &feed);

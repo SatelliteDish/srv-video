@@ -10,7 +10,7 @@ use std::fs;
 use super::{Host, StoredFile, image, video};
 use crate::{
     Error, Result, account,
-    feed::Feed,
+    feed::{Access, Feed},
     protocol, unix_now,
 };
 
@@ -59,6 +59,10 @@ pub struct FeedInfo {
     #[serde(default)]
     pub has_image_file: bool,
     pub created_at: u64,
+    /// Who can see the feed. Changed with `host::access::set_access`, not with the other
+    /// fields, so editing a feed can't accidentally make it public.
+    #[serde(default)]
+    pub access: Access,
 }
 
 /// Slugs appear in URLs: 1–64 of `a-z`, `0-9` and `-`, not starting or ending with `-`.
@@ -93,6 +97,7 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
         fields,
         has_image_file: false,
         created_at: unix_now(),
+        access: Access::Public,
     };
     let FeedFields { title, link, description, image } = &info.fields;
     let inserted = host.db.execute(
@@ -115,7 +120,7 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
     Ok(info)
 }
 
-const COLUMNS: &str = "slug, owner, title, link, description, image, created_at, image_file IS NOT NULL";
+const COLUMNS: &str = "slug, owner, title, link, description, image, created_at, image_file IS NOT NULL, access";
 
 fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
     Ok(FeedInfo {
@@ -129,6 +134,9 @@ fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
         },
         created_at: row.get(6)?,
         has_image_file: row.get(7)?,
+        access: row.get::<_, String>(8)?.parse().map_err(|e: String| {
+            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, e.into())
+        })?,
     })
 }
 
@@ -228,27 +236,49 @@ pub fn remove(host: &Host, slug: &str) -> Result<()> {
     Ok(())
 }
 
-/// The feed as served to viewers.
+/// `url?access=token`, if there's a token.
+pub(super) fn with_token(url: String, token: Option<&str>) -> String {
+    match token {
+        Some(token) => format!("{url}?access={token}"),
+        None => url,
+    }
+}
+
+/// The feed as served to anyone. For members-only feeds, see [`render_for`].
 pub fn render(host: &Host, slug: &str) -> Result<Feed> {
+    render_for(host, slug, None)
+}
+
+/// The feed as served to a viewer. `access_token`, given to an allowed viewer of a
+/// members-only feed, is added to the URLs they need it for (`?access=`): video streams and
+/// the video's comment/rating/view routes, plus thumbnails and the picture when the feed is
+/// fully private. Players can't send login headers, hence tokens in URLs.
+pub fn render_for(host: &Host, slug: &str, access_token: Option<&str>) -> Result<Feed> {
     let (info, owner_key) = host
         .db
         .query_row(
             &format!("SELECT {COLUMNS}, owner_key FROM feeds WHERE slug = ?1"),
             [slug],
-            |row| Ok((from_row(row)?, row.get::<_, String>(8)?)),
+            |row| Ok((from_row(row)?, row.get::<_, String>(9)?)),
         )
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("feed \"{slug}\"")))?;
 
     let FeedFields { title, link, description, image } = info.fields;
-    let image = if info.has_image_file { Some(protocol::feed_image_url(&host.config.public_url, slug)) } else { image };
+    let token = access_token.filter(|_| info.access.members_only());
+    let image = if info.has_image_file {
+        Some(with_token(protocol::feed_image_url(&host.config.public_url, slug), token.filter(|_| info.access == Access::Private)))
+    } else {
+        image
+    };
     Ok(Feed {
         title,
         link,
         description,
         image,
+        access: info.access,
         owner: account::public_key_from_pem(&owner_key)?,
-        videos: video::posts(host, slug)?,
+        videos: video::posts(host, slug, info.access, token)?,
     })
 }
 

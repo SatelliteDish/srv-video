@@ -8,7 +8,11 @@ use actix_web::{
 use chrono::{DateTime, Utc};
 use futures::TryStreamExt as _;
 use slog::{Logger, error, o};
-use srv_core::host::{StoredFile, feed_store, video};
+use srv_core::host::{
+    StoredFile,
+    access::{self, Action},
+    feed_store, video,
+};
 use std::{io::SeekFrom, ops::RangeInclusive};
 use tap::TapFallible as _;
 use tokio::{
@@ -17,26 +21,48 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 
-use crate::{AppState, with_host};
+use crate::{AppState, api::Viewer, with_host};
 
 /// HTTP-date, as `Last-Modified` and `If-Range` use it.
 const HTTP_DATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
-pub async fn stream(state: web::Data<AppState>, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
+/// Checks the feed's access rules for a file: streams are for members of members-only feeds,
+/// thumbnails and pictures only of fully private ones.
+fn check(host: &srv_core::host::Host, state: &AppState, viewer: &Viewer, feed: &str, action: Action) -> srv_core::Result<()> {
+    let feed = feed_store::require(host, feed)?;
+    access::require(host, &feed, viewer.fingerprint(&state.auth, &feed.slug).as_deref(), action)
+}
+
+pub async fn stream(state: web::Data<AppState>, viewer: Viewer, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
     let log = state.log.new(o!("route" => format!("/stream/{id}")));
-    let file = with_host(&state, move |host| video::video_file(host, &id)).await?;
+    let st = state.clone();
+    let file = with_host(&state, move |host| {
+        check(host, &st, &viewer, &video::require(host, &id)?.feed, Action::Watch)?;
+        video::video_file(host, &id)
+    })
+    .await?;
     serve(log, file.ok_or_else(|| error::ErrorNotFound("No such video"))?, &req).await
 }
 
-pub async fn thumbnail(state: web::Data<AppState>, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
+pub async fn thumbnail(state: web::Data<AppState>, viewer: Viewer, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
     let log = state.log.new(o!("route" => format!("/thumbnail/{id}")));
-    let file = with_host(&state, move |host| video::thumbnail_file(host, &id)).await?;
+    let st = state.clone();
+    let file = with_host(&state, move |host| {
+        check(host, &st, &viewer, &video::require(host, &id)?.feed, Action::See)?;
+        video::thumbnail_file(host, &id)
+    })
+    .await?;
     serve(log, file.ok_or_else(|| error::ErrorNotFound("No such thumbnail"))?, &req).await
 }
 
-pub async fn feed_image(state: web::Data<AppState>, slug: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
+pub async fn feed_image(state: web::Data<AppState>, viewer: Viewer, slug: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
     let log = state.log.new(o!("route" => format!("/feeds/{slug}/image")));
-    let file = with_host(&state, move |host| feed_store::image_file(host, &slug)).await?;
+    let st = state.clone();
+    let file = with_host(&state, move |host| {
+        check(host, &st, &viewer, &slug, Action::See)?;
+        feed_store::image_file(host, &slug)
+    })
+    .await?;
     serve(log, file.ok_or_else(|| error::ErrorNotFound("No uploaded image"))?, &req).await
 }
 

@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 
 use crate::{Result, db};
 
+pub mod access;
 pub mod config;
 pub mod daemon;
 pub mod feed_store;
 pub mod image;
+pub mod social;
 pub mod video;
 
 pub use config::HostConfig;
@@ -26,7 +28,7 @@ pub struct StoredFile {
 
 /// Order matters (videos reference feeds). Append-only: databases in use have already run
 /// the earlier entries, so changes go in a new one.
-const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2];
+const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1];
 
 /// A host's config plus an open database: what every host operation needs.
 ///
@@ -59,5 +61,21 @@ impl Host {
         };
         let db = db::open_in_memory(MIGRATIONS).unwrap();
         (Self { config, db, data_dir: dir.path().to_path_buf() }, dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A database made by any earlier build upgrades cleanly to the current schema.
+    #[test]
+    fn every_earlier_schema_upgrades() {
+        for applied in 0..MIGRATIONS.len() {
+            let mut conn = db::open_in_memory(&MIGRATIONS[..applied]).unwrap();
+            db::migrate(&mut conn, MIGRATIONS).unwrap_or_else(|e| panic!("from version {applied}: {e}"));
+            let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(version, MIGRATIONS.len());
+        }
     }
 }

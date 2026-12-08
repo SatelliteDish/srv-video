@@ -22,6 +22,57 @@ pub use post::VideoPost;
 pub use source::VideoSource;
 
 const OWNER_KEY: &str = "owner";
+const ACCESS_KEY: &str = "access";
+const MODE_ATTR: &str = "mode";
+
+/// Who can see a feed and its videos. Hosts enforce it; it's published (as
+/// `<srv:access mode="…"/>`, absent when public) so clients know when to sign in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// Anyone can watch. Blocked accounts can't comment or rate.
+    #[default]
+    Public,
+    /// Only listed accounts can see anything, the feed included.
+    Private,
+    /// The feed (titles, descriptions, thumbnails) is public; videos and interactions are for
+    /// listed accounts.
+    Teaser,
+}
+
+impl Access {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Access::Public => "public",
+            Access::Private => "private",
+            Access::Teaser => "teaser",
+        }
+    }
+
+    /// Whether watching needs a listed account.
+    pub const fn members_only(self) -> bool {
+        !matches!(self, Access::Public)
+    }
+}
+
+impl std::str::FromStr for Access {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "public" => Ok(Access::Public),
+            "private" => Ok(Access::Private),
+            "teaser" => Ok(Access::Teaser),
+            other => Err(format!("\"{other}\" isn't an access mode: use public, private or teaser")),
+        }
+    }
+}
+
+impl std::fmt::Display for Access {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// A feed that doesn't follow the srv spec.
 #[derive(Debug, Error)]
@@ -45,6 +96,8 @@ pub struct Feed {
     pub description: String,
     pub videos: Vec<VideoPost>,
     pub image: Option<String>,
+    #[serde(default)]
+    pub access: Access,
 }
 
 impl Feed {
@@ -56,6 +109,7 @@ impl Feed {
             description: String::new(),
             videos: Vec::new(),
             image: None,
+            access: Access::Public,
         }
     }
 
@@ -82,14 +136,22 @@ impl TryFrom<&Channel> for Feed {
             description: ch.description.clone(),
             image: ch.image.as_ref().map(|img| img.url.clone()),
             videos: ch.items.iter().map(VideoPost::try_from).collect::<Result<_, _>>()?,
+            access: match ext::first(srv, ACCESS_KEY) {
+                None => Access::Public,
+                Some(e) => {
+                    let mode = ext::required_attr(e, MODE_ATTR)?;
+                    mode.parse().map_err(|_| FeedError::InvalidField { field: ext::qualified(ACCESS_KEY).into(), value: mode.into() })?
+                }
+            },
         })
     }
 }
 
 impl From<Feed> for Channel {
     fn from(feed: Feed) -> Self {
-        let Feed { title, owner, link, description, videos, image } = feed;
+        let Feed { title, owner, link, description, videos, image, access } = feed;
         let owner = ext::parent(OWNER_KEY, [public_key::to_extension(&owner)]);
+        let access = access.members_only().then(|| ext::with_attrs(ACCESS_KEY, [(MODE_ATTR, access.as_str())]));
 
         Channel {
             image: image.map(|url| Image {
@@ -106,7 +168,7 @@ impl From<Feed> for Channel {
                 EXTENSION_NAMESPACE_URL.to_string(),
             )]),
             items: videos.into_iter().map(Into::into).collect(),
-            extensions: ext::into_extension_map([owner]),
+            extensions: ext::into_extension_map(std::iter::once(owner).chain(access)),
             ..Default::default()
         }
     }
@@ -124,6 +186,7 @@ mod tests {
             description: "Videos about things".into(),
             videos: vec![post::tests::sample(), post::tests::sample()],
             image: Some("https://example.com/pfp.png".into()),
+            access: Access::Teaser,
         }
     }
 

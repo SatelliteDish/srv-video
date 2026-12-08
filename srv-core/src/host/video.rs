@@ -15,8 +15,10 @@ use std::{
 
 use super::{Host, StoredFile, feed_store, image};
 use crate::{
-    Error, Result, dirs,
-    feed::{VideoMetadata, VideoPost, VideoSource},
+    Error, Result,
+    api::{self, social},
+    dirs,
+    feed::{Access, VideoMetadata, VideoPost, VideoSource},
     protocol, unix_now,
 };
 
@@ -51,6 +53,8 @@ pub struct VideoInfo {
     pub size: u64,
     pub has_thumbnail: bool,
     pub created_at: u64,
+    #[serde(default)]
+    pub views: u64,
 }
 
 // ---- Media types ----
@@ -200,6 +204,7 @@ impl StagedUpload {
             size: self.written,
             has_thumbnail: thumbnail_rel.is_some(),
             created_at: unix_now(),
+            views: 0,
         };
         host.db.execute(
             "INSERT INTO videos (id, feed, meta, file, mime, size, thumbnail, thumbnail_mime, created_at)
@@ -262,7 +267,7 @@ pub fn publish_file(
 
 // ---- Queries ----
 
-const SELECT: &str = "SELECT id, feed, meta, mime, size, thumbnail IS NOT NULL, created_at FROM videos";
+const SELECT: &str = "SELECT id, feed, meta, mime, size, thumbnail IS NOT NULL, created_at, views FROM videos";
 
 fn from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
     let meta: String = row.get(2)?;
@@ -275,6 +280,7 @@ fn from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
         size: row.get(4)?,
         has_thumbnail: row.get(5)?,
         created_at: row.get(6)?,
+        views: row.get(7)?,
     })
 }
 
@@ -365,26 +371,32 @@ pub(super) fn files_in_feed(host: &Host, feed: &str) -> Result<Vec<PathBuf>> {
     stored_files(host, "WHERE feed = ?1", feed)
 }
 
-/// A feed's videos as RSS posts, with URLs built from the current `public_url`.
-pub(super) fn posts(host: &Host, feed: &str) -> Result<Vec<VideoPost>> {
+/// A feed's videos as RSS posts, with URLs built from the current `public_url`. `token` is
+/// added where a viewer of an `access` feed needs it (see `feed_store::render_for`).
+pub(super) fn posts(host: &Host, feed: &str, access: Access, token: Option<&str>) -> Result<Vec<VideoPost>> {
     let base = &host.config.public_url;
+    let thumbnail_token = token.filter(|_| access == Access::Private);
+    let api_url = |route: &str, id: &str| {
+        feed_store::with_token(format!("{}{}", base.trim_end_matches('/'), api::path(route, "{id}", id)), token)
+    };
     Ok(list(host, feed)?
         .into_iter()
         .map(|video| {
             let mut meta = video.meta;
             if video.has_thumbnail {
-                meta.thumbnail = Some(protocol::thumbnail_url(base, &video.id));
+                meta.thumbnail = Some(feed_store::with_token(protocol::thumbnail_url(base, &video.id), thumbnail_token));
             }
             VideoPost {
                 src_set: vec![VideoSource {
-                    url: protocol::stream_url(base, &video.id),
+                    url: feed_store::with_token(protocol::stream_url(base, &video.id), token),
                     mime: video.mime,
                     dimensions: None,
                 }],
+                comment_url: Some(api_url(social::COMMENTS, &video.id)),
+                rating_url: Some(api_url(social::RATING, &video.id)),
+                views_url: Some(api_url(social::VIEWS, &video.id)),
                 guid: Some(video.id),
                 meta,
-                comment_url: None,
-                rating_url: None,
             }
         })
         .collect())
@@ -471,6 +483,9 @@ mod tests {
         assert_eq!(post.guid.as_deref(), Some(video.id.as_str()));
         assert_eq!(post.src_set[0].url, format!("https://host.example/stream/{}", video.id));
         assert_eq!(post.meta.thumbnail, Some(format!("https://host.example/thumbnail/{}", video.id)));
+        assert_eq!(post.comment_url, Some(format!("https://host.example/api/v1/videos/{}/comments", video.id)));
+        assert_eq!(post.rating_url, Some(format!("https://host.example/api/v1/videos/{}/rating", video.id)));
+        assert_eq!(post.views_url, Some(format!("https://host.example/api/v1/videos/{}/views", video.id)));
     }
 
     #[test]

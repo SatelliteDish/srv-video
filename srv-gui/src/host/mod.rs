@@ -25,6 +25,7 @@ use srv_core::{
 };
 use std::{fmt, path::PathBuf, time::Duration};
 
+mod access;
 pub mod connection;
 mod feed;
 mod server;
@@ -38,11 +39,16 @@ use crate::{icon, ui};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Shown when the local server binary is out of date with this app.
+pub const OTHER_BUILD: &str = "The running server was built from different code than this app, so newer features may \
+    fail. Rebuild it (`cargo build -p srv-daemon`) and restart it.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Videos,
     Upload,
     Feed,
+    Access,
     Server,
     Settings,
 }
@@ -62,6 +68,12 @@ pub enum ServerState {
 impl ServerState {
     pub fn is_running(&self) -> bool {
         matches!(self, Self::Running { .. })
+    }
+
+    /// Running, but built from different code than this app (see `srv_core::BUILD_ID`).
+    /// Only meaningful for the local server: remote hosts run whatever they run.
+    pub fn is_other_build(&self) -> bool {
+        matches!(self, Self::Running { health, .. } if health.build != srv_core::BUILD_ID)
     }
 
     fn color(&self) -> iced::Color {
@@ -147,6 +159,7 @@ pub struct HostMode {
     feed_page: feed::State,
     videos_page: videos::State,
     upload_page: upload::State,
+    access_page: access::State,
 }
 
 #[derive(Debug, Clone)]
@@ -162,10 +175,13 @@ pub enum Message {
     /// The connection or the local config changed: rebuild the client and check again.
     Reconnect,
     DismissError,
+    /// Handled by the app: opens the account menu.
+    NeedAccount,
     Server(server::Message),
     Settings(settings::Message),
     Feed(feed::Message),
     Videos(videos::Message),
+    Access(access::Message),
     Upload(upload::Message),
 }
 
@@ -193,12 +209,13 @@ impl HostMode {
             server_page: server::State::default(),
             feed_page: feed::State::default(),
             videos_page: videos::State::default(),
+            access_page: access::State::default(),
             upload_page: upload::State::default(),
         }
     }
 
-    pub fn set_account(&mut self, account: Account) -> Task<Message> {
-        self.shared.account = Some(account);
+    pub fn set_account(&mut self, account: Option<Account>) -> Task<Message> {
+        self.shared.account = account;
         Task::done(Message::Reconnect)
     }
 
@@ -260,7 +277,8 @@ impl HostMode {
         } else {
             self.feed_page.start_create();
         }
-        self.videos_page.load(&self.shared.ctx())
+        let ctx = self.shared.ctx();
+        Task::batch([self.videos_page.load(&ctx), self.access_page.load(&ctx)])
     }
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
@@ -269,6 +287,9 @@ impl HostMode {
                 self.page = page;
                 if page == Page::Videos {
                     return self.videos_page.load(&self.shared.ctx());
+                }
+                if page == Page::Access {
+                    return self.access_page.load(&self.shared.ctx());
                 }
                 if page == Page::Feed
                     && let Some(feed) = self.selected_feed().cloned()
@@ -310,6 +331,7 @@ impl HostMode {
                 return self.poll();
             }
             Message::DismissError => self.error = None,
+            Message::NeedAccount => {}
             Message::Server(msg) => return self.server_page.update(msg, &self.shared.ctx()),
             Message::Settings(msg) => {
                 let (task, saved) = self.settings_page.update(msg, &self.shared.ctx());
@@ -321,6 +343,7 @@ impl HostMode {
             }
             Message::Feed(msg) => return self.feed_page.update(msg, &self.shared.ctx()),
             Message::Videos(msg) => return self.videos_page.update(msg, &self.shared.ctx()),
+            Message::Access(msg) => return self.access_page.update(msg, &self.shared.ctx()),
             Message::Upload(msg) => return self.upload_page.update(msg, &self.shared.ctx()),
         }
         Task::none()
@@ -356,6 +379,7 @@ impl HostMode {
             item(icon::film(), "Videos", Page::Videos),
             item(icon::upload(), "New video", Page::Upload),
             item(icon::rss(), "Feed", Page::Feed),
+            item(icon::shield(), "Access", Page::Access),
             ui::menu_item(
                 icon::server(),
                 "Server",
@@ -377,12 +401,16 @@ impl HostMode {
             page => self.gate(page).unwrap_or_else(|| match page {
                 Page::Feed => self.feed_page.view(ctx),
                 Page::Videos => self.videos_page.view(ctx),
+                Page::Access => self.access_page.view(ctx),
                 _ => self.upload_page.view(ctx),
             }),
         };
         let mut content = column![].spacing(ui::SPACING);
         if let Some(e) = &self.error {
             content = content.push(ui::error_banner(e, Message::DismissError));
+        }
+        if self.shared.connection.is_local() && self.shared.server.is_other_build() {
+            content = content.push(ui::notice(icon::alert(), OTHER_BUILD));
         }
         container(content.push(page)).padding(ui::PAGE_PADDING).width(Fill).height(Fill).into()
     }
@@ -394,7 +422,11 @@ impl HostMode {
             return None;
         }
         if self.shared.account.is_none() {
-            return Some(ui::empty_state(icon::rotate_cw(), "Loading your account…", None));
+            return Some(ui::empty_state(
+                icon::user(),
+                "Hosting needs an account: create or import one",
+                Some(("Choose an account", Message::NeedAccount)),
+            ));
         }
         if !self.shared.server.is_running() {
             let message = if self.shared.connection.is_local() {

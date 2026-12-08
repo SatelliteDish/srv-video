@@ -20,6 +20,8 @@ pub struct State {
     title: String,
     pub status: Status,
     pub followed: bool,
+    /// Whether the active account may watch this members-only feed's videos.
+    pub member: bool,
 }
 
 #[derive(Debug)]
@@ -27,11 +29,23 @@ pub enum Status {
     Loading,
     Ready(Box<Feed>),
     Failed(String),
+    /// A private feed, and no account to sign in with.
+    SignIn,
+    /// A private feed the active account isn't on the list of.
+    NotListed,
+}
+
+/// Why a feed couldn't be shown.
+#[derive(Debug, Clone)]
+pub enum LoadError {
+    SignIn,
+    NotListed,
+    Other(String),
 }
 
 impl State {
     pub fn loading(url: String, title: String, followed: bool) -> Self {
-        Self { url, title, status: Status::Loading, followed }
+        Self { url, title, status: Status::Loading, followed, member: false }
     }
 
     pub fn feed(&self) -> Option<&Feed> {
@@ -69,6 +83,27 @@ impl State {
                 .spacing(ui::SPACING)
                 .into();
             }
+            Status::SignIn => {
+                return column![
+                    ui::heading(&self.title),
+                    ui::notice(icon::shield(), "This feed is private. Choose an account that's on its list to see it."),
+                    ui::icon_button(icon::user(), "Choose an account", Some(Message::NeedAccount)).style(button::primary),
+                ]
+                .spacing(ui::SPACING)
+                .into();
+            }
+            Status::NotListed => {
+                return column![
+                    ui::heading(&self.title),
+                    ui::notice(
+                        icon::shield(),
+                        "This feed is private, and this account isn't on its list. Its owner can add your fingerprint (on your account page).",
+                    ),
+                    ui::icon_button(icon::user(), "Switch account", Some(Message::NeedAccount)).style(button::secondary),
+                ]
+                .spacing(ui::SPACING)
+                .into();
+            }
             Status::Ready(feed) => feed,
         };
 
@@ -96,6 +131,10 @@ impl State {
             n => format!("{n} videos"),
         };
         let mut meta = row![ui::subtle(count)].spacing(12).align_y(Center);
+        if feed.access.members_only() {
+            let label = if self.member { "Members only: you're a member" } else { "Members only: videos need an account on its list" };
+            meta = meta.push(row![ui::glyph(icon::shield()).size(13).color(ui::AMBER), ui::subtle(label)].spacing(4).align_y(Center));
+        }
         if !feed.link.is_empty() {
             meta = meta.push(
                 button(row![ui::glyph(icon::external_link()).size(13), ui::subtle("Website")].spacing(4).align_y(Center))

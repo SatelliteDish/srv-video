@@ -5742,6 +5742,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "blake3",
+ "csv",
  "directories",
  "figment",
  "futures-util",
@@ -5775,6 +5776,7 @@ dependencies = [
  "rsa",
  "serde",
  "serde_json",
+ "sha2",
  "slog",
  "slog-async",
  "slog-term",

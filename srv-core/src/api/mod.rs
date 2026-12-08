@@ -4,12 +4,15 @@
 //! feature) the [`ApiClient`] calls for it. `srv-daemon/src/api/` mirrors these files with the
 //! handlers, so a route's types, client and server code are always found under the same name.
 //!
-//! Auth: see [`auth`]. Every route except health and login needs a bearer token.
+//! Auth: see [`auth`]. Every route except health, login and the public parts of [`social`]
+//! needs a bearer token.
 use serde::{Deserialize, Serialize};
 
+pub mod access;
 pub mod auth;
 pub mod feeds;
 pub mod server;
+pub mod social;
 pub mod videos;
 
 /// Body of every error response.
@@ -138,14 +141,28 @@ mod client {
             &self,
             build: impl Fn(&reqwest::Client) -> RequestBuilder,
         ) -> Result<T> {
+            parse_body(&self.authed_bytes(build).await?)
+        }
+
+        /// Like [`authed`](Self::authed), returning the raw body.
+        pub(super) async fn authed_bytes(&self, build: impl Fn(&reqwest::Client) -> RequestBuilder) -> Result<Vec<u8>> {
             let token = self.session().await?.token;
             let response = build(self.http()).bearer_auth(token).send().await?;
             if response.status() != StatusCode::UNAUTHORIZED {
-                return parse(response).await;
+                return check(response).await;
             }
             self.forget_session().await;
             let token = self.session().await?.token;
-            parse(build(self.http()).bearer_auth(token).send().await?).await
+            check(build(self.http()).bearer_auth(token).send().await?).await
+        }
+
+        /// Fetches a feed signed in, for members-only feeds: the host includes the access
+        /// tokens this account needs in the video URLs.
+        pub async fn fetch_feed(&self, url: &str) -> Result<crate::feed::Feed> {
+            if !url.starts_with(self.base_url()) {
+                return Err(Error::Invalid(format!("{url} isn't on {}", self.base_url())));
+            }
+            Ok(crate::feed::Feed::from_xml(&self.authed_bytes(|http| http.get(url)).await?)?)
         }
     }
 
@@ -162,11 +179,20 @@ mod client {
     /// Decodes a JSON response, or turns an error response into the matching [`Error`].
     /// Empty bodies (204) decode as `()`.
     pub(super) async fn parse<T: DeserializeOwned>(response: Response) -> Result<T> {
+        parse_body(&check(response).await?)
+    }
+
+    fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
+        let body: &[u8] = if body.is_empty() { b"null" } else { body };
+        Ok(serde_json::from_slice(body)?)
+    }
+
+    /// The body of a successful response, or the matching [`Error`].
+    pub(super) async fn check(response: Response) -> Result<Vec<u8>> {
         let status = response.status();
         let body = response.bytes().await?;
         if status.is_success() {
-            let body: &[u8] = if body.is_empty() { b"null" } else { &body };
-            return Ok(serde_json::from_slice(body)?);
+            return Ok(body.to_vec());
         }
         let message = serde_json::from_slice::<ErrorBody>(&body)
             .map(|b| b.error)

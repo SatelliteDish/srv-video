@@ -11,7 +11,11 @@ use crate::{AppState, error::HttpError, with_host};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub async fn health(state: web::Data<AppState>) -> web::Json<Health> {
-    web::Json(Health { version: VERSION.into(), uptime_secs: state.started.elapsed().as_secs() })
+    web::Json(Health {
+        version: VERSION.into(),
+        uptime_secs: state.started.elapsed().as_secs(),
+        build: srv_core::BUILD_ID.into(),
+    })
 }
 
 pub async fn status(state: web::Data<AppState>, authed: Authed) -> Result<web::Json<ServerStatus>, HttpError> {

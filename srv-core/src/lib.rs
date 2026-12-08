@@ -22,9 +22,20 @@ pub mod watch;
 
 pub use error::{Error, Result};
 
+/// Identifies the source this was built from (srv-core and srv-daemon). Two programs with the
+/// same id were built from the same code.
+pub const BUILD_ID: &str = env!("SRV_BUILD_ID");
+
 /// Seconds since the Unix epoch. Every stored timestamp uses this.
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Milliseconds since the Unix epoch, for ordering things that can happen within a second.
+pub fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
