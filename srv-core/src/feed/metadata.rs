@@ -35,14 +35,16 @@ pub struct VideoMetadata {
 impl From<VideoMetadata> for Extension {
     fn from(meta: VideoMetadata) -> Self {
         let VideoMetadata { title, thumbnail, description, tags, references, related } = meta;
+        // Empty text doesn't survive XML: it would come back as an element with no value.
+        let filled = |text: &String| !text.is_empty();
 
         let children = std::iter::once(ext::text(TITLE_KEY, title))
-            .chain(thumbnail.map(|t| ext::text(THUMBNAIL_KEY, t)))
-            .chain(description.map(|d| ext::text(DESCRIPTION_KEY, d)))
-            .chain(tags.into_iter().map(|t| ext::text(TAG_KEY, t)))
-            .chain(related.into_iter().map(|r| ext::text(RELATED_KEY, r)))
+            .chain(thumbnail.filter(filled).map(|t| ext::text(THUMBNAIL_KEY, t)))
+            .chain(description.filter(filled).map(|d| ext::text(DESCRIPTION_KEY, d)))
+            .chain(tags.into_iter().filter(filled).map(|t| ext::text(TAG_KEY, t)))
+            .chain(related.into_iter().filter(filled).map(|r| ext::text(RELATED_KEY, r)))
             .chain(references.into_iter().flat_map(|(title, urls)| {
-                urls.into_iter().map(move |url| Extension {
+                urls.into_iter().filter(filled).map(move |url| Extension {
                     value: Some(url),
                     ..ext::with_attrs(REFERENCE_KEY, [(REFERENCE_TITLE_ATTR, title.clone())])
                 })
@@ -61,7 +63,9 @@ impl TryFrom<&Extension> for VideoMetadata {
         let mut references: HashMap<String, Vec<String>> = HashMap::new();
         for reference in ext::all(fields, REFERENCE_KEY) {
             let title = ext::required_attr(reference, REFERENCE_TITLE_ATTR)?;
-            references.entry(title).or_default().push(ext::value_of(reference)?);
+            if let Some(url) = reference.value.clone().filter(|url| !url.is_empty()) {
+                references.entry(title).or_default().push(url);
+            }
         }
 
         Ok(VideoMetadata {

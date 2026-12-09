@@ -192,6 +192,51 @@ impl From<Feed> for Channel {
 mod tests {
     use super::*;
 
+    #[test]
+    fn empty_fields_dont_break_a_feed() {
+        let mut feed = sample();
+        let meta = &mut feed.videos[0].meta;
+        meta.description = Some(String::new());
+        meta.thumbnail = Some(String::new());
+        meta.tags = vec![String::new(), "kept".into()];
+        meta.related = vec![String::new()];
+        meta.references = std::collections::HashMap::from([("Sources".to_string(), vec![String::new()])]);
+
+        let parsed = Feed::from_xml(&feed.clone().to_xml().unwrap()).unwrap();
+        let meta = &parsed.videos[0].meta;
+        assert_eq!((meta.description.as_deref(), meta.thumbnail.as_deref()), (None, None));
+        assert_eq!(meta.tags, ["kept"]);
+        assert!(meta.related.is_empty() && meta.references.is_empty());
+    }
+
+    /// As another host, or an older version of this one, might have written it.
+    #[test]
+    fn reads_feeds_that_contain_empty_fields() {
+        let xml = String::from_utf8(sample().to_xml().unwrap()).unwrap();
+        let mut hollow = xml.clone();
+        for element in ["Description", "Thumbnail", "Tag", "Related", "Reference"] {
+            let open = format!("<srv:{element}");
+            let close = format!("</srv:{element}>");
+            let mut out = String::new();
+            let mut rest = hollow.as_str();
+            while let Some(start) = rest.find(&open) {
+                let tag_end = start + rest[start..].find('>').unwrap() + 1;
+                let end = tag_end + rest[tag_end..].find(&close).unwrap();
+                out.push_str(&rest[..tag_end]);
+                rest = &rest[end..];
+                out.push_str(&rest[..close.len()]);
+                rest = &rest[close.len()..];
+            }
+            out.push_str(rest);
+            hollow = out;
+        }
+        assert_ne!(xml, hollow);
+        let parsed = Feed::from_xml(hollow.as_bytes()).unwrap();
+        let meta = &parsed.videos[0].meta;
+        assert_eq!(meta.description, None);
+        assert!(meta.tags.is_empty() && meta.related.is_empty() && meta.references.is_empty());
+    }
+
     fn sample() -> Feed {
         Feed {
             title: "My feed".into(),

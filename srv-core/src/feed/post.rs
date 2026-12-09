@@ -32,7 +32,7 @@ pub struct VideoPost {
 impl From<VideoPost> for Item {
     fn from(post: VideoPost) -> Self {
         let VideoPost { guid, meta, comment_url, rating_url, views_url, src_set } = post;
-        let (title, description) = (meta.title.clone(), meta.description.clone());
+        let (title, description) = (meta.title.clone(), meta.description.clone().filter(|d| !d.is_empty()));
 
         let srv = std::iter::once(meta.into())
             .chain(comment_url.map(|url| ext::with_attrs(COMMENTS_KEY, [(URL_ATTR, url)])))
