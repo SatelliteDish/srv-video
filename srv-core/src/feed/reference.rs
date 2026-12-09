@@ -1,8 +1,10 @@
 //! Links to one video: `<feed URL>#<guid>`, e.g. `https://host/feeds/cats.xml#a1B2c3`.
 //!
-//! Creators put these in a video's related list (and viewers share them), so a video can be
-//! found again on whichever host serves it. Only links into srv feeds are meaningful: clients
-//! fetch the feed and look the guid up in it.
+//! This is the one form of link to a video, for anything people see, copy or store: sharing,
+//! a creator's related list, command output. Clients fetch the feed and look the guid up in it
+//! ([`Feed::video`](super::Feed::video)). The address to play that gives them, in the post's
+//! `src_set`, isn't a link to pass around: it can change, and can hold someone's access token.
+//! The part after `#` never reaches the server, so it couldn't serve the video itself.
 use std::fmt;
 
 use super::FeedError;
@@ -30,6 +32,11 @@ impl VideoRef {
     }
 }
 
+/// The feed a URL is about: a video link's feed, or the URL itself if it's already a feed's.
+pub fn feed_url_of(url: &str) -> String {
+    VideoRef::parse(url).map_or_else(|_| url.trim().to_string(), |link| link.feed_url)
+}
+
 impl fmt::Display for VideoRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}#{}", self.feed_url, self.guid)
@@ -51,6 +58,12 @@ mod tests {
         let r = VideoRef::parse(" https://host.example/feeds/cats.xml#a1B2c3 ").unwrap();
         assert_eq!(r, VideoRef::new("https://host.example/feeds/cats.xml", "a1B2c3"));
         assert_eq!(r.to_string(), "https://host.example/feeds/cats.xml#a1B2c3");
+    }
+
+    #[test]
+    fn finds_the_feed_a_url_is_about() {
+        assert_eq!(feed_url_of("https://host/feeds/cats.xml#a1B2c3"), "https://host/feeds/cats.xml");
+        assert_eq!(feed_url_of(" https://host/feeds/cats.xml "), "https://host/feeds/cats.xml");
     }
 
     #[test]

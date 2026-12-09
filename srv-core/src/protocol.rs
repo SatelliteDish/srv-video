@@ -10,7 +10,8 @@ pub const EXTENSION_NAMESPACE_URL: &str = "https://srv-video.org/ns/1.0";
 
 /// Route a host serves each feed on. `{slug}` is the feed's slug.
 pub const FEED_ROUTE: &str = "/feeds/{slug}.xml";
-/// Route a host streams videos on. `{id}` is the video ID.
+/// Route a host streams videos on. `{id}` is the video ID. Feeds list these for players: to link
+/// to a video, use a [`VideoRef`](crate::feed::VideoRef).
 pub const STREAM_ROUTE: &str = "/stream/{id}";
 /// Route a host serves a video's HLS playlists on. With a `d` query parameter
 /// (`<WIDTH>x<HEIGHT>`), the closest resolution it offers; without, a list of them all.

@@ -122,6 +122,11 @@ impl Feed {
         }
     }
 
+    /// The video a [`VideoRef`] into this feed points at.
+    pub fn video(&self, guid: &str) -> Option<&VideoPost> {
+        self.videos.iter().find(|video| video.guid.as_deref() == Some(guid))
+    }
+
     pub fn from_xml(bytes: &[u8]) -> Result<Self, FeedError> {
         Feed::try_from(&Channel::read_from(bytes)?)
     }
@@ -191,6 +196,15 @@ impl From<Feed> for Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_videos_by_guid() {
+        let mut feed = sample();
+        feed.videos[0].guid = Some("a".into());
+        feed.videos[1].guid = Some("b".into());
+        assert_eq!(feed.video("b"), Some(&feed.videos[1]));
+        assert_eq!(feed.video("c"), None);
+    }
 
     #[test]
     fn empty_fields_dont_break_a_feed() {

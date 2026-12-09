@@ -321,7 +321,7 @@ impl Recommender {
             .into_iter()
             .filter_map(|r| {
                 let feed = feeds.get(&r.feed_url)?;
-                let post = feed.videos.iter().find(|p| p.guid.as_deref() == Some(r.guid.as_str()))?.clone();
+                let post = feed.video(&r.guid)?.clone();
                 Some((r.feed_url, feed.clone(), post))
             })
             .collect();

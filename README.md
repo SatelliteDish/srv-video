@@ -29,6 +29,9 @@ Usage information will be available for each package in the associated README
 ## How This Works
 None of the technology used in this project is new, but it's being connected in a novel way. This is a feature, as it means that protocols used are already battle-tested and have security built in. Video service and interactions are all a simple HTTPS API. Subscriptions and notifications are handled using RSS, so it will integrate with any existing RSS client. Data storage is all done locally, using SQLite for now with more options planned. `srv-watch` will also integrate with your preferred video player, as long as it supports streaming video from a URL. Identity management will be done using an RSA keypair to allow for users to have profiles and interact with each other like on other services. The GUI is not a web app, it's built using the `iced` crate, so you will not be running another Chrome browser by using it. This means that on systems with limited resources (particularly RAM), the `srv-gui` will probably perform *better than YouTube*.
 
+### Links
+A video's link is its feed's URL, then `#`, then the video's id: `https://host/feeds/cats.xml#a1B2c3`. Sharing a video, recommending one and everything the tools print all use this one form, and it works anywhere a feed URL does. It also says everything a client needs: fetch the feed to see who runs it and how to play the video. To watch one from the terminal, use `srv-watch play <link>`.
+
 ### Viewers
 Viewers will be able to subscribe to many different feeds (equivalent of a channel), and see the new videos from their subscriptions in chronological order. When one is selected it opens the video and starts playing, all without any ads or data harvesting. You can like or comment, and those will get sent to the host server and shown to other users. Even though each feed is on a different server, the client aggregates all of them into one convenient place.
 

@@ -10,7 +10,7 @@ use iced::{
 };
 use srv_core::{
     Error,
-    feed::VideoRef,
+    feed::{VideoRef, reference::feed_url_of},
     host::feed_store::MAX_RELATED,
     watch::fetch_feed,
 };
@@ -50,7 +50,7 @@ fn with_scheme(input: &str) -> String {
 async fn check(kind: Kind, input: String) -> Result<String, String> {
     match kind {
         Kind::Feeds => {
-            let url = with_scheme(&input);
+            let url = feed_url_of(&with_scheme(&input));
             match fetch_feed(&url).await {
                 // Private feeds are still srv feeds; only their members will see them suggested.
                 Ok(_) | Err(Error::Unauthorized(_)) => Ok(url),
@@ -63,7 +63,7 @@ async fn check(kind: Kind, input: String) -> Result<String, String> {
                 "That isn't an srv video link. Use \"Copy srv link\" on a video: its feed URL, #, then the video's id.".to_string()
             })?;
             match fetch_feed(&link.feed_url).await {
-                Ok(feed) if feed.videos.iter().any(|v| v.guid.as_deref() == Some(link.guid.as_str())) => Ok(link.to_string()),
+                Ok(feed) if feed.video(&link.guid).is_some() => Ok(link.to_string()),
                 Ok(_) => Err(format!("{} has no video \"{}\"", link.feed_url, link.guid)),
                 Err(Error::Unauthorized(_)) => Ok(link.to_string()),
                 Err(Error::Feed(_)) => Err(format!("{} isn't an srv feed", link.feed_url)),

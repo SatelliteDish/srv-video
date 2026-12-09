@@ -353,11 +353,14 @@ impl WatchMode {
                 let urls = self.feed.as_ref().map(|p| p.image_urls()).unwrap_or_default();
                 let images = self.images.request(urls).map(Message::Images);
                 // Open the video this feed was loaded for, if any.
-                let pending = self.pending_video.take().and_then(|guid| {
-                    let feed = self.feed.as_ref()?.feed()?;
-                    feed.videos.iter().find(|v| v.guid.as_deref() == Some(guid.as_str())).cloned()
-                });
-                return match pending {
+                let pending = self.pending_video.take();
+                let feed = self.feed.as_ref().and_then(|p| p.feed());
+                let post = pending.as_deref().zip(feed).and_then(|(guid, feed)| feed.video(guid).cloned());
+                // A feed that failed to load says so itself.
+                if let (Some(guid), Some(feed), None) = (&pending, feed, &post) {
+                    self.error = Some(format!("{} has no video \"{guid}\": it may have been removed", feed.title));
+                }
+                return match post {
                     Some(post) => Task::batch([images, self.update(Message::OpenVideo(Box::new(post)))]),
                     None => images,
                 };

@@ -54,8 +54,9 @@ pub async fn run(args: FollowingArgs) -> Result<()> {
         None => print_following(&following),
         Some(FollowingCommand::Videos(args)) => {
             let mut picked = pick(following, args.feed_id, "feed")?;
+            let feed_url = picked.url.clone();
             let videos = &picked.refresh().await?.videos;
-            print_videos(videos)?;
+            print_videos(&feed_url, videos)?;
             if let Some(VideosCommand::Play(play)) = args.command {
                 play_video(videos, play.video_id)?;
             }
@@ -94,7 +95,7 @@ fn print_following(following: &[FollowedFeed]) -> Result<()> {
     Ok(print_stdout(table)?)
 }
 
-fn print_videos(videos: &[VideoPost]) -> Result<()> {
+fn print_videos(feed_url: &str, videos: &[VideoPost]) -> Result<()> {
     let table = videos
         .iter()
         .enumerate()
@@ -103,6 +104,7 @@ fn print_videos(videos: &[VideoPost]) -> Result<()> {
                 i.cell(),
                 v.meta.title.as_str().cell(),
                 v.meta.description.as_deref().unwrap_or("").cell(),
+                v.link(feed_url).map_or(String::new(), |link| link.to_string()).cell(),
             ]
         })
         .table();
@@ -111,7 +113,5 @@ fn print_videos(videos: &[VideoPost]) -> Result<()> {
 
 fn play_video(videos: &[VideoPost], index: usize) -> Result<()> {
     let video = videos.get(index).with_context(|| format!("no video {index}"))?;
-    let source = video.src_set.first().context("video has no sources")?;
-    open::that_detached(&source.url)?;
-    Ok(())
+    crate::play::open_in_player(video)
 }

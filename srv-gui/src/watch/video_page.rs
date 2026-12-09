@@ -113,11 +113,7 @@ impl State {
     pub fn view<'a>(&'a self, account: Option<&'a Account>, images: &'a Images, recommendations_open: bool, download: DownloadButton) -> Element<'a, Message> {
         let share = || {
             let (glyph, label) = if self.shared { (icon::check(), "Link copied") } else { (icon::copy(), "Share") };
-            // An srv link (feed#id) opens the video in srv; without an id, share the stream.
-            let link = match &self.post.guid {
-                Some(guid) => Some(srv_core::feed::VideoRef::new(&self.feed_url, guid).to_string()),
-                None => self.post.src_set.first().map(|s| s.url.clone()),
-            };
+            let link = self.post.link(&self.feed_url).map(|link| link.to_string());
             ui::icon_button(glyph, label, link.map(Message::Share))
                 .style(button::secondary)
         };

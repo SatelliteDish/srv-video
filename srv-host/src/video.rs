@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result};
 use clap::{Args, Subcommand};
 use srv_core::{
-    feed::VideoMetadata,
+    feed::{VideoMetadata, VideoRef},
     host::{Host, video::{self, VideoStatus}},
     protocol,
 };
@@ -62,7 +62,8 @@ pub fn run(host: &Host, cmd: VideoCommand) -> Result<()> {
                     VideoStatus::Ready => String::new(),
                     VideoStatus::Failed => format!("  [conversion failed: {}]", v.status_error.as_deref().unwrap_or("unknown error")),
                 };
-                println!("{:<14} {:>8.1} MiB  {}{status}", v.id, v.size as f64 / 1_048_576.0, v.meta.title);
+                let link = VideoRef::new(protocol::feed_url(&host.config.public_url, &feed), &v.id);
+                println!("{:<14} {:>8.1} MiB  {}{status}  {link}", v.id, v.size as f64 / 1_048_576.0, v.meta.title);
             }
             Ok(())
         }
@@ -95,11 +96,11 @@ fn add(host: &Host, args: AddArgs) -> Result<()> {
     })
     .with_context(|| format!("could not publish {}", args.path.display()))?;
     eprintln!();
-    let url = protocol::stream_url(&host.config.public_url, &video.id);
+    let link = VideoRef::new(protocol::feed_url(&host.config.public_url, &video.feed), &video.id);
     if video.status == VideoStatus::Ready {
-        println!("Published \"{}\" at {url}", video.meta.title);
+        println!("Published \"{}\" at {link}", video.meta.title);
     } else {
-        println!("Stored \"{}\". It will be published at {url} once srv-daemon has converted it (the daemon needs to be running)", video.meta.title);
+        println!("Stored \"{}\". It will be published at {link} once srv-daemon has converted it (the daemon needs to be running)", video.meta.title);
     }
     Ok(())
 }
