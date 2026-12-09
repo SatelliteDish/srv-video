@@ -6,9 +6,18 @@ use iced::{
     Length::{Fill, FillPortion},
     widget::{button, column, container, row, scrollable, text},
 };
-use srv_core::{account::Account, feed::VideoPost};
+use srv_core::{
+    account::Account,
+    feed::{VideoPost, reference::is_web_url},
+    watch::downloads::{self, Download, Request},
+};
 
-use super::{Message, images::Images, player::Player, recommendations, social};
+use super::{
+    Message,
+    images::Images,
+    player::{Audio, DownloadButton, Player},
+    recommendations, social,
+};
 use crate::{icon, ui};
 
 #[derive(Debug)]
@@ -26,23 +35,82 @@ pub struct State {
     locked: bool,
     /// What to watch next. Set once the video's feed is known.
     pub recommendations: Option<recommendations::State>,
+    /// Playing from a download, rather than from its host.
+    local: bool,
 }
 
 impl State {
     /// `owner` is the feed owner's fingerprint. `locked` videos are members-only ones the
     /// active account can't watch: they show why instead of trying to play.
-    pub fn new(post: VideoPost, feed_url: String, feed_title: String, owner: Option<String>, locked: bool) -> Self {
-        let player = match post.src_set.first() {
+    pub fn new(post: VideoPost, feed_url: String, feed_title: String, owner: Option<String>, locked: bool, audio: Audio) -> Self {
+        let mut player = match post.src_set.first() {
             _ if locked => Err("This video is for members of this feed. Choose an account that's on its list.".into()),
-            Some(source) => Player::new(&source.url),
+            Some(source) => Player::new(&source.url, audio),
             None => Err("This post doesn't include a video".into()),
         };
+        // The original, until the host says what else it offers.
+        if let Ok(player) = &mut player {
+            player.set_qualities(&post.src_set, &[]);
+        }
         let social = if locked { None } else { social::State::new(&post, owner) };
-        Self { post, feed_url, feed_title, player, shared: false, social, locked, recommendations: None }
+        Self { post, feed_url, feed_title, player, shared: false, social, locked, recommendations: None, local: false }
+    }
+
+    /// A downloaded video. Nothing here needs its host: no views, comments or suggestions.
+    pub fn downloaded(download: &Download, audio: Audio) -> Self {
+        let post = VideoPost {
+            guid: download.guid.clone(),
+            meta: download.meta.clone(),
+            comment_url: None,
+            rating_url: None,
+            views_url: None,
+            src_set: Vec::new(),
+        };
+        Self {
+            post,
+            feed_url: download.feed_url.clone(),
+            feed_title: download.feed_title.clone(),
+            player: Player::local(&download.path, audio),
+            shared: false,
+            social: None,
+            locked: false,
+            recommendations: None,
+            local: true,
+        }
+    }
+
+    /// This video's id among downloads, unless it's playing from one or can't be played.
+    pub fn download_id(&self) -> Option<String> {
+        (!self.local && self.player.is_ok()).then(|| downloads::id_for(&self.feed_url, &self.post))
+    }
+
+    pub fn download_request(&self) -> Request {
+        Request { feed_url: self.feed_url.clone(), feed_title: self.feed_title.clone(), post: self.post.clone() }
+    }
+
+    /// The source to ask what sizes it offers.
+    pub fn dynamic_source(&self) -> Option<String> {
+        let dynamic = self.post.src_set.iter().find(|s| s.is_dynamic())?;
+        (self.player.is_ok() && is_web_url(&dynamic.url)).then(|| dynamic.url.clone())
+    }
+
+    /// The host says `source` offers these sizes.
+    pub fn set_resolutions(&mut self, source: &str, resolutions: &[(u64, u64)]) {
+        if self.dynamic_source().as_deref() == Some(source)
+            && let Ok(player) = &mut self.player
+        {
+            player.set_qualities(&self.post.src_set, resolutions);
+        }
+    }
+
+    /// Just the player, to fill the screen. `None` if there's nothing to play.
+    pub fn fullscreen(&self, download: DownloadButton) -> Option<Element<'_, Message>> {
+        let player = self.player.as_ref().ok()?;
+        Some(player.view(download, true).map(Message::Player))
     }
 
     /// `recommendations_open` is whether "Up next" is expanded.
-    pub fn view<'a>(&'a self, account: Option<&'a Account>, images: &'a Images, recommendations_open: bool) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, account: Option<&'a Account>, images: &'a Images, recommendations_open: bool, download: DownloadButton) -> Element<'a, Message> {
         let share = || {
             let (glyph, label) = if self.shared { (icon::check(), "Link copied") } else { (icon::copy(), "Share") };
             // An srv link (feed#id) opens the video in srv; without an id, share the stream.
@@ -55,7 +123,7 @@ impl State {
         };
 
         let player: Element<'_, Message> = match &self.player {
-            Ok(player) => player.view().map(Message::Player),
+            Ok(player) => player.view(download, false).map(Message::Player),
             Err(e) if self.locked => container(
                 column![
                     ui::notice(icon::shield(), e.as_str()),

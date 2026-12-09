@@ -6,16 +6,17 @@ use iced::{
     Alignment::Center,
     Element,
     Length::Fill,
-    Task,
+    Subscription, Task, keyboard, window,
     widget::{button, column, container, row, text_input},
 };
 use srv_core::{
     account::{self, Account},
     feed::{Feed, VideoPost, VideoRef},
-    watch::{self, FollowedFeed, fetch_feed, follow, recommend},
+    watch::{self, FollowedFeed, fetch::fetch_resolutions, fetch_feed, follow, recommend},
 };
 use std::{sync::Arc, time::Duration};
 
+mod downloads;
 mod explore;
 mod feed_list;
 mod feed_page;
@@ -47,6 +48,13 @@ pub struct WatchMode {
     explore_open: bool,
     /// A video to open once its feed loads (from a pasted link, or a members-only suggestion).
     pending_video: Option<String>,
+    downloads: downloads::State,
+    /// Whether the downloads page is open, under any video playing from it.
+    downloads_open: bool,
+    /// Volume and mute, kept from one video to the next.
+    audio: player::Audio,
+    /// The open video fills the screen, without the rest of the app around it.
+    fullscreen: bool,
     error: Option<String>,
 }
 
@@ -66,6 +74,11 @@ pub enum Message {
     Unfollow,
     OpenVideo(Box<VideoPost>),
     Player(player::Message),
+    /// What sizes a video's dynamic source offers.
+    ResolutionsLoaded { source: String, resolutions: Vec<(u64, u64)> },
+    OpenDownloads,
+    Downloads(downloads::Message),
+    ExitFullscreen,
     OpenLink(String),
     /// Copies a video's link, for sending to someone.
     Share(String),
@@ -157,9 +170,17 @@ impl WatchMode {
             following_open: true,
             explore_open: true,
             pending_video: None,
+            downloads: downloads::State::default(),
+            downloads_open: false,
+            audio: player::Audio::default(),
+            fullscreen: false,
             error: None,
         };
         mode.reload_following();
+        match downloads::State::load() {
+            Ok(downloads) => mode.downloads = downloads,
+            Err(e) => mode.error = Some(format!("Could not load your downloads: {e}")),
+        }
         mode
     }
 
@@ -228,8 +249,27 @@ impl WatchMode {
         }
     }
 
-    pub fn subscription(&self) -> iced::Subscription<Message> {
-        iced::time::every(WARM_EVERY).map(|_| Message::Warm)
+    pub fn subscription(&self) -> Subscription<Message> {
+        let warm = iced::time::every(WARM_EVERY).map(|_| Message::Warm);
+        if !self.is_fullscreen() {
+            return warm;
+        }
+        let escape = keyboard::listen().filter_map(|event| match event {
+            keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. } => Some(Message::ExitFullscreen),
+            _ => None,
+        });
+        Subscription::batch([warm, escape])
+    }
+
+    /// Whether the app should show only [`Self::fullscreen_view`].
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen && self.video.as_ref().is_some_and(|v| v.player.is_ok())
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) -> Task<Message> {
+        self.fullscreen = fullscreen;
+        let mode = if fullscreen { window::Mode::Fullscreen } else { window::Mode::Windowed };
+        window::latest().and_then(move |id| window::set_mode(id, mode))
     }
 
     /// Starts recommendations for the open video, if its feed is loaded.
@@ -252,6 +292,7 @@ impl WatchMode {
     /// Shows `url`'s page right away (with what's known), then loads it.
     fn open_feed(&mut self, url: String, title: String) -> Task<Message> {
         self.video = None;
+        self.downloads_open = false;
         self.pending_video = None;
         self.feed = Some(feed_page::State::loading(url.clone(), title, self.is_followed(&url)));
         let account = self.clients.account().cloned();
@@ -288,6 +329,7 @@ impl WatchMode {
             Message::Back => {
                 if self.video.take().is_none() {
                     self.feed = None;
+                    self.downloads_open = false;
                 }
             }
             Message::FeedLoaded { url, result } => {
@@ -355,12 +397,23 @@ impl WatchMode {
                 // A teaser's videos only play for members.
                 let locked = self.feed.as_ref().is_some_and(|p| !p.member && p.feed().is_some_and(|f| f.access.members_only()));
                 let feed_url = self.feed.as_ref().map_or_else(String::new, |p| p.url.clone());
-                let video = self.video.insert(video_page::State::new(*post, feed_url, feed_title, owner, locked));
+                let video = self.video.insert(video_page::State::new(*post, feed_url, feed_title, owner, locked, self.audio));
                 let social = match &mut video.social {
                     Some(social) => social.open(&mut self.clients).map(Message::Social),
                     None => Task::none(),
                 };
-                return Task::batch([social, self.recommend()]);
+                // Without this the original is still there to watch, so a failure stays quiet.
+                let resolutions = match video.dynamic_source() {
+                    Some(source) => Task::perform(
+                        async move {
+                            let resolutions = fetch_resolutions(&source).await.unwrap_or_default();
+                            (source, resolutions)
+                        },
+                        |(source, resolutions)| Message::ResolutionsLoaded { source, resolutions },
+                    ),
+                    None => Task::none(),
+                };
+                return Task::batch([social, resolutions, self.recommend()]);
             }
             Message::Recommendations(source, msg) => {
                 let Some(state) = self.recommendations_mut(source) else { return Task::none() };
@@ -394,6 +447,7 @@ impl WatchMode {
                 }
                 // Otherwise show it right away, with its feed (from the cache) under it for
                 // Back, and refresh that feed quietly.
+                self.downloads_open = false;
                 let mut page = feed_page::State::loading(rec.feed_url.clone(), rec.feed.title.clone(), self.is_followed(&rec.feed_url));
                 page.status = feed_page::Status::Ready(Box::new((*rec.feed).clone()));
                 self.feed = Some(page);
@@ -418,9 +472,35 @@ impl WatchMode {
                 }
             }
             Message::NeedAccount => {}
+            Message::Player(player::Message::Download) => return self.press_download(),
+            Message::Player(player::Message::ToggleFullscreen) => return self.set_fullscreen(!self.fullscreen),
+            Message::ExitFullscreen => return self.set_fullscreen(false),
             Message::Player(msg) => {
                 if let Some(Ok(player)) = self.video.as_mut().map(|v| v.player.as_mut()) {
-                    player.update(msg);
+                    let task = player.update(msg);
+                    self.audio = player.audio();
+                    return task.map(Message::Player);
+                }
+            }
+            Message::ResolutionsLoaded { source, resolutions } => {
+                if let Some(video) = &mut self.video {
+                    video.set_resolutions(&source, &resolutions);
+                }
+            }
+            Message::OpenDownloads => {
+                self.video = None;
+                self.feed = None;
+                self.pending_video = None;
+                self.downloads_open = true;
+            }
+            Message::Downloads(downloads::Message::Play(id)) => {
+                if let Some(download) = self.downloads.get(&id) {
+                    self.video = Some(video_page::State::downloaded(download, self.audio));
+                }
+            }
+            Message::Downloads(msg) => {
+                if let Some(e) = self.downloads.update(msg) {
+                    self.error = Some(e);
                 }
             }
             Message::OpenLink(url) => {
@@ -440,9 +520,38 @@ impl WatchMode {
         Task::none()
     }
 
+    /// The player's download button: starts this video's download, stops it, or once it's
+    /// done, shows your downloads.
+    fn press_download(&mut self) -> Task<Message> {
+        let Some(video) = &self.video else { return Task::none() };
+        let Some(id) = video.download_id() else { return Task::none() };
+        if self.downloads.is_running(&id) {
+            self.downloads.cancel(&id);
+            Task::none()
+        } else if self.downloads.is_finished(&id) {
+            self.update(Message::OpenDownloads)
+        } else {
+            self.downloads.start(video.download_request()).map(Message::Downloads)
+        }
+    }
+
+    fn download_button(&self, video: &video_page::State) -> player::DownloadButton {
+        use player::DownloadButton;
+        match video.download_id() {
+            None => DownloadButton::Hidden,
+            Some(id) if self.downloads.is_running(&id) => DownloadButton::Running(self.downloads.progress(&id)),
+            Some(id) if self.downloads.is_finished(&id) => DownloadButton::Done,
+            Some(_) => DownloadButton::Ready,
+        }
+    }
+
     pub fn sidebar(&self) -> Element<'_, Message> {
         let selected = self.feed.as_ref().map(|p| p.url.as_str());
+        let running = self.downloads.running();
+        let badge = (running > 0).then(|| ui::subtle(running.to_string()).into());
         let mut sidebar = column![
+            ui::menu_item(icon::download(), "Downloads", self.downloads_open, badge, Message::OpenDownloads),
+            iced::widget::space().height(ui::SPACING),
             feed_list::section("FOLLOWING", self.following_open, Message::ToggleFollowing),
         ]
         .spacing(6);
@@ -460,9 +569,15 @@ impl WatchMode {
         sidebar.into()
     }
 
+    pub fn fullscreen_view(&self) -> Element<'_, Message> {
+        let page = self.video.as_ref().and_then(|video| video.fullscreen(self.download_button(video)));
+        container(page.unwrap_or_else(|| row![].into())).width(Fill).height(Fill).into()
+    }
+
     pub fn content(&self) -> Element<'_, Message> {
         let page = match (&self.video, &self.feed) {
-            (Some(video), _) => video.view(self.clients.account(), &self.images, self.recommendations_open),
+            (Some(video), _) => video.view(self.clients.account(), &self.images, self.recommendations_open, self.download_button(video)),
+            (None, _) if self.downloads_open => self.downloads.view().map(Message::Downloads),
             (None, Some(feed)) => feed.view(&self.images),
             (None, None) => match &self.home {
                 Some(home) => home.page(&self.images),
@@ -479,6 +594,8 @@ impl WatchMode {
 
     fn toolbar(&self) -> Element<'_, Message> {
         let back = match (&self.video, &self.feed) {
+            (Some(_), _) if self.downloads_open => Some("Back to Downloads".to_string()),
+            (None, _) if self.downloads_open => Some("Back".to_string()),
             (Some(_), Some(feed)) => Some(format!("Back to {}", ui::truncate(feed.title(), 30))),
             (Some(_), None) | (None, Some(_)) => Some("Back".to_string()),
             (None, None) => None,

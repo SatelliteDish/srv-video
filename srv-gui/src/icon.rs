@@ -1,6 +1,6 @@
 // Generated automatically by iced_lucide at build time.
 // Do not edit manually.
-// 262a39ee31b91266c67276e20260fa2f36b0858972e68c3e842008acfed51f04
+// a6ffc1e3e53117f1d1c74d7c63c23c3c6c120efdb561f616566ceddd5b2b22e7
 use iced::Font;
 use iced::widget::{Text, text};
 
@@ -18,6 +18,7 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("chevrons_up_down", "\u{E211}"),
     ("circle", "\u{E076}"),
     ("copy", "\u{E09E}"),
+    ("download", "\u{E0B2}"),
     ("external_link", "\u{E0B9}"),
     ("eye", "\u{E0BA}"),
     ("film", "\u{E0D0}"),
@@ -26,7 +27,9 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("key", "\u{E4A3}"),
     ("link", "\u{E102}"),
     ("lock", "\u{E10B}"),
+    ("maximize", "\u{E112}"),
     ("message", "\u{E117}"),
+    ("minimize", "\u{E11A}"),
     ("muted", "\u{E1AC}"),
     ("panel_left", "\u{E12A}"),
     ("pause", "\u{E12E}"),
@@ -84,6 +87,10 @@ pub fn copy<'a>() -> Text<'a> {
     icon("\u{E09E}")
 }
 
+pub fn download<'a>() -> Text<'a> {
+    icon("\u{E0B2}")
+}
+
 pub fn external_link<'a>() -> Text<'a> {
     icon("\u{E0B9}")
 }
@@ -116,8 +123,16 @@ pub fn lock<'a>() -> Text<'a> {
     icon("\u{E10B}")
 }
 
+pub fn maximize<'a>() -> Text<'a> {
+    icon("\u{E112}")
+}
+
 pub fn message<'a>() -> Text<'a> {
     icon("\u{E117}")
+}
+
+pub fn minimize<'a>() -> Text<'a> {
+    icon("\u{E11A}")
 }
 
 pub fn muted<'a>() -> Text<'a> {

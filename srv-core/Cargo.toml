@@ -51,3 +51,4 @@ tokio-util = { version = "0.7", features = ["io"], optional = true }
 [dev-dependencies]
 figment = { version = "0.10", features = ["json", "env", "test"] }
 tempfile = "3"
+tokio.workspace = true
