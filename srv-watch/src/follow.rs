@@ -2,8 +2,10 @@ use anyhow::Result;
 use clap::Args;
 use srv_core::{
     feed::reference::feed_url_of,
-    watch::{self, fetch_feed, follow},
+    watch::{self, follow},
 };
+
+use crate::remote;
 
 #[derive(Debug, Args)]
 pub struct FollowArgs {
@@ -13,7 +15,7 @@ pub struct FollowArgs {
 
 pub async fn run(FollowArgs { url }: FollowArgs) -> Result<()> {
     let url = feed_url_of(&url);
-    let feed = fetch_feed(&url).await?;
+    let (feed, _) = remote::load(&url).await?;
     let followed = follow::follow(&watch::open_db()?, url, feed)?;
     println!("You are now following: {}", followed.state.title());
     Ok(())

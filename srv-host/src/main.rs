@@ -4,8 +4,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use srv_core::host::{Host, HostConfig};
 
-mod account;
 mod admin;
+mod config;
 mod feed;
 mod server;
 mod video;
@@ -19,11 +19,14 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CliCommand {
-    /// Show your account (its fingerprint is what `admin add` takes)
-    Account,
+    /// Show your account (its fingerprint is what `admin add` takes), or manage your accounts
+    Account(srv_cli::AccountArgs),
     /// Manage who administers this host
     #[command(subcommand)]
     Admin(admin::AdminCommand),
+    /// See or change this host's settings
+    #[command(subcommand)]
+    Config(config::ConfigCommand),
     /// Manage feeds
     #[command(subcommand)]
     Feed(feed::FeedCommand),
@@ -36,12 +39,25 @@ enum CliCommand {
 }
 
 fn main() -> Result<()> {
-    let config = HostConfig::load(None)?;
+    srv_cli::init();
+    let config = || HostConfig::load(None);
     match Cli::parse().command {
-        CliCommand::Account => account::show(),
+        CliCommand::Account(args) => srv_cli::run_account(args),
         CliCommand::Admin(cmd) => admin::run(cmd),
-        CliCommand::Feed(cmd) => feed::run(&Host::open(config)?, cmd),
-        CliCommand::Server(cmd) => server::run(&config, cmd),
-        CliCommand::Video(cmd) => video::run(&Host::open(config)?, cmd),
+        // Not through `config()`: it's how a broken setting gets fixed.
+        CliCommand::Config(cmd) => config::run(cmd),
+        CliCommand::Feed(cmd) => feed::run(&Host::open(config()?)?, cmd),
+        CliCommand::Server(cmd) => server::run(&config()?, cmd),
+        CliCommand::Video(cmd) => video::run(&Host::open(config()?)?, cmd),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory as _;
+
+    #[test]
+    fn the_command_line_is_well_formed() {
+        super::Cli::command().debug_assert();
     }
 }

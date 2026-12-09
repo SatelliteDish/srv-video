@@ -21,7 +21,7 @@ mod source;
 pub use metadata::VideoMetadata;
 pub use post::VideoPost;
 pub use reference::VideoRef;
-pub use source::VideoSource;
+pub use source::{Quality, VideoSource, find_quality, qualities};
 
 const OWNER_KEY: &str = "owner";
 const ACCESS_KEY: &str = "access";

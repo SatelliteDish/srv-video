@@ -8,7 +8,7 @@ use iced::{
     widget::{button, column, container, mouse_area, pick_list, row, slider, text, tooltip},
 };
 use iced_video_player::{Video, VideoPlayer};
-use srv_core::feed::{VideoSource, reference::is_web_url};
+use srv_core::feed::{Quality, VideoSource, qualities, reference::is_web_url};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -64,40 +64,6 @@ impl Audio {
 const DOWNLOAD_BUTTON_WIDTH: f32 = 52.0;
 /// What unmuting goes back to when the slider was all the way down.
 const UNMUTE_VOLUME: f64 = 0.5;
-
-/// A version of the video that can be picked.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Quality {
-    label: String,
-    url: String,
-}
-
-impl std::fmt::Display for Quality {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
-    }
-}
-
-fn short_side((width, height): (u64, u64)) -> u64 {
-    width.min(height)
-}
-
-/// What can be picked for a post with these sources, given the sizes its dynamic source
-/// offers: the full video, then anything smaller. A scaled copy of the same size would only
-/// look worse.
-fn qualities(sources: &[VideoSource], resolutions: &[(u64, u64)]) -> Vec<Quality> {
-    let Some(original) = sources.first() else { return Vec::new() };
-    let label = original.dimensions.map_or("Original".to_string(), |d| format!("{}p (original)", short_side(d)));
-    let mut out = vec![Quality { label, url: original.url.clone() }];
-    if let Some(dynamic) = sources.iter().find(|s| s.is_dynamic()) {
-        let limit = original.dimensions.map_or(u64::MAX, short_side);
-        out.extend(resolutions.iter().filter(|size| short_side(**size) < limit).map(|&(width, height)| Quality {
-            label: format!("{}p", short_side((width, height))),
-            url: dynamic.at_dimensions(width, height),
-        }));
-    }
-    out
-}
 
 /// What the download button shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -381,48 +347,6 @@ fn open_in_background(quality: Quality) -> Task<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use srv_core::protocol::HLS_MIME;
-
-    fn sources(dimensions: Option<(u64, u64)>) -> Vec<VideoSource> {
-        vec![
-            VideoSource { url: "https://x/stream/1?access=t".into(), dimensions, mime: "video/mp4".into() },
-            VideoSource { url: "https://x/stream/1/hls?access=t".into(), dimensions: None, mime: HLS_MIME.into() },
-        ]
-    }
-
-    fn labels(qualities: &[Quality]) -> Vec<String> {
-        qualities.iter().map(ToString::to_string).collect()
-    }
-
-    const LADDER: [(u64, u64); 3] = [(1920, 1080), (1280, 720), (854, 480)];
-
-    #[test]
-    fn offers_the_original_and_anything_smaller() {
-        let picks = qualities(&sources(Some((1920, 1080))), &LADDER);
-        assert_eq!(labels(&picks), ["1080p (original)", "720p", "480p"]);
-        assert_eq!(picks[0].url, "https://x/stream/1?access=t");
-        assert_eq!(picks[1].url, "https://x/stream/1/hls?access=t&d=1280x720");
-    }
-
-    #[test]
-    fn a_larger_original_keeps_every_size() {
-        assert_eq!(labels(&qualities(&sources(Some((3840, 2160))), &LADDER)), ["2160p (original)", "1080p", "720p", "480p"]);
-    }
-
-    #[test]
-    fn portrait_videos_go_by_their_short_side() {
-        let picks = qualities(&sources(Some((720, 1280))), &[(720, 1280), (480, 854)]);
-        assert_eq!(labels(&picks), ["720p (original)", "480p"]);
-        assert_eq!(picks[1].url, "https://x/stream/1/hls?access=t&d=480x854");
-    }
-
-    #[test]
-    fn without_scaling_theres_only_the_original() {
-        let just_one = &sources(Some((1280, 720)))[..1];
-        assert_eq!(labels(&qualities(just_one, &LADDER)), ["720p (original)"]);
-        assert_eq!(labels(&qualities(&sources(None), &[])), ["Original"]);
-        assert!(qualities(&[], &LADDER).is_empty());
-    }
 
     #[test]
     fn the_volume_slider_and_mute_work_together() {

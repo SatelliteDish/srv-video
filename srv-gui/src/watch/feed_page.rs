@@ -37,14 +37,6 @@ pub enum Status {
     NotListed,
 }
 
-/// Why a feed couldn't be shown.
-#[derive(Debug, Clone)]
-pub enum LoadError {
-    SignIn,
-    NotListed,
-    Other(String),
-}
-
 impl State {
     pub fn loading(url: String, title: String, followed: bool) -> Self {
         Self { url, title, status: Status::Loading, followed, member: false }

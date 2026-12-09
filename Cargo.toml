@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "srv-cli",
   "srv-daemon",
   "srv-core",
   "srv-gui",
@@ -13,6 +14,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+srv-cli = { path = "srv-cli" }
 srv-core = { path = "srv-core" }
 
 anyhow = "1"

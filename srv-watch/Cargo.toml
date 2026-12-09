@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-srv-core = { workspace = true, features = ["watch"] }
+srv-cli.workspace = true
+srv-core = { workspace = true, features = ["client", "watch"] }
 
 anyhow.workspace = true
 clap.workspace = true
-cli-table = "0.5.0"
 open = "5.3.5"
 tokio.workspace = true

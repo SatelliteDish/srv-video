@@ -12,7 +12,13 @@ use iced::{
 use srv_core::{
     account::{self, Account},
     feed::{Feed, VideoPost, VideoRef},
-    watch::{self, FollowedFeed, fetch::fetch_resolutions, fetch_feed, follow, recommend},
+    watch::{
+        self, FollowedFeed,
+        fetch::fetch_resolutions,
+        follow,
+        load::{self, LoadError},
+        recommend,
+    },
 };
 use std::{sync::Arc, time::Duration};
 
@@ -68,7 +74,7 @@ pub enum Message {
     OpenUrl,
     Back,
     /// The feed, and whether the active account may watch it (for members-only feeds).
-    FeedLoaded { url: String, result: Result<(Box<Feed>, bool), feed_page::LoadError> },
+    FeedLoaded { url: String, result: Result<(Box<Feed>, bool), LoadError> },
     Retry,
     Follow,
     Unfollow,
@@ -108,45 +114,9 @@ fn new_seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
 }
 
-/// Whether a members-only feed was served with access tokens, i.e. to a member.
-fn has_access_tokens(feed: &Feed) -> bool {
-    feed.videos.iter().any(|v| v.src_set.iter().any(|s| s.url.contains("access=")))
-}
-
-/// Loads a feed. Members-only feeds are fetched again signed in (if there's an account), so
-/// the host can include this account's access tokens. Returns the feed and whether the
-/// account is a member.
-async fn load_feed(url: String, account: Option<Account>) -> Result<(Box<Feed>, bool), feed_page::LoadError> {
-    use feed_page::LoadError;
-    use srv_core::{Error, api::ApiClient};
-
-    let signed_in = async |account: Account| {
-        ApiClient::for_url(&url, account)?.fetch_feed(&url).await
-    };
-    match fetch_feed(&url).await {
-        Ok(feed) if !feed.access.members_only() => Ok((Box::new(feed), false)),
-        // A teaser: public, but only members get video links that work.
-        Ok(teaser) => match account {
-            None => Ok((Box::new(teaser), false)),
-            Some(account) => match signed_in(account).await {
-                Ok(feed) => {
-                    let member = has_access_tokens(&feed) || feed.videos.is_empty();
-                    Ok((Box::new(feed), member))
-                }
-                Err(Error::Forbidden(_) | Error::Unauthorized(_)) => Ok((Box::new(teaser), false)),
-                Err(e) => Err(LoadError::Other(e.to_string())),
-            },
-        },
-        Err(Error::Unauthorized(_)) => match account {
-            None => Err(LoadError::SignIn),
-            Some(account) => match signed_in(account).await {
-                Ok(feed) => Ok((Box::new(feed), true)),
-                Err(Error::Forbidden(_)) => Err(LoadError::NotListed),
-                Err(e) => Err(LoadError::Other(e.to_string())),
-            },
-        },
-        Err(e) => Err(LoadError::Other(e.to_string())),
-    }
+/// Loads a feed for this account. See [`load::load_feed`].
+async fn load_feed(url: String, account: Option<Account>) -> Result<(Box<Feed>, bool), LoadError> {
+    load::load_feed(&url, account).await.map(|(feed, member)| (Box::new(feed), member))
 }
 
 /// Lets people paste `videos.example.com/feeds/cats.xml` without the scheme.
@@ -340,9 +310,9 @@ impl WatchMode {
                         page.member = member;
                         feed_page::Status::Ready(feed)
                     }
-                    Err(feed_page::LoadError::SignIn) => feed_page::Status::SignIn,
-                    Err(feed_page::LoadError::NotListed) => feed_page::Status::NotListed,
-                    Err(feed_page::LoadError::Other(e)) => feed_page::Status::Failed(e),
+                    Err(LoadError::SignIn) => feed_page::Status::SignIn,
+                    Err(LoadError::NotListed) => feed_page::Status::NotListed,
+                    Err(LoadError::Other(e)) => feed_page::Status::Failed(e),
                 };
                 // Keep the sidebar's title/description current for feeds you follow.
                 if let (true, Some(feed)) = (page.followed, page.feed().cloned())

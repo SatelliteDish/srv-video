@@ -1,5 +1,6 @@
 use rss::extension::Extension;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 use super::{FeedError, ext};
 use crate::protocol::HLS_MIME;
@@ -31,6 +32,51 @@ impl VideoSource {
         let separator = if self.url.contains('?') { '&' } else { '?' };
         format!("{}{separator}d={width}x{height}", self.url)
     }
+}
+
+/// A version of a video that can be picked: the original, or a size from its dynamic source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quality {
+    pub label: String,
+    pub url: String,
+}
+
+impl fmt::Display for Quality {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+fn short_side((width, height): (u64, u64)) -> u64 {
+    width.min(height)
+}
+
+/// What can be picked for a post with these sources, given the sizes its dynamic source
+/// offers: the full video, then anything smaller. A scaled copy of the same size would only
+/// look worse.
+pub fn qualities(sources: &[VideoSource], resolutions: &[(u64, u64)]) -> Vec<Quality> {
+    let Some(original) = sources.first() else { return Vec::new() };
+    let label = original.dimensions.map_or("Original".to_string(), |d| format!("{}p (original)", short_side(d)));
+    let mut out = vec![Quality { label, url: original.url.clone() }];
+    if let Some(dynamic) = sources.iter().find(|s| s.is_dynamic()) {
+        let limit = original.dimensions.map_or(u64::MAX, short_side);
+        out.extend(resolutions.iter().filter(|size| short_side(**size) < limit).map(|&(width, height)| Quality {
+            label: format!("{}p", short_side((width, height))),
+            url: dynamic.at_dimensions(width, height),
+        }));
+    }
+    out
+}
+
+/// The quality someone asked for by name: `original`, `720` or `720p`.
+pub fn find_quality<'a>(qualities: &'a [Quality], wanted: &str) -> Option<&'a Quality> {
+    let wanted = wanted.trim().to_lowercase();
+    if wanted == "original" {
+        return qualities.first();
+    }
+    let number = wanted.strip_suffix('p').unwrap_or(&wanted);
+    let name = format!("{number}p");
+    qualities.iter().find(|q| q.label == name || q.label.starts_with(&format!("{name} ")))
 }
 
 impl From<VideoSource> for Extension {
@@ -92,6 +138,61 @@ pub(super) mod tests {
         assert!(!sample().is_dynamic());
         assert_eq!(hls("https://x/hls").at_dimensions(1280, 720), "https://x/hls?d=1280x720");
         assert_eq!(hls("https://x/hls?access=t").at_dimensions(1280, 720), "https://x/hls?access=t&d=1280x720");
+    }
+
+    fn sources(dimensions: Option<(u64, u64)>) -> Vec<VideoSource> {
+        vec![
+            VideoSource { url: "https://x/stream/1?access=t".into(), dimensions, mime: "video/mp4".into() },
+            VideoSource { url: "https://x/stream/1/hls?access=t".into(), dimensions: None, mime: HLS_MIME.into() },
+        ]
+    }
+
+    fn labels(qualities: &[Quality]) -> Vec<String> {
+        qualities.iter().map(ToString::to_string).collect()
+    }
+
+    const LADDER: [(u64, u64); 3] = [(1920, 1080), (1280, 720), (854, 480)];
+
+    #[test]
+    fn offers_the_original_and_anything_smaller() {
+        let picks = qualities(&sources(Some((1920, 1080))), &LADDER);
+        assert_eq!(labels(&picks), ["1080p (original)", "720p", "480p"]);
+        assert_eq!(picks[0].url, "https://x/stream/1?access=t");
+        assert_eq!(picks[1].url, "https://x/stream/1/hls?access=t&d=1280x720");
+    }
+
+    #[test]
+    fn a_larger_original_keeps_every_size() {
+        assert_eq!(labels(&qualities(&sources(Some((3840, 2160))), &LADDER)), ["2160p (original)", "1080p", "720p", "480p"]);
+    }
+
+    #[test]
+    fn portrait_videos_go_by_their_short_side() {
+        let picks = qualities(&sources(Some((720, 1280))), &[(720, 1280), (480, 854)]);
+        assert_eq!(labels(&picks), ["720p (original)", "480p"]);
+        assert_eq!(picks[1].url, "https://x/stream/1/hls?access=t&d=480x854");
+    }
+
+    #[test]
+    fn without_scaling_theres_only_the_original() {
+        let just_one = &sources(Some((1280, 720)))[..1];
+        assert_eq!(labels(&qualities(just_one, &LADDER)), ["720p (original)"]);
+        assert_eq!(labels(&qualities(&sources(None), &[])), ["Original"]);
+        assert!(qualities(&[], &LADDER).is_empty());
+    }
+
+    #[test]
+    fn finds_qualities_by_name() {
+        let picks = qualities(&sources(Some((1920, 1080))), &LADDER);
+        let found = |wanted| find_quality(&picks, wanted).map(ToString::to_string);
+        for wanted in ["720", "720p", " 720P "] {
+            assert_eq!(found(wanted).as_deref(), Some("720p"), "{wanted}");
+        }
+        assert_eq!(found("original").as_deref(), Some("1080p (original)"));
+        assert_eq!(found("1080").as_deref(), Some("1080p (original)"));
+        for wanted in ["144", "", "best", "72"] {
+            assert_eq!(found(wanted), None, "{wanted}");
+        }
     }
 
     #[test]

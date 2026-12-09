@@ -12,6 +12,8 @@ use crate::{
 pub mod downloads;
 pub mod fetch;
 pub mod follow;
+#[cfg(feature = "client")]
+pub mod load;
 pub mod recommend;
 
 pub use fetch::fetch_feed;

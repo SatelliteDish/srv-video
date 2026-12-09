@@ -1,0 +1,17 @@
+[package]
+name = "srv-cli"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+srv-core.workspace = true
+
+anyhow.workspace = true
+clap.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
