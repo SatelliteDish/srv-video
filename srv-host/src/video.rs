@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result};
 use clap::{Args, Subcommand};
 use srv_core::{
     feed::VideoMetadata,
-    host::{Host, video},
+    host::{Host, video::{self, VideoStatus}},
     protocol,
 };
 use std::{collections::HashMap, io::Write as _, path::PathBuf};
@@ -56,7 +56,13 @@ pub fn run(host: &Host, cmd: VideoCommand) -> Result<()> {
         VideoCommand::Add(args) => add(host, args),
         VideoCommand::List { feed } => {
             for v in video::list(host, &feed)? {
-                println!("{:<14} {:>8.1} MiB  {}", v.id, v.size as f64 / 1_048_576.0, v.meta.title);
+                let status = match v.status {
+                    VideoStatus::Pending => "  [waiting to be converted]".to_string(),
+                    VideoStatus::Processing => "  [converting]".to_string(),
+                    VideoStatus::Ready => String::new(),
+                    VideoStatus::Failed => format!("  [conversion failed: {}]", v.status_error.as_deref().unwrap_or("unknown error")),
+                };
+                println!("{:<14} {:>8.1} MiB  {}{status}", v.id, v.size as f64 / 1_048_576.0, v.meta.title);
             }
             Ok(())
         }
@@ -89,6 +95,11 @@ fn add(host: &Host, args: AddArgs) -> Result<()> {
     })
     .with_context(|| format!("could not publish {}", args.path.display()))?;
     eprintln!();
-    println!("Published \"{}\" at {}", video.meta.title, protocol::stream_url(&host.config.public_url, &video.id));
+    let url = protocol::stream_url(&host.config.public_url, &video.id);
+    if video.status == VideoStatus::Ready {
+        println!("Published \"{}\" at {url}", video.meta.title);
+    } else {
+        println!("Stored \"{}\". It will be published at {url} once srv-daemon has converted it (the daemon needs to be running)", video.meta.title);
+    }
     Ok(())
 }

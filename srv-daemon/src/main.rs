@@ -7,7 +7,7 @@ use srv_core::{
         daemon::ControlFile,
         feed_store,
     },
-    protocol::{FEED_IMAGE_ROUTE, FEED_MIME, FEED_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
+    protocol::{FEED_IMAGE_ROUTE, FEED_MIME, FEED_ROUTE, HLS_ROUTE, HLS_SEGMENT_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
     unix_now,
 };
 use std::{io, sync::OnceLock, time::Instant};
@@ -15,6 +15,7 @@ use std::{io, sync::OnceLock, time::Instant};
 mod api;
 mod error;
 mod stream;
+mod worker;
 
 use error::HttpError;
 
@@ -25,12 +26,14 @@ pub struct AppState {
     pub started: Instant,
     /// Set once the server is running; the shutdown endpoint uses it.
     pub server: OnceLock<ServerHandle>,
+    pub segments: stream::SegmentEncoder,
 }
 
 impl AppState {
     pub fn new(config: HostConfig, log: Logger) -> srv_core::Result<Self> {
         Ok(Self {
             auth: api::AuthState::load_or_create(&config)?,
+            segments: stream::SegmentEncoder::new(config.transcode.max_concurrent_segments),
             config,
             log,
             started: Instant::now(),
@@ -79,6 +82,8 @@ async fn feed(state: web::Data<AppState>, viewer: api::Viewer, slug: web::Path<S
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.route(FEED_ROUTE, web::get().to(feed))
         .route(STREAM_ROUTE, web::get().to(stream::stream))
+        .route(HLS_ROUTE, web::get().to(stream::hls_playlist))
+        .route(HLS_SEGMENT_ROUTE, web::get().to(stream::hls_segment))
         .route(THUMBNAIL_ROUTE, web::get().to(stream::thumbnail))
         .route(FEED_IMAGE_ROUTE, web::get().to(stream::feed_image))
         .configure(api::routes);
@@ -105,6 +110,7 @@ async fn main() -> io::Result<()> {
     .bind((bind.as_str(), port))?
     .run();
     let _ = state.server.set(server.handle());
+    actix_web::rt::spawn(worker::run(state.clone()));
 
     let control = ControlFile {
         pid: std::process::id(),

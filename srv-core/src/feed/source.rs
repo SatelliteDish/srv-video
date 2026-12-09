@@ -2,6 +2,7 @@ use rss::extension::Extension;
 use serde::{Deserialize, Serialize};
 
 use super::{FeedError, ext};
+use crate::protocol::HLS_MIME;
 
 pub(super) const SOURCE_KEY: &str = "source";
 const URL_ATTR: &str = "url";
@@ -9,29 +10,27 @@ const MIME_ATTR: &str = "mime";
 const WIDTH_ATTR: &str = "width";
 const HEIGHT_ATTR: &str = "height";
 
-// TODO - Create allowed source dimensions:
-// - dynamic
-// - 480p 720 x 480
-// - 720p 1080 x 720
-// - 1080p 1920 x 1080
-//
-// Sketch of the intended shape:
-//
-// pub enum VideoMime { WebM, Mp4 }
-// pub enum VideoSourceType {
-//     Dynamic,
-//     Static { sd: bool, hd: bool, fhd: bool, mimes: Vec<VideoMime> },
-// }
-// pub struct VideoSource { pub url: String, pub source_type: VideoSourceType }
-
 /// One playable copy of a video. Serialized as `<srv:source url=".." mime=".." [width height] />`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoSource {
     pub url: String,
-    /// If none provided, endpoint is dynamic and takes a "d" query param that takes an "x"
-    /// separated string in the form of "<WIDTH>x<HEIGHT>"
+    /// The video's size, if known. A [dynamic](Self::is_dynamic) source has none.
     pub dimensions: Option<(u64, u64)>,
     pub mime: String,
+}
+
+impl VideoSource {
+    /// Whether this source scales on demand: its URL takes a "d" query param in the form
+    /// "<WIDTH>x<HEIGHT>", and the host serves the closest resolution it offers.
+    pub fn is_dynamic(&self) -> bool {
+        self.mime == HLS_MIME
+    }
+
+    /// This source's URL, asking for a particular size. See [`is_dynamic`](Self::is_dynamic).
+    pub fn at_dimensions(&self, width: u64, height: u64) -> String {
+        let separator = if self.url.contains('?') { '&' } else { '?' };
+        format!("{}{separator}d={width}x{height}", self.url)
+    }
 }
 
 impl From<VideoSource> for Extension {
@@ -84,6 +83,15 @@ pub(super) mod tests {
             let ext: Extension = src.clone().into();
             assert_eq!(src, VideoSource::try_from(&ext).unwrap());
         }
+    }
+
+    #[test]
+    fn asks_for_dimensions_alongside_any_token() {
+        let hls = |url: &str| VideoSource { url: url.into(), dimensions: None, mime: HLS_MIME.into() };
+        assert!(hls("https://x/hls").is_dynamic());
+        assert!(!sample().is_dynamic());
+        assert_eq!(hls("https://x/hls").at_dimensions(1280, 720), "https://x/hls?d=1280x720");
+        assert_eq!(hls("https://x/hls?access=t").at_dimensions(1280, 720), "https://x/hls?access=t&d=1280x720");
     }
 
     #[test]

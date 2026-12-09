@@ -14,7 +14,11 @@ use srv_core::{
         self as spec,
         auth::{ChallengeResponse, TokenResponse, signed_message},
     },
-    host::HostConfig,
+    host::{
+        HostConfig,
+        config::TranscodeConfig,
+        transcode,
+    },
 };
 use std::path::Path;
 
@@ -33,12 +37,18 @@ fn account() -> Account {
 }
 
 fn fixture() -> Fixture {
+    // Most tests upload fake videos, which ffmpeg would rightly refuse.
+    fixture_with(TranscodeConfig { enabled: false, ..Default::default() })
+}
+
+fn fixture_with(transcode: TranscodeConfig) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let (admin, bob) = (account(), account());
     let config = HostConfig {
         data_dir: Some(dir.path().to_path_buf()),
         public_url: "https://videos.example".into(),
         admins: vec![admin.fingerprint()],
+        transcode,
         ..Default::default()
     };
     let log = slog::Logger::root(slog::Discard, slog::o!());
@@ -637,4 +647,328 @@ async fn teasers_show_the_feed_but_not_the_videos() {
     assert_eq!(lists, json!({ "access": "teaser", "block": [], "allow": [] }));
     assert_eq!(set_access(&app, &bob, "cats", "public").await, StatusCode::FORBIDDEN);
     assert_eq!(set_access(&app, &owner, "cats", "secret").await, StatusCode::BAD_REQUEST);
+}
+
+// ---- Real conversions ----
+
+const META: &[u8] = br#"{"title":"Clip","thumbnail":null,"description":"","tags":[],"references":{},"related":[]}"#;
+
+/// A fixture that really converts video, or `None` (with a notice) if there's no ffmpeg here.
+fn converting_fixture(test: &str) -> Option<Fixture> {
+    let config = TranscodeConfig::default();
+    if transcode::available(&config) {
+        Some(fixture_with(config))
+    } else {
+        eprintln!("skipping {test}: ffmpeg isn't installed");
+        None
+    }
+}
+
+/// An 8 second clip, tagged with metadata that should not survive conversion.
+fn clip(dir: &Path, name: &str, size: &str, codecs: &[&str]) -> Vec<u8> {
+    let path = dir.join(name);
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-y", "-v", "error"])
+        .args(["-f", "lavfi", "-i", &format!("testsrc2=s={size}:r=15:d=8")])
+        .args(["-f", "lavfi", "-i", "sine=f=440:d=8"])
+        .args(["-metadata", "title=secret-location"])
+        .args(codecs)
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::read(path).unwrap()
+}
+
+const WEBM: &[&str] = &["-c:v", "libvpx-vp9", "-cpu-used", "8", "-deadline", "realtime", "-c:a", "libopus"];
+const H264: &[&str] = &["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"];
+
+/// Uploads `video` to a new feed called "cats", and returns the response.
+async fn upload_clip<S, B>(app: &S, f: &Fixture, video: &[u8]) -> ServiceResponse<B>
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
+    B: MessageBody,
+{
+    let admin = login(app, &f.admin).await;
+    assert_eq!(create_feed(app, &admin, &f.admin, "cats").await, StatusCode::OK);
+    let (content_type, body) = multipart(&[("meta", META), ("video", video)]);
+    let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
+    test::call_service(app, authed(test::TestRequest::post().uri(&uri).insert_header((header::CONTENT_TYPE, content_type)).set_payload(body), &admin)).await
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Asserts the file is H.264 and AAC with its index first and its metadata gone.
+fn assert_is_master(bytes: &[u8], dir: &Path) {
+    let path = dir.join("master-check.mp4");
+    std::fs::write(&path, bytes).unwrap();
+    let info = transcode::probe(&TranscodeConfig::default(), &path).unwrap();
+    assert_eq!((info.video_codec.as_str(), info.pixel_format.as_str(), info.audio_codec.as_deref()), ("h264", "yuv420p", Some("aac")));
+    let position = |atom: &[u8]| bytes.windows(4).position(|w| w == atom).unwrap();
+    assert!(position(b"moov") < position(b"mdat"), "not set up for streaming");
+    assert!(!contains(bytes, b"secret-location"), "metadata survived");
+}
+
+#[actix_web::test]
+async fn converts_uploads_before_showing_them() {
+    let Some(f) = converting_fixture("converts_uploads_before_showing_them") else { return };
+    let app = app!(f);
+    let get = |uri: &str| test::TestRequest::get().uri(uri).to_request();
+    let source = clip(&f.data_dir, "source.webm", "1280x720", WEBM);
+
+    let res = upload_clip(&app, &f, &source).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let info = json_of(res).await;
+    let id = info["id"].as_str().unwrap().to_string();
+    assert_eq!(info["status"], "pending");
+
+    // Viewers can't see it yet.
+    let hidden = || srv_core::protocol::FEED_ROUTE.replace("{slug}", "cats");
+    let xml = test::call_and_read_body(&app, get(&hidden())).await;
+    assert!(!contains(&xml, id.as_bytes()));
+    assert_eq!(test::call_service(&app, get(&format!("/stream/{id}"))).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(test::call_service(&app, get(&format!("/stream/{id}/hls"))).await.status(), StatusCode::NOT_FOUND);
+
+    assert!(crate::worker::run_next_job(&f.state).await.unwrap());
+    assert!(!crate::worker::run_next_job(&f.state).await.unwrap());
+
+    // Now they can, as a master and a scalable source.
+    let xml = test::call_and_read_body(&app, get(&hidden())).await;
+    let feed = srv_core::feed::Feed::from_xml(&xml).unwrap();
+    let sources = &feed.videos[0].src_set;
+    assert_eq!((sources[0].mime.as_str(), sources[0].dimensions), ("video/mp4", Some((1280, 720))));
+    assert!(sources[1].is_dynamic());
+    let master = test::call_and_read_body(&app, get(&format!("/stream/{id}"))).await;
+    assert_is_master(&master, f._dir.path());
+    assert_eq!(files_under(&f.data_dir, "videos"), 1); // the upload is gone, and no scratch files
+
+    // Only the resolutions that fit are offered.
+    let local = |url: &str| url.strip_prefix("https://videos.example").unwrap().to_string();
+    let listing = test::call_and_read_body(&app, get(&local(&sources[1].url))).await;
+    let listing = String::from_utf8_lossy(&listing);
+    assert!(listing.contains("hls?d=854x480\n") && listing.contains("hls?d=1280x720\n") && !listing.contains("1080"), "{listing}");
+
+    let media = test::call_and_read_body(&app, get(&local(&sources[1].at_dimensions(1920, 1080)))).await;
+    let media = String::from_utf8_lossy(&media);
+    assert!(media.contains("hls/720/0.ts\n") && media.contains("#EXT-X-ENDLIST"), "{media}");
+    assert_eq!(media.matches("#EXTINF").count(), 2); // 8 seconds: 6 + 2
+    let bad = format!("/stream/{id}/hls?d=huge");
+    assert_eq!(test::call_service(&app, get(&bad)).await.status(), StatusCode::BAD_REQUEST);
+
+    // A segment is encoded on request, at the right size, then comes from the cache.
+    let segment_uri = format!("/stream/{id}/hls/480/1.ts");
+    let res = test::call_service(&app, get(&segment_uri)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), transcode::SEGMENT_MIME);
+    let segment = test::read_body(res).await;
+    let segment_file = f.data_dir.join("segment-check.ts");
+    std::fs::write(&segment_file, &segment).unwrap();
+    let probed = transcode::probe(&TranscodeConfig::default(), &segment_file).unwrap();
+    assert_eq!((probed.width, probed.height, probed.video_codec.as_str()), (854, 480, "h264"));
+
+    let cached = transcode::segment_path(&f.data_dir, &id, 480, 1);
+    let written = std::fs::metadata(&cached).unwrap().modified().unwrap();
+    let res = test::call_service(&app, test::TestRequest::get().uri(&segment_uri).insert_header((header::RANGE, "bytes=0-187")).to_request()).await;
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(std::fs::metadata(&cached).unwrap().modified().unwrap(), written);
+
+    // Nothing but real segments of real resolutions.
+    for uri in [format!("/stream/{id}/hls/1080/0.ts"), format!("/stream/{id}/hls/333/0.ts"), format!("/stream/{id}/hls/720/2.ts"), format!("/stream/{id}/hls/720/x.ts")] {
+        assert_eq!(test::call_service(&app, get(&uri)).await.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+
+    // Removing the video removes its segments.
+    let admin = login(&app, &f.admin).await;
+    let video_uri = spec::path(spec::videos::VIDEO, "{id}", &id);
+    let res = test::call_service(&app, authed(test::TestRequest::delete().uri(&video_uri), &admin)).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(files_under(&f.data_dir, "cache"), 0);
+    assert_eq!(files_under(&f.data_dir, "videos"), 0);
+}
+
+#[actix_web::test]
+async fn compatible_uploads_are_only_rewrapped() {
+    let Some(f) = converting_fixture("compatible_uploads_are_only_rewrapped") else { return };
+    let app = app!(f);
+    let source = clip(&f.data_dir, "source.mp4", "1280x720", H264);
+    let id = json_of(upload_clip(&app, &f, &source).await).await["id"].as_str().unwrap().to_string();
+    assert!(crate::worker::run_next_job(&f.state).await.unwrap());
+
+    let req = test::TestRequest::get().uri(&format!("/stream/{id}")).to_request();
+    let master = test::call_and_read_body(&app, req).await;
+    assert_is_master(&master, f._dir.path());
+    // ultrafast is far larger than the medium preset could make it: it wasn't re-encoded.
+    let difference = (source.len() as i64 - master.len() as i64).unsigned_abs();
+    assert!(difference < 2_000, "{} became {}", source.len(), master.len());
+}
+
+#[actix_web::test]
+async fn unreadable_uploads_are_refused() {
+    let Some(f) = converting_fixture("unreadable_uploads_are_refused") else { return };
+    let app = app!(f);
+    // A valid header on garbage: passes the magic bytes check, but ffprobe knows better.
+    let res = upload_clip(&app, &f, &mp4()).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(files_under(&f.data_dir, "videos"), 0);
+}
+
+#[actix_web::test]
+async fn failed_conversions_are_reported_to_the_owner() {
+    let Some(f) = converting_fixture("failed_conversions_are_reported_to_the_owner") else { return };
+    let app = app!(f);
+    let source = clip(&f.data_dir, "source.webm", "1280x720", WEBM);
+    let id = json_of(upload_clip(&app, &f, &source).await).await["id"].as_str().unwrap().to_string();
+    // The file goes bad after it was accepted.
+    std::fs::write(f.data_dir.join(format!("videos/{id}.webm")), b"gone bad").unwrap();
+    assert!(crate::worker::run_next_job(&f.state).await.unwrap());
+
+    let admin = login(&app, &f.admin).await;
+    let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
+    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await;
+    assert_eq!(list[0]["status"], "failed");
+    assert!(list[0]["status_error"].as_str().unwrap().contains("can't be read"), "{list}");
+
+    let req = test::TestRequest::get().uri(&format!("/stream/{id}")).to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::NOT_FOUND);
+    let req = test::TestRequest::get().uri("/feeds/cats.xml").to_request();
+    assert!(!contains(&test::call_and_read_body(&app, req).await, id.as_bytes()));
+    // The owner can clear it up.
+    let video_uri = spec::path(spec::videos::VIDEO, "{id}", &id);
+    let res = test::call_service(&app, authed(test::TestRequest::delete().uri(&video_uri), &admin)).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(files_under(&f.data_dir, "videos"), 0);
+}
+
+#[actix_web::test]
+async fn without_ffmpeg_uploads_publish_as_they_are() {
+    let f = fixture_with(TranscodeConfig { ffmpeg_bin: Some("/nonexistent/ffmpeg".into()), ..Default::default() });
+    let app = app!(f);
+    let video = mp4();
+    let info = json_of(upload_clip(&app, &f, &video).await).await;
+    let id = info["id"].as_str().unwrap().to_string();
+    assert_eq!(info["status"], "ready");
+
+    let req = test::TestRequest::get().uri("/feeds/cats.xml").to_request();
+    let feed = srv_core::feed::Feed::from_xml(&test::call_and_read_body(&app, req).await).unwrap();
+    assert_eq!(feed.videos[0].src_set.len(), 1);
+    let req = test::TestRequest::get().uri(&format!("/stream/{id}")).to_request();
+    assert_eq!(test::call_and_read_body(&app, req).await.as_ref(), video.as_slice());
+    let req = test::TestRequest::get().uri(&format!("/stream/{id}/hls")).to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::NOT_FOUND);
+}
+
+/// Another daemon on the same data, as if the first was restarted with a different config.
+fn restarted_with(f: &Fixture, transcode: TranscodeConfig) -> web::Data<AppState> {
+    let config = HostConfig { transcode, ..f.state.config.clone() };
+    let log = slog::Logger::root(slog::Discard, slog::o!());
+    web::Data::new(AppState::new(config, log).unwrap())
+}
+
+#[actix_web::test]
+async fn videos_wait_for_ffmpeg_to_come_back() {
+    let Some(f) = converting_fixture("videos_wait_for_ffmpeg_to_come_back") else { return };
+    let app = app!(f);
+    let source = clip(&f.data_dir, "source.webm", "1280x720", WEBM);
+    let info = json_of(upload_clip(&app, &f, &source).await).await;
+    let id = info["id"].as_str().unwrap().to_string();
+    assert_eq!(info["status"], "pending");
+
+    let admin = login(&app, &f.admin).await;
+    let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
+    let status = async || json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await[0]["status"].clone();
+
+    let missing = restarted_with(&f, TranscodeConfig { ffmpeg_bin: Some("/nonexistent/ffmpeg".into()), ..Default::default() });
+    assert!(!crate::worker::run_next_job(&missing).await.unwrap());
+    assert_eq!(status().await, "pending");
+
+    assert!(crate::worker::run_next_job(&f.state).await.unwrap());
+    assert_eq!(status().await, "ready");
+    let req = test::TestRequest::get().uri(&format!("/stream/{id}")).to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::OK);
+}
+
+#[actix_web::test]
+async fn turning_transcoding_off_stops_scaling_but_not_playback() {
+    let Some(f) = converting_fixture("turning_transcoding_off_stops_scaling_but_not_playback") else { return };
+    let app = app!(f);
+    let source = clip(&f.data_dir, "source.mp4", "1280x720", H264);
+    let id = json_of(upload_clip(&app, &f, &source).await).await["id"].as_str().unwrap().to_string();
+    assert!(crate::worker::run_next_job(&f.state).await.unwrap());
+    let get = |uri: String| test::TestRequest::get().uri(&uri).to_request();
+    assert_eq!(test::call_service(&app, get(format!("/stream/{id}/hls"))).await.status(), StatusCode::OK);
+
+    let off = restarted_with(&f, TranscodeConfig { enabled: false, ..Default::default() });
+    let app = test::init_service(App::new().app_data(off.clone()).configure(routes)).await;
+    for uri in [format!("/stream/{id}/hls"), format!("/stream/{id}/hls?d=1280x720"), format!("/stream/{id}/hls/720/0.ts")] {
+        assert_eq!(test::call_service(&app, get(uri.clone())).await.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+    assert_eq!(test::call_service(&app, get(format!("/stream/{id}"))).await.status(), StatusCode::OK);
+    let feed = srv_core::feed::Feed::from_xml(&test::call_and_read_body(&app, get("/feeds/cats.xml".into())).await).unwrap();
+    assert_eq!(feed.videos[0].src_set.len(), 1);
+}
+
+#[actix_web::test]
+async fn the_segment_cache_is_trimmed_with_transcoding_off() {
+    let f = fixture();
+    let segment = transcode::segment_path(&f.data_dir, "vid", 720, 0);
+    std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
+    std::fs::write(&segment, b"ts").unwrap();
+
+    let off = restarted_with(&f, TranscodeConfig { enabled: false, cache_max_bytes: 0, ..Default::default() });
+    actix_web::rt::spawn(crate::worker::run(off));
+    for _ in 0..100 {
+        if !segment.exists() {
+            return;
+        }
+        actix_web::rt::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the segment is still there");
+}
+
+#[actix_web::test]
+async fn scaled_video_follows_the_feeds_access_rules() {
+    let Some(f) = converting_fixture("scaled_video_follows_the_feeds_access_rules") else { return };
+    let app = app!(f);
+    let source = clip(&f.data_dir, "source.mp4", "1280x720", H264);
+    let id = json_of(upload_clip(&app, &f, &source).await).await["id"].as_str().unwrap().to_string();
+    assert!(crate::worker::run_next_job(&f.state).await.unwrap());
+
+    let owner = login(&app, &f.admin).await;
+    let member = named("Member");
+    let member_token = login(&app, &member).await;
+    assert_eq!(set_access(&app, &owner, "cats", "private").await, StatusCode::OK);
+    assert_eq!(set_list(&app, &owner, "cats", "allow", &[&member]).await, StatusCode::OK);
+    let get = |uri: &str| test::TestRequest::get().uri(uri);
+
+    // Without a token: nothing, not even for a segment that's already cached.
+    for uri in [format!("/stream/{id}/hls"), format!("/stream/{id}/hls?d=1280x720"), format!("/stream/{id}/hls/480/0.ts")] {
+        assert_eq!(test::call_service(&app, get(&uri).to_request()).await.status(), StatusCode::UNAUTHORIZED, "{uri}");
+    }
+
+    // A member follows the token from the feed, through the playlists, to a segment.
+    let xml = test::call_and_read_body(&app, authed(get("/feeds/cats.xml"), &member_token)).await;
+    let feed = srv_core::feed::Feed::from_xml(&xml).unwrap();
+    let hls = &feed.videos[0].src_set[1];
+    let local = |url: &str| url.strip_prefix("https://videos.example").unwrap().to_string();
+
+    let res = test::call_service(&app, get(&local(&hls.url)).to_request()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get(header::CACHE_CONTROL).unwrap(), "private, no-store");
+    let listing = String::from_utf8(test::read_body(res).await.to_vec()).unwrap();
+    let media_uri = listing.lines().find(|l| l.starts_with("hls?")).unwrap();
+    assert!(media_uri.contains("access="), "{listing}");
+
+    let media = test::call_and_read_body(&app, get(&format!("/stream/{id}/{media_uri}")).to_request()).await;
+    let media = String::from_utf8(media.to_vec()).unwrap();
+    let segment_uri = media.lines().find(|l| l.starts_with("hls/")).unwrap();
+    assert!(segment_uri.contains("?access="), "{media}");
+    let res = test::call_service(&app, get(&format!("/stream/{id}/{segment_uri}")).to_request()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Removed members lose access at once, even to what's cached.
+    assert_eq!(set_list(&app, &owner, "cats", "allow", &[]).await, StatusCode::OK);
+    let res = test::call_service(&app, get(&format!("/stream/{id}/{segment_uri}")).to_request()).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
