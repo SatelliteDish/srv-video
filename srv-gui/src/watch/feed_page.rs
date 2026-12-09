@@ -11,7 +11,9 @@ use super::{Message, images::Images};
 use crate::{icon, ui};
 
 const CARD_WIDTH: f32 = 260.0;
-const THUMBNAIL_HEIGHT: f32 = 146.0; // 16:9 at the card width
+/// Room for a 16:9 thumbnail at the card width, plus the title and tags under it. A grid's
+/// cells are at most the card width, so the thumbnail takes whatever height is left.
+const CARD_HEIGHT: f32 = 210.0;
 
 #[derive(Debug)]
 pub struct State {
@@ -112,7 +114,7 @@ impl State {
             return column![header, ui::empty_state(icon::film(), "This feed has no videos yet", None)].spacing(ui::SPACING * 2).into();
         }
         let cards = feed.videos.iter().map(|video| card(video, images));
-        column![header, scrollable(grid(cards).fluid(CARD_WIDTH).spacing(16).height(Fixed(THUMBNAIL_HEIGHT + 64.0)))]
+        column![header, scrollable(grid(cards).fluid(CARD_WIDTH).spacing(16).height(grid::aspect_ratio(CARD_WIDTH, CARD_HEIGHT)))]
             .spacing(ui::SPACING * 2)
             .into()
     }
@@ -169,12 +171,9 @@ impl State {
 
 fn card<'a>(video: &'a VideoPost, images: &'a Images) -> Element<'a, Message> {
     let thumbnail: Element<'a, Message> = match video.meta.thumbnail.as_deref().and_then(|url| images.get(url)) {
-        Some(handle) => image(handle.clone()).width(Fill).height(Fixed(THUMBNAIL_HEIGHT)).content_fit(ContentFit::Cover).into(),
+        Some(handle) => image(handle.clone()).width(Fill).height(Fill).content_fit(ContentFit::Cover).into(),
         None => container(ui::glyph(icon::film()).size(32).color(ui::GRAY))
-            .width(Fill)
-            .height(Fixed(THUMBNAIL_HEIGHT))
-            .center_x(Fill)
-            .center_y(Fixed(THUMBNAIL_HEIGHT))
+            .center(Fill)
             .style(container::rounded_box)
             .into(),
     };
