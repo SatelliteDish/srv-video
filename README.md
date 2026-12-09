@@ -2,6 +2,13 @@
 srv is a free, self-hosted method of streaming real-time video and interacting with viewers. Viewers can follow video feeds, rate and comment on videos, and more. There are two ways of interacting with srv, either through a dedicated GUI (`srv-gui`) or the CLI (`srv-host` and `srv-watch`). All data is currently required to be stored on the server, with remote support planned. There is no support for advertisements or tracking cookies, but there is planned monetization support.
 ***Warning***: This is not ready for production use yet. There is currently no guarantee on security, any system you publicly expose this on should not contain any private information.
 
+## Documentation
+There are two sets of docs, so pick the one for what you're doing:
+- **Using srv?** Whether you're watching videos or publishing your own, start with the [user guide](for-users/README.md). It needs no programming knowledge.
+- **Working on srv's code?** Start with [Architecture](ARCHITECTURE.md) and [Contributing](CONTRIBUTING.md). Developer docs live next to the code they describe, under each `srv-*` folder.
+
+To browse them as a site, run `cargox dokt serve` in this repo. The rest of this page explains the project and the thinking behind it.
+
 ## Table of Contents
 - [Installation](#installation)
 - [How This Works](#how-this-works)
@@ -24,7 +31,7 @@ Currently the only form of installation is to `git clone` this repo and `cargo b
 Hosts should also install [ffmpeg](https://ffmpeg.org), with `ffmpeg` and `ffprobe` on `PATH` or set in the `transcode` section of the host config. Without it videos are published exactly as uploaded, and only at their own resolution.
 - `srv-gui` is an all-in-one binary that comes with a full GUI for all features for hosting and watching. It will include the ability to run the daemon, though it will not be running by default
 - `srv-stateless` is a planned stateless replacement for `srv-daemon`. Instead of using local storage, all state is held by remote sources.
-Usage information will be available for each package in the associated README
+See the [user guide](for-users/README.md) for how to install and use each of these.
 
 ## How This Works
 None of the technology used in this project is new, but it's being connected in a novel way. This is a feature, as it means that protocols used are already battle-tested and have security built in. Video service and interactions are all a simple HTTPS API. Subscriptions and notifications are handled using RSS, so it will integrate with any existing RSS client. Data storage is all done locally, using SQLite for now with more options planned. `srv-watch` will also integrate with your preferred video player, as long as it supports streaming video from a URL. Identity management will be done using an RSA keypair to allow for users to have profiles and interact with each other like on other services. The GUI is not a web app, it's built using the `iced` crate, so you will not be running another Chrome browser by using it. This means that on systems with limited resources (particularly RAM), the `srv-gui` will probably perform *better than YouTube*.
