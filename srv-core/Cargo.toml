@@ -18,7 +18,7 @@ watch = ["sqlite", "dep:reqwest", "dep:blake3", "dep:futures-util"]
 # Hosts keeping their database in Postgres, or something that speaks like it.
 postgres = ["host", "dep:postgres", "dep:rustls", "dep:tokio-postgres-rustls", "dep:webpki-roots"]
 # Hosts keeping their video in S3 or something that speaks like it.
-s3 = ["host", "dep:rusty-s3", "dep:reqwest", "reqwest/blocking"]
+s3 = ["host", "dep:rusty-s3", "dep:reqwest", "reqwest/blocking", "dep:sha1"]
 # Managing a host over its API (local or remote), and starting/stopping a local daemon.
 client = [
   "host",
@@ -51,6 +51,7 @@ nanoid = { version = "0.5.0", optional = true }
 
 # s3
 rusty-s3 = { version = "0.12", optional = true }
+sha1 = { version = "0.10", optional = true, features = ["oid"] }
 
 # postgres
 postgres = { version = "0.19", optional = true }

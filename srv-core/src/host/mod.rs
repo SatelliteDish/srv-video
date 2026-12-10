@@ -11,6 +11,7 @@ use crate::{Result, db};
 pub mod access;
 pub mod blob;
 pub mod config;
+pub mod conversion_result;
 pub mod daemon;
 pub mod feed_store;
 pub mod image;
@@ -51,7 +52,7 @@ pub(crate) const POSTGRES_SCHEMA: &[&str] = &[
         id TEXT PRIMARY KEY, feed TEXT NOT NULL REFERENCES feeds (slug), meta TEXT NOT NULL, file TEXT NOT NULL,
         mime TEXT NOT NULL, size BIGINT NOT NULL, thumbnail TEXT, thumbnail_mime TEXT, created_at BIGINT NOT NULL,
         status TEXT NOT NULL DEFAULT 'ready', status_error TEXT, width BIGINT, height BIGINT, duration_ms BIGINT,
-        views BIGINT NOT NULL DEFAULT 0
+        views BIGINT NOT NULL DEFAULT 0, lease_until BIGINT
     )",
     "CREATE INDEX IF NOT EXISTS videos_by_status ON videos (status, created_at)",
     "CREATE INDEX IF NOT EXISTS videos_by_feed ON videos (feed, created_at)",
@@ -79,14 +80,12 @@ pub(crate) const POSTGRES_SCHEMA: &[&str] = &[
     )",
     "CREATE TABLE IF NOT EXISTS uploads (
         id TEXT PRIMARY KEY, feed TEXT NOT NULL REFERENCES feeds (slug), meta TEXT NOT NULL, size BIGINT NOT NULL,
-        part_size BIGINT NOT NULL, part_key TEXT NOT NULL, expires_at BIGINT NOT NULL
+        part_size BIGINT NOT NULL, part_key TEXT NOT NULL, expires_at BIGINT NOT NULL, store_id TEXT
     )",
     "CREATE TABLE IF NOT EXISTS upload_parts (
         upload TEXT NOT NULL REFERENCES uploads (id), number BIGINT NOT NULL, etag TEXT NOT NULL, PRIMARY KEY (upload, number)
     )",
     "CREATE TABLE IF NOT EXISTS used_nonces (id TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)",
-    "ALTER TABLE videos ADD COLUMN IF NOT EXISTS lease_until BIGINT",
-    "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS store_id TEXT",
 ];
 
 

@@ -545,6 +545,8 @@ pub struct ConversionJob {
 pub const LEASE_SECS: u64 = 120;
 /// How often whoever's converting should renew their claim.
 pub const LEASE_RENEW_SECS: u64 = 30;
+/// How long a conversion run elsewhere can take before it's assumed to have stopped.
+pub const LEASE_ELSEWHERE_SECS: u64 = 24 * 60 * 60;
 
 /// Videos waiting for someone to convert them, or whose converter seems to have stopped.
 const CLAIMABLE: &str = "(status = 'pending' OR (status = 'processing' AND COALESCE(lease_until, 0) < ?1))";
@@ -602,20 +604,65 @@ pub fn renew_job(host: &Host, job: &ConversionJob) -> Result<()> {
 /// Moves a converted file into place and releases the video to viewers. If the video was
 /// removed in the meantime, the file is discarded instead.
 pub fn finish_job(host: &Host, job: &ConversionJob, info: &transcode::MediaInfo) -> Result<()> {
-    let key = format!("{VIDEO_DIR}/{}.mp4", job.id);
+    let key = master_key(&job.id);
     let size = fs::metadata(&job.output)?.len();
     host.blobs.put_file(&key, &job.output, "video/mp4")?;
+    record_converted(host, &job.id, &job.input_key, size, info)
+}
+
+/// Where a video's converted file is kept.
+pub fn master_key(id: &str) -> String {
+    format!("{VIDEO_DIR}/{id}.mp4")
+}
+
+/// Publishes a video, once its converted file is at [`master_key`], and removes the upload.
+pub fn record_converted(host: &Host, id: &str, input_key: &str, size: u64, info: &transcode::MediaInfo) -> Result<()> {
+    let key = master_key(id);
     let updated = host.db.execute(
         "UPDATE videos SET status = 'ready', status_error = NULL, file = ?2, mime = 'video/mp4', size = ?3,
              width = ?4, height = ?5, duration_ms = ?6
          WHERE id = ?1",
-        params![job.id, key, size, info.width, info.height, info.duration_ms],
+        params![id, key, size, info.width, info.height, info.duration_ms],
     )?;
     if updated == 0 {
+        // It was deleted while being converted.
         host.blobs.delete(&key);
-    } else if job.input_key != key {
-        host.blobs.delete(&job.input_key);
+        host.blobs.delete_folder(&transcode::cache_folder(id));
+    } else if input_key != key {
+        host.blobs.delete(input_key);
     }
+    Ok(())
+}
+
+/// Claims a video for a conversion run somewhere else, returning where its upload is, if it's still
+/// waiting. That can take hours, with nothing to renew the claim: `LEASE_ELSEWHERE_SECS` is the most
+/// it's allowed.
+pub fn claim_for_elsewhere(host: &Host, id: &str) -> Result<Option<String>> {
+    Ok(host
+        .db
+        .query_row(
+            &format!("UPDATE videos SET status = 'processing', lease_until = ?2 WHERE id = ?3 AND {CLAIMABLE} RETURNING file"),
+            params![unix_now(), unix_now() + LEASE_ELSEWHERE_SECS, id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Lets go of a video without having converted it, so it can be tried again soon.
+pub fn release_claim(host: &Host, id: &str) -> Result<()> {
+    host.db.execute("UPDATE videos SET lease_until = 0 WHERE id = ?1 AND status = 'processing'", [id])?;
+    Ok(())
+}
+
+/// Videos that nothing's converting, as when starting one failed, for trying again.
+pub fn claimable_ids(host: &Host) -> Result<Vec<String>> {
+    let mut query = host.db.prepare(&format!("SELECT id FROM videos WHERE {CLAIMABLE} ORDER BY created_at, id LIMIT 100"))?;
+    Ok(query.query_map([unix_now()], |row| row.get(0))?.collect::<sql::Result<_>>()?)
+}
+
+/// Marks a video as not convertible, by its id.
+pub fn fail_by_id(host: &Host, id: &str, error: &str) -> Result<()> {
+    host.db.execute("UPDATE videos SET status = 'failed', status_error = ?2 WHERE id = ?1", params![id, error])?;
     Ok(())
 }
 

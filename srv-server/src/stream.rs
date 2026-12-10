@@ -105,13 +105,10 @@ pub async fn hls_playlist(
                 let requested = transcode::parse_dimensions(&d)
                     .ok_or_else(|| Error::Invalid("\"d\" should look like 1280x720".into()))?;
                 let rung = transcode::snap(requested, &ladder).expect("the ladder isn't empty");
-                if host.blobs.is_remote() {
+                let links = host.blobs.folder_links(&transcode::cache_folder(&id), transcode::SEGMENT_MIME, link_lifetime(Some(duration_ms)));
+                if let Some(links) = links {
                     // Straight to where segments are kept, so playing a video needs nothing from here.
-                    let lifetime = link_lifetime(Some(duration_ms));
-                    transcode::media_playlist_with(duration_ms, |n| match host.blobs.locate(&transcode::segment_key(&id, rung, n), transcode::SEGMENT_MIME, lifetime) {
-                        Place::Url(url) => url,
-                        Place::File(_) => unreachable!("remote files have links"),
-                    })
+                    transcode::media_playlist_with(duration_ms, |n| links(&format!("{rung}/{n}.ts")))
                 } else {
                     transcode::media_playlist(rung, duration_ms, token.as_deref())
                 }

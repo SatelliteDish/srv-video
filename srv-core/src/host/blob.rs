@@ -115,6 +115,16 @@ impl Blobs {
         }
     }
 
+    /// Links to everything in a folder that's kept elsewhere, cheaply where that's possible.
+    pub fn folder_links(&self, folder: &str, mime: &str, for_at_least: Duration) -> Option<Box<dyn Fn(&str) -> String + '_>> {
+        let _ = (folder, mime, for_at_least);
+        match self {
+            Self::Local(_) => None,
+            #[cfg(feature = "s3")]
+            Self::S3(store) => Some(store.folder_links(folder, mime, for_at_least)),
+        }
+    }
+
     /// Like [`locate`](Self::locate), for a HEAD request, as a link only works for what it was made
     /// for.
     pub fn locate_for_head(&self, key: &str, mime: &str, for_at_least: Duration) -> Place {

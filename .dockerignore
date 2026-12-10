@@ -1,0 +1,5 @@
+.git
+target
+dokt-out
+srv-mobile/node_modules
+srv-mobile/android

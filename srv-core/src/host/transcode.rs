@@ -35,7 +35,7 @@ pub const SEGMENT_MIME: &str = "video/mp2t";
 // ---- Inspecting files ----
 
 /// What ffprobe says about a video file. Dimensions are as displayed, with rotation applied.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MediaInfo {
     pub width: u64,
     pub height: u64,

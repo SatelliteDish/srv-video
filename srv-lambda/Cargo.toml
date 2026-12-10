@@ -1,0 +1,30 @@
+[package]
+name = "srv-lambda"
+description = "A srv host on AWS Lambda"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+srv-core = { workspace = true, features = ["s3", "postgres"] }
+srv-server = { workspace = true, features = ["s3", "postgres"] }
+
+anyhow.workspace = true
+aws-config = { version = "1", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }
+aws-sdk-dsql = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
+aws-sdk-sfn = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
+aws-sdk-ssm = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
+axum = "0.8"
+http-body-util = "0.1"
+lambda_http = "1"
+lambda_runtime = "1"
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

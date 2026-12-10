@@ -1,0 +1,637 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: A srv video host that costs almost nothing while nobody is using it.
+
+# Use deploy.sh rather than deploying this directly: it builds what this needs, and makes the secrets
+# that CloudFormation can't make for itself.
+
+Parameters:
+  ArtifactBucket:
+    Type: String
+    Description: Bucket holding the Lambda code.
+  LambdaKey:
+    Type: String
+    Description: Key of the zip of srv-lambda in ArtifactBucket.
+  ConvertImage:
+    Type: String
+    Description: Container image of srv-convert.
+  Admins:
+    Type: String
+    Description: JSON list of the account fingerprints that administer this host.
+  CdnPublicKey:
+    Type: String
+    Description: PEM of the public half of the key that signs links to video.
+  OriginSecret:
+    Type: String
+    NoEcho: true
+    Description: What CloudFront tells the API, so that nothing can get to it any other way.
+  BudgetEmail:
+    Type: String
+    Default: ""
+    Description: Where to send a warning if spending goes over MonthlyBudget. Blank for no budget.
+  MonthlyBudget:
+    Type: Number
+    Default: 10
+    Description: US dollars a month to warn about.
+  ConvertCpu:
+    Type: Number
+    Default: 4096
+    AllowedValues: [1024, 2048, 4096, 8192]
+    Description: CPU for converting a video, in thousandths of a core.
+  ConvertMemory:
+    Type: Number
+    Default: 8192
+    Description: Memory for converting a video, in MiB. Has to suit ConvertCpu.
+  ConvertDiskGiB:
+    Type: Number
+    Default: 100
+    MinValue: 21
+    MaxValue: 200
+    Description: Disk for converting a video. Needs to hold it several times over.
+
+Conditions:
+  WantsBudget: !Not [!Equals [!Ref BudgetEmail, ""]]
+
+Resources:
+  # ---- Where everything's kept
+
+  Media:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # Uploads go straight here, from anywhere, using links the API signs.
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            ExposedHeaders: [ETag]
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbandonedUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 8
+
+  Database:
+    Type: AWS::DSQL::Cluster
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: false
+
+  MediaPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Media
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${Media.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  # ---- The front door: one address for the API and for video
+
+  CdnKey:
+    Type: AWS::CloudFront::PublicKey
+    Properties:
+      PublicKeyConfig:
+        Name: !Sub "${AWS::StackName}-links"
+        CallerReference: !Sub "${AWS::StackName}-links"
+        EncodedKey: !Ref CdnPublicKey
+
+  CdnKeys:
+    Type: AWS::CloudFront::KeyGroup
+    Properties:
+      KeyGroupConfig:
+        Name: !Sub "${AWS::StackName}-links"
+        Items:
+          - !Ref CdnKey
+
+  MediaAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-media"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Ref AWS::StackName
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: api
+            DomainName: !Sub "${Api}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+            OriginCustomHeaders:
+              - HeaderName: x-srv-origin
+                HeaderValue: !Ref OriginSecret
+          - Id: media
+            DomainName: !GetAtt Media.RegionalDomainName
+            OriginAccessControlId: !Ref MediaAccess
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: api
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: false
+          # AWS's own policies: CachingDisabled, and AllViewerExceptHostHeader.
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+        # Files, by the folders they're kept in. Only with a link the API has signed. Uses AWS's
+        # CachingOptimized policy, so they're cached however they were signed.
+        CacheBehaviors:
+          - PathPattern: /videos/*
+            TargetOriginId: media
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            TrustedKeyGroups: [!Ref CdnKeys]
+          - PathPattern: /cache/*
+            TargetOriginId: media
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            TrustedKeyGroups: [!Ref CdnKeys]
+          - PathPattern: /thumbnails/*
+            TargetOriginId: media
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            TrustedKeyGroups: [!Ref CdnKeys]
+          - PathPattern: /feed-images/*
+            TargetOriginId: media
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            TrustedKeyGroups: [!Ref CdnKeys]
+
+  # Here rather than in the functions' settings, which CloudFront's address would make a cycle of.
+  PublicUrl:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${AWS::StackName}/public-url"
+      Type: String
+      Value: !Sub "https://${Distribution.DomainName}"
+
+  # ---- The API
+
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: $default
+      Target: !Sub "integrations/${ApiIntegration}"
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      # What keeps a flood of requests from turning into a large bill.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 50
+        ThrottlingBurstLimit: 100
+
+  ApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ApiFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*"
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: host
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-*:*"
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload, s3:ListMultipartUploadParts]
+                Resource: !Sub "${Media.Arn}/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Media.Arn
+              - Effect: Allow
+                Action: dsql:DbConnectAdmin
+                Resource: !GetAtt Database.ResourceArn
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/*"
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-convert"
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-api"
+      RetentionInDays: 14
+
+  ResultsLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-results"
+      RetentionInDays: 14
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ApiLogs
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-api"
+      Runtime: provided.al2023
+      Architectures: [x86_64]
+      Handler: bootstrap
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !Ref LambdaKey
+      Role: !GetAtt FunctionRole.Arn
+      MemorySize: 512
+      # API Gateway stops waiting at 30.
+      Timeout: 29
+      Environment:
+        Variables:
+          SRV_LAMBDA_ROLE: api
+          SRV_PUBLIC_URL_PARAM: !Sub "/${AWS::StackName}/public-url"
+          SRV_SECRET_PARAM: !Sub "/${AWS::StackName}/secret"
+          SRV_ORIGIN_SECRET_PARAM: !Sub "/${AWS::StackName}/origin-secret"
+          SRV_CDN_URL_PARAM: !Sub "/${AWS::StackName}/public-url"
+          SRV_CDN_PRIVATE_KEY_PARAM: !Sub "/${AWS::StackName}/cdn-private-key"
+          SRV_CDN_KEY_ID: !Ref CdnKey
+          SRV_ADMINS: !Ref Admins
+          SRV_BUCKET: !Ref Media
+          SRV_DSQL_ENDPOINT: !Sub "${Database.Identifier}.dsql.${AWS::Region}.on.aws"
+          SRV_STATE_MACHINE_ARN: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-convert"
+
+  ResultsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ResultsLogs
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-results"
+      Runtime: provided.al2023
+      Architectures: [x86_64]
+      Handler: bootstrap
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !Ref LambdaKey
+      Role: !GetAtt FunctionRole.Arn
+      MemorySize: 512
+      Timeout: 300
+      Environment:
+        Variables:
+          SRV_LAMBDA_ROLE: results
+          SRV_PUBLIC_URL_PARAM: !Sub "/${AWS::StackName}/public-url"
+          SRV_SECRET_PARAM: !Sub "/${AWS::StackName}/secret"
+          SRV_CDN_URL_PARAM: !Sub "/${AWS::StackName}/public-url"
+          SRV_CDN_PRIVATE_KEY_PARAM: !Sub "/${AWS::StackName}/cdn-private-key"
+          SRV_CDN_KEY_ID: !Ref CdnKey
+          SRV_ADMINS: !Ref Admins
+          SRV_BUCKET: !Ref Media
+          SRV_DSQL_ENDPOINT: !Sub "${Database.Identifier}.dsql.${AWS::Region}.on.aws"
+          SRV_STATE_MACHINE_ARN: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-convert"
+
+  # Clears out abandoned uploads, and retries any video whose conversion couldn't be started.
+  Tidying:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(1 hour)
+      Targets:
+        - Id: results
+          Arn: !GetAtt ResultsFunction.Arn
+          Input: '{"sweep":true}'
+
+  TidyingPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ResultsFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Tidying.Arn
+
+  # ---- Converting: a task of its own for each video, only while there's one to convert
+
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.42.0.0/16
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+
+  InternetAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Network
+      InternetGatewayId: !Ref InternetGateway
+
+  # Public subnets, as a NAT gateway would cost money all the time. Nothing can reach in.
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.42.0.0/20
+      AvailabilityZone: !Select [0, !GetAZs ""]
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.42.16.0/20
+      AvailabilityZone: !Select [1, !GetAZs ""]
+
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Network
+
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetAttachment
+    Properties:
+      RouteTableId: !Ref Routes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetA
+      RouteTableId: !Ref Routes
+
+  SubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetB
+      RouteTableId: !Ref Routes
+
+  ConvertFirewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lets conversions reach out, and nothing reach them.
+      VpcId: !Ref Network
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+
+  ConvertCluster:
+    Type: AWS::ECS::Cluster
+
+  ConvertLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
+  ConvertExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+
+  # What ffmpeg's process can do, if an upload ever talks it into something: only what it's for.
+  # No database, and no secrets.
+  ConvertTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: convert
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${Media.Arn}/videos/*"
+              - Effect: Allow
+                Action: [s3:PutObject, s3:AbortMultipartUpload]
+                Resource:
+                  - !Sub "${Media.Arn}/videos/*"
+                  - !Sub "${Media.Arn}/cache/*"
+                  - !Sub "${Media.Arn}/conversions/*"
+
+  ConvertTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      Cpu: !Ref ConvertCpu
+      Memory: !Ref ConvertMemory
+      EphemeralStorage:
+        SizeInGiB: !Ref ConvertDiskGiB
+      ExecutionRoleArn: !GetAtt ConvertExecutionRole.Arn
+      TaskRoleArn: !GetAtt ConvertTaskRole.Arn
+      ContainerDefinitions:
+        - Name: convert
+          Image: !Ref ConvertImage
+          Essential: true
+          Environment:
+            - Name: SRV_BUCKET
+              Value: !Ref Media
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ConvertLogs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: convert
+
+  ConvertMachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: convert
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Ref ConvertTask
+              - Effect: Allow
+                Action: [ecs:StopTask, ecs:DescribeTasks]
+                Resource: "*"
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !GetAtt ConvertExecutionRole.Arn
+                  - !GetAtt ConvertTaskRole.Arn
+              # How Step Functions waits for a task to finish.
+              - Effect: Allow
+                Action: [events:PutTargets, events:PutRule, events:DescribeRule]
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/StepFunctionsGetEventsForECSTaskRule"
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt ResultsFunction.Arn
+
+  ConvertMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub "${AWS::StackName}-convert"
+      RoleArn: !GetAtt ConvertMachineRole.Arn
+      DefinitionString: !Sub
+        - |
+          {
+            "Comment": "Runs a conversion, then tells the host how it went.",
+            "StartAt": "Convert",
+            "TimeoutSeconds": 82800,
+            "States": {
+              "Convert": {
+                "Type": "Task",
+                "Resource": "arn:${AWS::Partition}:states:::ecs:runTask.sync",
+                "Parameters": {
+                  "Cluster": "${Cluster}",
+                  "TaskDefinition": "${Task}",
+                  "LaunchType": "FARGATE",
+                  "NetworkConfiguration": {
+                    "AwsvpcConfiguration": {
+                      "Subnets": ["${SubnetA}", "${SubnetB}"],
+                      "SecurityGroups": ["${Firewall}"],
+                      "AssignPublicIp": "ENABLED"
+                    }
+                  },
+                  "Overrides": {
+                    "ContainerOverrides": [{
+                      "Name": "convert",
+                      "Environment": [
+                        { "Name": "SRV_VIDEO_ID", "Value.$": "$.id" },
+                        { "Name": "SRV_INPUT_KEY", "Value.$": "$.input_key" }
+                      ]
+                    }]
+                  }
+                },
+                "ResultPath": null,
+                "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": null, "Next": "ReportCrash" }],
+                "Next": "Report"
+              },
+              "Report": {
+                "Type": "Task",
+                "Resource": "${Results}",
+                "Parameters": { "id.$": "$.id", "input_key.$": "$.input_key" },
+                "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 5, "MaxAttempts": 4, "BackoffRate": 3 }],
+                "End": true
+              },
+              "ReportCrash": {
+                "Type": "Task",
+                "Resource": "${Results}",
+                "Parameters": { "id.$": "$.id", "input_key.$": "$.input_key", "crashed": true },
+                "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 5, "MaxAttempts": 4, "BackoffRate": 3 }],
+                "End": true
+              }
+            }
+          }
+        - Cluster: !GetAtt ConvertCluster.Arn
+          Task: !Ref ConvertTask
+          Firewall: !Ref ConvertFirewall
+          Results: !GetAtt ResultsFunction.Arn
+
+  # ---- Warning about the bill
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Condition: WantsBudget
+    Properties:
+      Budget:
+        BudgetName: !Ref AWS::StackName
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudget
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+
+Outputs:
+  Address:
+    Description: The host's address, for connecting to it.
+    Value: !Sub "https://${Distribution.DomainName}"
+  MediaBucket:
+    Description: Where videos are kept. Kept if this stack is deleted.
+    Value: !Ref Media
+  DatabaseId:
+    Description: The database. Kept if this stack is deleted.
+    Value: !Ref Database

@@ -130,5 +130,10 @@ pub async fn complete(State(state): State<Engine>, authed: Authed, Path(id): Pat
     })
     .await?;
     tracing::info!("Published {} to {}", video.id, video.feed);
+    if let Some(on_waiting) = &state.on_video_waiting
+        && video.status == srv_core::host::video::VideoStatus::Pending
+    {
+        on_waiting(video.id.clone()).await;
+    }
     Ok(Json(video))
 }

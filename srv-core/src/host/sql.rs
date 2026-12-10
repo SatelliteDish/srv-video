@@ -369,7 +369,7 @@ pub(crate) fn repeat_until_done(database: &Database, sql: &str, params: Vec<Valu
 pub(crate) const BATCH_ROWS: usize = 1000;
 
 #[cfg(feature = "postgres")]
-pub use pg::{Pool, PoolOptions};
+pub use pg::{PasswordSource, Pool, PoolOptions};
 
 #[cfg(feature = "postgres")]
 mod pg {
@@ -475,7 +475,14 @@ mod pg {
             let pool = Arc::new(Self { url: url.to_string(), options, idle: Mutex::default() });
             // A client has a runtime of its own, which can't start inside another.
             let migrating = pool.clone();
-            std::thread::spawn(move || migrating.migrate()).join().map_err(|_| Error::Decode("connecting panicked".into()))??;
+            std::thread::spawn(move || {
+                let result = migrating.migrate();
+                // Aurora DSQL asks for new connections after a schema changes.
+                drop(std::mem::take(&mut *migrating.idle.lock().expect("never held across a panic")));
+                result
+            })
+            .join()
+            .map_err(|_| Error::Decode("connecting panicked".into()))??;
             Ok(pool)
         }
 

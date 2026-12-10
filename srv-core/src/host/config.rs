@@ -84,10 +84,27 @@ pub struct S3Config {
     pub access_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_key: Option<String>,
+    /// Goes with `access_key` and `secret_key`, if those are temporary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_token: Option<String>,
+    /// Send viewers through a CDN, rather than to object storage directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cdn: Option<CdnConfig>,
     /// Whether the bucket goes in the URL's path rather than its host name. By default, it does
     /// with an endpoint, as other services mostly want it that way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_style: Option<bool>,
+}
+
+/// A CloudFront distribution in front of object storage, needing links signed with a key it trusts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CdnConfig {
+    /// Such as `https://d111111abcdef8.cloudfront.net`.
+    pub url: String,
+    /// CloudFront's name for the public key that goes with `private_key`.
+    pub key_id: String,
+    /// PEM.
+    pub private_key: String,
 }
 
 /// Where `srv-daemon` listens.

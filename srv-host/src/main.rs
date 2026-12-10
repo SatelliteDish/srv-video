@@ -1,5 +1,5 @@
 //! Admin tool for the machine a host runs on. It works on the host's data directly, so it
-//! doesn't need the server running (use it over ssh for an off-site host).
+//! doesn't need the server running. `remote` manages a host somewhere else, over its API.
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use srv_core::host::{Host, HostConfig};
@@ -7,6 +7,7 @@ use srv_core::host::{Host, HostConfig};
 mod admin;
 mod config;
 mod feed;
+mod remote;
 mod server;
 mod video;
 
@@ -30,6 +31,14 @@ enum CliCommand {
     /// Manage feeds
     #[command(subcommand)]
     Feed(feed::FeedCommand),
+    /// Manage a host somewhere else, such as one on AWS
+    Remote {
+        /// The host's address
+        #[arg(long)]
+        host: String,
+        #[command(subcommand)]
+        command: remote::RemoteCommand,
+    },
     /// Run this host's server in the background
     #[command(subcommand)]
     Server(server::ServerCommand),
@@ -47,6 +56,7 @@ fn main() -> Result<()> {
         // Not through `config()`: it's how a broken setting gets fixed.
         CliCommand::Config(cmd) => config::run(cmd),
         CliCommand::Feed(cmd) => feed::run(&Host::open(config()?)?, cmd),
+        CliCommand::Remote { host, command } => remote::run(&host, command),
         CliCommand::Server(cmd) => server::run(&config()?, cmd),
         CliCommand::Video(cmd) => video::run(&Host::open(config()?)?, cmd),
     }
