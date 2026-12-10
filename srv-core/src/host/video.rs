@@ -411,6 +411,27 @@ pub fn update_metadata(host: &Host, id: &str, meta: VideoMetadata) -> Result<Vid
     require(host, id)
 }
 
+/// Sets or replaces the video's uploaded thumbnail. An image URL in its metadata stops being
+/// used, as with a thumbnail uploaded alongside the video.
+pub fn set_thumbnail(host: &Host, id: &str, bytes: &[u8]) -> Result<VideoInfo> {
+    let mut meta = require(host, id)?.meta;
+    let kind = image::validate(bytes, "thumbnail")?;
+    let old = thumbnail_file(host, id)?;
+    let rel = image::store(host.data_dir(), THUMBNAIL_DIR, id, bytes, kind)?;
+    meta.thumbnail = None;
+    host.db.execute(
+        "UPDATE videos SET thumbnail = ?2, thumbnail_mime = ?3, meta = ?4 WHERE id = ?1",
+        params![id, rel, kind.mime, serde_json::to_string(&meta)?],
+    )?;
+    // A new format means a new file name; the old one is now unused.
+    if let Some(old) = old
+        && old.path != host.data_dir().join(&rel)
+    {
+        let _ = fs::remove_file(old.path);
+    }
+    require(host, id)
+}
+
 pub fn remove(host: &Host, id: &str) -> Result<()> {
     let files = stored_files(host, "WHERE id = ?1", id)?;
     if host.db.execute("DELETE FROM videos WHERE id = ?1", [id])? == 0 {
@@ -643,6 +664,32 @@ mod tests {
         assert_eq!(sniff_video(b"\x1A\x45\xDF\xA3\x9f\x42\x82\x84webm").unwrap().mime, "video/webm");
         assert_eq!(sniff_video(b"\x1A\x45\xDF\xA3\x9f\x42\x82\x88matroska").unwrap().ext, "mkv");
         assert_eq!(sniff_video(b"just some text, definitely not a video file at all"), None);
+    }
+
+    #[test]
+    fn thumbnails_can_be_added_and_replaced() {
+        let (host, _dir) = host_with_feeds(&["cats"]);
+        let mut with_url = meta("Video");
+        with_url.thumbnail = Some("https://elsewhere.example/t.png".into());
+        let mut up = StagedUpload::new(&host, "cats").unwrap();
+        up.write(&mp4(1000)).unwrap();
+        let video = up.commit(&host, with_url, None).unwrap();
+        assert!(!video.has_thumbnail);
+
+        let added = set_thumbnail(&host, &video.id, PNG).unwrap();
+        assert!(added.has_thumbnail);
+        assert_eq!(added.meta.thumbnail, None);
+        assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/png");
+
+        // Another format replaces the old file rather than leaving it behind.
+        set_thumbnail(&host, &video.id, b"\xFF\xD8\xFF\xE0rest").unwrap();
+        assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/jpeg");
+        assert!(!files(&host).contains(&format!("thumbnails/{}.png", video.id)));
+        assert!(files(&host).contains(&format!("thumbnails/{}.jpg", video.id)));
+
+        assert!(set_thumbnail(&host, &video.id, b"not an image").is_err());
+        assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/jpeg");
+        assert!(matches!(set_thumbnail(&host, "nope", PNG), Err(Error::NotFound(_))));
     }
 
     #[test]

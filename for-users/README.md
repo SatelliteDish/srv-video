@@ -16,6 +16,7 @@ srv lets creators publish video from their own server, and lets viewers follow t
 |---|---|
 | Watch videos in the desktop app | [[in-the-app|Watching in the app]] |
 | Watch videos from a terminal | [[on-the-command-line|Watching from the command line]] |
+| Watch or upload from my phone | [[on-your-phone|Using srv on your phone]] |
 | Comment, rate or watch members-only videos | [[accounts|Accounts]] |
 | Publish my own videos | [[getting-started|Start hosting]] |
 | Run a host from the desktop app | [[hosting-in-the-app|Hosting in the app]] |
@@ -30,6 +31,7 @@ srv lets creators publish video from their own server, and lets viewers follow t
 | Tool | What it's for | Who needs it |
 |---|---|---|
 | `srv-gui` | The desktop app, for watching and hosting | Most people |
+| The srv phone app | Watching, and managing a host running elsewhere | People on Android or iOS |
 | `srv-watch` | Everything the app's Watching mode does, from a terminal | Viewers who prefer one |
 | `srv-host` | Running a host from a terminal on the same machine, such as over SSH | Hosts |
 | `srv-daemon` | The server that delivers your videos. The app and `srv-host` start it for you | Hosts |

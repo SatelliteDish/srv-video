@@ -106,6 +106,20 @@ pub async fn update(
     Ok(web::Json(video))
 }
 
+pub async fn set_thumbnail(
+    state: web::Data<AppState>,
+    authed: Authed,
+    id: web::Path<String>,
+    body: web::Bytes,
+) -> Json<VideoInfo> {
+    let video = with_host(&state, move |host| {
+        owned_video(host, &id, &authed)?;
+        video::set_thumbnail(host, &id, &body)
+    })
+    .await?;
+    Ok(web::Json(video))
+}
+
 pub async fn remove(state: web::Data<AppState>, authed: Authed, id: web::Path<String>) -> Result<HttpResponse, HttpError> {
     with_host(&state, move |host| {
         owned_video(host, &id, &authed)?;

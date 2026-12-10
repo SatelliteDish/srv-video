@@ -1,5 +1,5 @@
 # Self-Hosted Real-Time Video (srv)
-srv is a free, self-hosted method of streaming real-time video and interacting with viewers. Viewers can follow video feeds, rate and comment on videos, and more. There are two ways of interacting with srv, either through a dedicated GUI (`srv-gui`) or the CLI (`srv-host` and `srv-watch`). All data is currently required to be stored on the server, with remote support planned. There is no support for advertisements or tracking cookies, but there is planned monetization support.
+srv is a free, self-hosted method of streaming real-time video and interacting with viewers. Viewers can follow video feeds, rate and comment on videos, and more. You can interact with srv through a dedicated GUI (`srv-gui`), the CLI (`srv-host` and `srv-watch`), or the phone app (`srv-mobile`), which watches and manages hosts but never hosts itself. All data is stored on the server. There is no support for advertisements or tracking cookies, but there is planned monetization support.
 ***Warning***: This is not ready for production use yet. There is currently no guarantee on security, any system you publicly expose this on should not contain any private information.
 
 ## Documentation

@@ -234,6 +234,47 @@ async fn feed_images() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
+#[actix_web::test]
+async fn setting_a_thumbnail_after_uploading() {
+    let f = fixture();
+    let app = app!(f);
+    let (admin, bob) = (login(&app, &f.admin).await, login(&app, &f.bob).await);
+    assert_eq!(create_feed(&app, &admin, &f.admin, "cats").await, StatusCode::OK);
+    let meta = br#"{"title":"Kitten","thumbnail":null,"description":"","tags":[],"references":{},"related":[]}"#;
+    let (content_type, body) = multipart(&[("meta", meta), ("video", &mp4())]);
+    let req = test::TestRequest::post()
+        .uri(&spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats"))
+        .insert_header((header::CONTENT_TYPE, content_type))
+        .set_payload(body);
+    let info = json_of(test::call_service(&app, authed(req, &admin)).await).await;
+    assert_eq!(info["has_thumbnail"], false);
+    let id = info["id"].as_str().unwrap().to_string();
+
+    let uri = spec::path(spec::videos::VIDEO_THUMBNAIL, "{id}", &id);
+    let png = b"\x89PNG\r\n\x1a\nimage-bytes".as_slice();
+    let put = |token: &str, body: Vec<u8>| authed(test::TestRequest::put().uri(&uri).set_payload(body), token);
+
+    let res = test::call_service(&app, test::TestRequest::put().uri(&uri).set_payload(png).to_request()).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(test::call_service(&app, put(&bob, png.to_vec())).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(test::call_service(&app, put(&admin, b"not an image".to_vec())).await.status(), StatusCode::BAD_REQUEST);
+    // Bigger than an image may be, and bigger than the default body limit.
+    let huge = [png, &vec![0; srv_core::protocol::MAX_IMAGE_BYTES + 1]].concat();
+    assert!(test::call_service(&app, put(&admin, huge)).await.status().is_client_error());
+    let missing = spec::path(spec::videos::VIDEO_THUMBNAIL, "{id}", "nope");
+    let req = authed(test::TestRequest::put().uri(&missing).set_payload(png), &admin);
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::NOT_FOUND);
+
+    // Over the default 256 KiB limit, under the image limit.
+    let large = [png, &vec![0; 512 * 1024]].concat();
+    let res = test::call_service(&app, put(&admin, large.clone())).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(json_of(res).await["has_thumbnail"], true);
+    let res = test::call_service(&app, test::TestRequest::get().uri(&format!("/thumbnail/{id}")).to_request()).await;
+    assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+    assert_eq!(test::read_body(res).await.as_ref(), large.as_slice());
+}
+
 /// A multipart body with the given `(name, bytes)` parts.
 fn multipart(parts: &[(&str, &[u8])]) -> (String, Vec<u8>) {
     const BOUNDARY: &str = "srvtestboundary";

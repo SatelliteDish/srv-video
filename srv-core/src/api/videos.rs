@@ -13,6 +13,10 @@ pub use crate::{feed::VideoMetadata, host::video::VideoInfo};
 pub const FEED_VIDEOS: &str = "/api/v1/feeds/{slug}/videos";
 /// `PUT` [`VideoMetadata`], `DELETE`.
 pub const VIDEO: &str = "/api/v1/videos/{id}";
+/// `PUT` the image file as the body (PNG, JPEG or WebP, up to
+/// [`MAX_IMAGE_BYTES`](crate::protocol::MAX_IMAGE_BYTES)). For clients that can't send a binary
+/// part alongside a streamed video, and for changing a thumbnail later.
+pub const VIDEO_THUMBNAIL: &str = "/api/v1/videos/{id}/thumbnail";
 
 pub const META_PART: &str = "meta";
 pub const THUMBNAIL_PART: &str = "thumbnail";
@@ -77,6 +81,16 @@ impl super::ApiClient {
     pub async fn update_video(&self, id: &str, meta: &VideoMetadata) -> crate::Result<VideoInfo> {
         let url = self.url(&super::path(VIDEO, "{id}", id));
         self.authed(|http| http.put(&url).json(meta)).await
+    }
+
+    /// Sets or replaces the video's thumbnail from an image file.
+    pub async fn set_video_thumbnail(&self, id: &str, file: &std::path::Path) -> crate::Result<VideoInfo> {
+        let bytes = tokio::fs::read(file).await?;
+        // Checked here too, so an oversized file fails with a clear message before uploading.
+        crate::host::image::validate(&bytes, "thumbnail")?;
+        let url = self.url(&super::path(VIDEO_THUMBNAIL, "{id}", id));
+        self.authed(|http| http.put(&url).header(reqwest::header::CONTENT_TYPE, "application/octet-stream").body(bytes.clone()))
+            .await
     }
 
     pub async fn delete_video(&self, id: &str) -> crate::Result<()> {

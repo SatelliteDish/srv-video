@@ -40,6 +40,7 @@ Separate from bearer tokens, these are HS256 JWTs scoped to one feed, lasting 6 
 | `/api/v1/feeds/{slug}/access/{kind}` | PUT | Owner or admin |
 | `/api/v1/feeds/{slug}/videos` | GET, POST | Owner or admin |
 | `/api/v1/videos/{id}` | PUT, DELETE | Owner or admin |
+| `/api/v1/videos/{id}/thumbnail` | PUT (the image as the body) | Owner or admin |
 | `/api/v1/videos/{id}/comments` | GET; POST | Viewers; signed |
 | `/api/v1/comments/{cid}` | DELETE | Author, owner or admin |
 | `/api/v1/comments/{cid}/rating` | PUT | Signed |

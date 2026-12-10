@@ -19,6 +19,7 @@ flowchart TD
   host -. starts .-> daemon
   host --> cli[srv-cli]
   watch --> cli
+  mobile[srv-mobile] -- HTTP API --> daemon
 ```
 
 | Crate | Role | Docs |
@@ -29,6 +30,8 @@ flowchart TD
 | `srv-host` | CLI working directly on a host's data | [[srv-host/README]] |
 | `srv-watch` | Viewer CLI | [[srv-watch/README]] |
 | `srv-cli` | What the two CLIs share, such as account commands | [[srv-cli/README]] |
+
+`srv-mobile` is the Android and iOS app. It isn't a crate: it's a TypeScript port of the client side of `srv-core`, and never hosts. See [[srv-mobile/README]].
 
 ## Decisions that shape everything
 
