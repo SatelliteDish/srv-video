@@ -17,5 +17,5 @@ USER srv
 ENV HOME=/data XDG_CONFIG_HOME=/data/config XDG_DATA_HOME=/data/share SRV_DATA_DIR=/data/host SRV_SERVER__BIND=0.0.0.0
 VOLUME /data
 EXPOSE 8080 8443
-HEALTHCHECK --start-period=30s CMD ["srv-host", "server", "status"]
+HEALTHCHECK --start-period=30s CMD ["srv-host", "server", "status", "--quiet"]
 ENTRYPOINT ["srv-daemon"]

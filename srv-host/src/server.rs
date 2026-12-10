@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use crate::service;
 use clap::Subcommand;
 use srv_core::{
     account::Account,
@@ -9,6 +10,8 @@ use srv_core::{
     },
 };
 
+
+
 #[derive(Debug, Subcommand)]
 pub enum ServerCommand {
     /// Start the server in the background. Makes your account an admin if it isn't
@@ -17,8 +20,16 @@ pub enum ServerCommand {
     Stop,
     /// Stop the server if it's running, then start it. Applies changed settings
     Restart,
-    /// Show whether the server is running
-    Status,
+    /// Show whether the server is running. Exits with 3 if it isn't
+    Status {
+        /// Show nothing, for scripts and health checks
+        #[arg(short, long)]
+        quiet: bool,
+    },
+    /// Have this system keep the server running, including after restarts (systemd, launchd)
+    Install,
+    /// Stop having this system run the server. Nothing on this host is deleted
+    Uninstall,
     /// Show the end of the server's log
     Log {
         #[arg(short = 'n', long, default_value_t = 20)]
@@ -38,7 +49,16 @@ pub fn run(config: &HostConfig, cmd: ServerCommand) -> Result<()> {
                 }
                 start(config).await
             }
-            ServerCommand::Status => status(config).await,
+            ServerCommand::Status { quiet } => status(config, quiet).await,
+            ServerCommand::Install => {
+                // It would be in the way of the one that's about to start.
+                if !service::installed() && daemon::local_status(config).await?.is_running() {
+                    stop(config).await?;
+                }
+                make_admin()?;
+                service::install(config).await
+            }
+            ServerCommand::Uninstall => service::uninstall(),
             ServerCommand::Log { lines } => {
                 for line in daemon::log_tail(config, lines)? {
                     println!("{line}");
@@ -49,12 +69,21 @@ pub fn run(config: &HostConfig, cmd: ServerCommand) -> Result<()> {
     })
 }
 
-async fn start(config: &HostConfig) -> Result<()> {
+fn make_admin() -> Result<()> {
     let account = Account::load_or_create()?;
     if daemon::ensure_admin(&account.fingerprint())? {
         println!("Made your account an admin of this host");
     }
-    daemon::start(config).await?;
+    Ok(())
+}
+
+async fn start(config: &HostConfig) -> Result<()> {
+    make_admin()?;
+    if service::installed() {
+        service::start(config).await?;
+    } else {
+        daemon::start(config).await?;
+    }
     println!("Server running at {} (public URL {})", daemon::local_url(config), config.public_url);
     Ok(())
 }
@@ -76,13 +105,23 @@ async fn stop(config: &HostConfig) -> Result<()> {
     Ok(())
 }
 
-async fn status(config: &HostConfig) -> Result<()> {
-    match daemon::local_status(config).await? {
-        LocalStatus::Stopped => println!("Stopped"),
-        LocalStatus::Stale(control) => println!(
-            "Stopped unexpectedly (pid {} left its control file behind; `server start` will clean up)",
-            control.pid
-        ),
+/// The exit code for not running, which is what systemctl and LSB scripts use.
+const NOT_RUNNING: i32 = 3;
+
+async fn status(config: &HostConfig, quiet: bool) -> Result<()> {
+    let status = daemon::local_status(config).await?;
+    if quiet {
+        std::process::exit(if status.is_running() { 0 } else { NOT_RUNNING });
+    }
+    match status {
+        LocalStatus::Stopped => {
+            println!("Stopped");
+            std::process::exit(NOT_RUNNING);
+        }
+        LocalStatus::Stale(control) => {
+            println!("Stopped unexpectedly (pid {} left its control file behind; `server start` will clean up)", control.pid);
+            std::process::exit(NOT_RUNNING);
+        }
         LocalStatus::Running { control, health } => {
             let pid = control.map_or("?".into(), |c| c.pid.to_string());
             println!("Running at {} (pid {pid}, version {}, up {}s)", daemon::local_url(config), health.version, health.uptime_secs);

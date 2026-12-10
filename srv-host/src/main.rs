@@ -9,6 +9,7 @@ mod config;
 mod feed;
 mod remote;
 mod server;
+mod service;
 mod video;
 
 #[derive(Debug, Parser)]
