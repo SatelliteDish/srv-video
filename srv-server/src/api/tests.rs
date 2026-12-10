@@ -85,6 +85,7 @@ mod test {
             self
         }
 
+        #[allow(clippy::wrong_self_convention)]
         pub fn to_request(self) -> Request<Body> {
             let mut request = Request::builder().method(self.method).uri(self.uri);
             for (name, value) in self.headers {

@@ -25,6 +25,7 @@ pub enum Error {
     Forbidden(String),
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[cfg(feature = "sqlite")]
     #[error("Database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("Serialization error: {0}")]

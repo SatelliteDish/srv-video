@@ -12,7 +12,8 @@ flowchart TD
   gui[srv-gui] --> core[srv-core]
   watch[srv-watch] --> core
   host[srv-host] --> core
-  daemon[srv-daemon] --> core
+  daemon[srv-daemon] --> server[srv-server]
+  server --> core
   gui -- HTTP API --> daemon
   watch -- HTTP API --> daemon
   gui -. starts .-> daemon
@@ -25,7 +26,8 @@ flowchart TD
 | Crate | Role | Docs |
 |---|---|---|
 | `srv-core` | The spec and all shared logic: feed format, routes, host store, viewer logic | [[srv-core/README]] |
-| `srv-daemon` | The Actix Web server: public feeds and video, plus the API | [[srv-daemon/README]] |
+| `srv-server` | The server as a library: public feeds and video, plus the API | [[srv-server/README]] |
+| `srv-daemon` | That server as a program of its own | [[srv-daemon/README]] |
 | `srv-gui` | The iced desktop app, for watching and hosting | [[srv-gui/README]] |
 | `srv-host` | CLI working directly on a host's data | [[srv-host/README]] |
 | `srv-watch` | Viewer CLI | [[srv-watch/README]] |

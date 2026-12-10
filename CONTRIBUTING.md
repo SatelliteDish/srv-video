@@ -22,7 +22,7 @@ Tests that need ffmpeg skip themselves with a notice if it's missing, so check t
 Tests are inline `#[cfg(test)]` modules, with no `tests/` directories.
 
 - **Core:** `Host::for_test()` gives a temp dir and in-memory database, and `watch::test_db()` the viewer equivalent.
-- **API:** `srv-daemon/src/api/tests.rs` drives a real app, with real logins, against a temp data dir. Transcoding is off in its default fixture, since most tests upload fake videos. Use `converting_fixture` for real clips.
+- **API:** `srv-server/src/api/tests.rs` drives a real app, with real logins, against a temp data dir. Transcoding is off in its default fixture, since most tests upload fake videos. Use `converting_fixture` for real clips.
 - **Any host:** [[srv-conformance/README|`srv-conformance`]] checks a running host from outside, over HTTP. It's the definition of the API that every backend has to pass, so changes to the API go here too.
 
 ### Testing the GUI
@@ -47,7 +47,7 @@ Then use `xdotool` for input and ImageMagick's `import` for screenshots. Things 
 ## Conventions
 
 - **One domain, one file.** A file holds its schema, queries and public API together. To add a domain, add a file and append its schema to `MIGRATIONS`.
-- **API files mirror each other.** `srv-core/src/api/<name>.rs` has the routes, types and client calls, and `srv-daemon/src/api/<name>.rs` has the handlers.
+- **API files mirror each other.** `srv-core/src/api/<name>.rs` has the routes, types and client calls, and `srv-server/src/api/<name>.rs` has the handlers.
 - **Migrations are append-only once shipped.** `every_earlier_schema_upgrades` checks that each past version upgrades cleanly. srv hasn't launched, so `video::SCHEMA_V1` has been edited in place. Databases from before that edit need recreating, and this should stop at the first release.
 - **Feeds are untrusted.** Only fetch and open `http(s)` URLs from them, cap what you download, and never build a file name from their contents. See `ui::open_link`, `fetch_limited` and `extension()` in `srv-core/src/watch/downloads.rs`.
 - **ffmpeg only reads local files.** Every invocation passes `-protocol_whitelist file`, and a test enforces that.

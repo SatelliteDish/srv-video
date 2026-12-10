@@ -106,6 +106,13 @@ impl Default for ServerConfig {
 }
 
 impl HostConfig {
+    /// A config for a host running inside some other program: nothing is read from this machine's
+    /// settings or the environment, and everything's stored in `data_dir`. The other fields are
+    /// public, to change anything else.
+    pub fn new(public_url: impl Into<String>, data_dir: impl Into<PathBuf>) -> Self {
+        Self { public_url: public_url.into(), data_dir: Some(data_dir.into()), ..Self::default() }
+    }
+
     /// Loads the config from every source. `overrides` is a JSON string, e.g. from a CLI flag.
     pub fn load(overrides: Option<&str>) -> Result<Self> {
         Self::layered(Self::file_layer(config_file()?), true, overrides)

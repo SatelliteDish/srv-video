@@ -24,7 +24,7 @@ To browse them as a site, run `cargox dokt serve` in this repo. The rest of this
 
 ## Installation
 Currently the only form of installation is to `git clone` this repo and `cargo build` everything, but for release standalone binaries will be provided. The MVP will have 4 core binaries, with a 5th planned as a long-term goal.
-- `srv-daemon` is a small Actix Web server and is required to provide a pre-built video streaming solution. This would only be required for hosts, but for the MVP it will be required.
+- `srv-daemon` is a small Axum server and is required to provide a pre-built video streaming solution. This would only be required for hosts, but for the MVP it will be required.
 - `srv-host` is a CLI tool to create and manage your feeds.
 - `srv-watch` is a CLI client to allow you to interact with feeds and watch videos
 
