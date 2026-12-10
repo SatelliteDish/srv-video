@@ -2,7 +2,7 @@ use rss::{Guid, Item};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    FeedError, VideoMetadata, VideoSource, ext,
+    FeedError, VideoMetadata, VideoRef, VideoSource, ext,
     metadata::METADATA_KEY,
     source::SOURCE_KEY,
 };
@@ -29,10 +29,19 @@ pub struct VideoPost {
     pub src_set: Vec<VideoSource>,
 }
 
+impl VideoPost {
+    /// The link to this post, in a feed at `feed_url`. A post needs a usable guid to have one,
+    /// which hosts always give it; other feeds might not.
+    pub fn link(&self, feed_url: &str) -> Option<VideoRef> {
+        let link = VideoRef::new(feed_url, self.guid.as_deref()?);
+        VideoRef::parse(&link.to_string()).ok()
+    }
+}
+
 impl From<VideoPost> for Item {
     fn from(post: VideoPost) -> Self {
         let VideoPost { guid, meta, comment_url, rating_url, views_url, src_set } = post;
-        let (title, description) = (meta.title.clone(), meta.description.clone());
+        let (title, description) = (meta.title.clone(), meta.description.clone().filter(|d| !d.is_empty()));
 
         let srv = std::iter::once(meta.into())
             .chain(comment_url.map(|url| ext::with_attrs(COMMENTS_KEY, [(URL_ATTR, url)])))
@@ -95,6 +104,17 @@ pub(super) mod tests {
         for post in [sample(), bare] {
             let item: Item = post.clone().into();
             assert_eq!(post, VideoPost::try_from(&item).unwrap());
+        }
+    }
+
+    #[test]
+    fn links_need_a_usable_guid() {
+        let mut post = sample();
+        post.guid = Some("a1B2c3".into());
+        assert_eq!(post.link("https://host/feeds/cats.xml").unwrap().to_string(), "https://host/feeds/cats.xml#a1B2c3");
+        for guid in [None, Some(""), Some("has space")] {
+            post.guid = guid.map(Into::into);
+            assert_eq!(post.link("https://host/feeds/cats.xml"), None, "{guid:?}");
         }
     }
 

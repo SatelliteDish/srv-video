@@ -3,7 +3,10 @@
 //! Uploads go through [`StagedUpload`]: bytes are written to a staging file and checked as
 //! they arrive, then [`StagedUpload::commit`] moves everything into place and records it.
 //! An upload that's dropped without committing (cancelled, connection lost, any error)
-//! deletes whatever it wrote, so a video is either fully published or not there at all.
+//! deletes whatever it wrote, so a video is either fully stored or not there at all.
+//!
+//! A stored video is converted before viewers can see it (see [`VideoStatus`]). The daemon
+//! does this in the background, picking up uploads from any source with [`claim_next_job`].
 use nanoid::nanoid;
 use rusqlite::{OptionalExtension as _, Row, params};
 use serde::{Deserialize, Serialize};
@@ -13,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Host, StoredFile, feed_store, image};
+use super::{Host, StoredFile, feed_store, image, transcode};
 use crate::{
     Error, Result,
     api::{self, social},
@@ -32,8 +35,14 @@ pub(super) const SCHEMA_V1: &str = "
         size           INTEGER NOT NULL,
         thumbnail      TEXT,           -- relative to the data dir
         thumbnail_mime TEXT,
-        created_at     INTEGER NOT NULL
+        created_at     INTEGER NOT NULL,
+        status         TEXT NOT NULL DEFAULT 'ready',  -- see VideoStatus
+        status_error   TEXT,           -- why conversion failed
+        width          INTEGER,        -- as displayed; NULL if never inspected
+        height         INTEGER,
+        duration_ms    INTEGER
     );
+    CREATE INDEX videos_by_status ON videos (status, created_at);
     CREATE INDEX videos_by_feed ON videos (feed, created_at);
 ";
 
@@ -55,6 +64,59 @@ pub struct VideoInfo {
     pub created_at: u64,
     #[serde(default)]
     pub views: u64,
+    #[serde(default)]
+    pub status: VideoStatus,
+    /// Why conversion failed, if it did.
+    #[serde(default)]
+    pub status_error: Option<String>,
+    /// Width and height as displayed, once inspected.
+    #[serde(default)]
+    pub dimensions: Option<(u64, u64)>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+}
+
+/// Where a video is in its conversion. Viewers only ever see [`Ready`](Self::Ready) videos.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoStatus {
+    /// Waiting for the daemon to convert it.
+    Pending,
+    Processing,
+    #[default]
+    Ready,
+    /// Conversion failed. The upload is kept, unserved, until its owner removes it.
+    Failed,
+}
+
+impl VideoStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Processing => "processing",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn parse(status: &str) -> Self {
+        match status {
+            "pending" => Self::Pending,
+            "processing" => Self::Processing,
+            "failed" => Self::Failed,
+            _ => Self::Ready,
+        }
+    }
+}
+
+impl VideoInfo {
+    /// The resolutions this video can be scaled to on demand. Empty if it can't be.
+    pub fn scalable_to(&self) -> Vec<u64> {
+        match (self.status, self.dimensions, self.duration_ms) {
+            (VideoStatus::Ready, Some(dimensions), Some(_)) => transcode::ladder(dimensions),
+            _ => Vec::new(),
+        }
+    }
 }
 
 // ---- Media types ----
@@ -69,7 +131,6 @@ struct Media {
 const SNIFF_LEN: usize = 64;
 
 /// Identifies a video by its magic bytes. Extensions lie; headers don't.
-// TODO(transcode): once ffmpeg is in, accept anything it can read and convert it.
 fn sniff_video(head: &[u8]) -> Option<Media> {
     if head.len() >= 12 && &head[4..8] == b"ftyp" {
         return Some(if &head[8..12] == b"qt  " {
@@ -173,11 +234,17 @@ impl StagedUpload {
         };
         let thumbnail = thumbnail.map(|bytes| Ok::<_, Error>((bytes, image::validate(bytes, "thumbnail")?))).transpose()?;
 
-        // TODO(transcode): produce the configured resolutions/formats here, each a VideoSource.
-
         let file = self.file.take().expect("file is open until commit");
         file.sync_all()?;
         drop(file); // Windows can't rename open files.
+
+        // Without ffmpeg, the upload is published as it is.
+        let config = &host.config.transcode;
+        let probed = if config.enabled && transcode::available(config) {
+            Some(transcode::probe(config, &self.staging)?)
+        } else {
+            None
+        };
 
         let video_rel = format!("{VIDEO_DIR}/{}.{}", self.id, media.ext);
         let video_path = self.data_dir.join(&video_rel);
@@ -203,10 +270,14 @@ impl StagedUpload {
             has_thumbnail: thumbnail_rel.is_some(),
             created_at: unix_now(),
             views: 0,
+            status: if probed.is_some() { VideoStatus::Pending } else { VideoStatus::Ready },
+            status_error: None,
+            dimensions: probed.as_ref().map(|p| (p.width, p.height)),
+            duration_ms: probed.as_ref().map(|p| p.duration_ms),
         };
         host.db.execute(
-            "INSERT INTO videos (id, feed, meta, file, mime, size, thumbnail, thumbnail_mime, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO videos (id, feed, meta, file, mime, size, thumbnail, thumbnail_mime, created_at, status, width, height, duration_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 info.id,
                 info.feed,
@@ -217,6 +288,10 @@ impl StagedUpload {
                 thumbnail_rel.as_ref().map(|(rel, _)| rel),
                 thumbnail_rel.as_ref().map(|(_, mime)| mime),
                 info.created_at,
+                info.status.as_str(),
+                info.dimensions.map(|d| d.0),
+                info.dimensions.map(|d| d.1),
+                info.duration_ms,
             ],
         )?;
 
@@ -265,7 +340,7 @@ pub fn publish_file(
 
 // ---- Queries ----
 
-const SELECT: &str = "SELECT id, feed, meta, mime, size, thumbnail IS NOT NULL, created_at, views FROM videos";
+const SELECT: &str = "SELECT id, feed, meta, mime, size, thumbnail IS NOT NULL, created_at, views, status, status_error, width, height, duration_ms FROM videos";
 
 fn from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
     let meta: String = row.get(2)?;
@@ -279,6 +354,10 @@ fn from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
         has_thumbnail: row.get(5)?,
         created_at: row.get(6)?,
         views: row.get(7)?,
+        status: VideoStatus::parse(&row.get::<_, String>(8)?),
+        status_error: row.get(9)?,
+        dimensions: row.get::<_, Option<u64>>(10)?.zip(row.get::<_, Option<u64>>(11)?),
+        duration_ms: row.get(12)?,
     })
 }
 
@@ -332,6 +411,27 @@ pub fn update_metadata(host: &Host, id: &str, meta: VideoMetadata) -> Result<Vid
     require(host, id)
 }
 
+/// Sets or replaces the video's uploaded thumbnail. An image URL in its metadata stops being
+/// used, as with a thumbnail uploaded alongside the video.
+pub fn set_thumbnail(host: &Host, id: &str, bytes: &[u8]) -> Result<VideoInfo> {
+    let mut meta = require(host, id)?.meta;
+    let kind = image::validate(bytes, "thumbnail")?;
+    let old = thumbnail_file(host, id)?;
+    let rel = image::store(host.data_dir(), THUMBNAIL_DIR, id, bytes, kind)?;
+    meta.thumbnail = None;
+    host.db.execute(
+        "UPDATE videos SET thumbnail = ?2, thumbnail_mime = ?3, meta = ?4 WHERE id = ?1",
+        params![id, rel, kind.mime, serde_json::to_string(&meta)?],
+    )?;
+    // A new format means a new file name; the old one is now unused.
+    if let Some(old) = old
+        && old.path != host.data_dir().join(&rel)
+    {
+        let _ = fs::remove_file(old.path);
+    }
+    require(host, id)
+}
+
 pub fn remove(host: &Host, id: &str) -> Result<()> {
     let files = stored_files(host, "WHERE id = ?1", id)?;
     if host.db.execute("DELETE FROM videos WHERE id = ?1", [id])? == 0 {
@@ -340,12 +440,87 @@ pub fn remove(host: &Host, id: &str) -> Result<()> {
     for file in files {
         let _ = fs::remove_file(file);
     }
+    let _ = fs::remove_dir_all(transcode::cache_dir(host.data_dir(), id));
     Ok(())
 }
 
-/// The video file to stream.
+/// The video file to stream. Nothing until it's ready for viewers.
 pub fn video_file(host: &Host, id: &str) -> Result<Option<StoredFile>> {
+    if get(host, id)?.is_none_or(|video| video.status != VideoStatus::Ready) {
+        return Ok(None);
+    }
     stored_file(host, "file, mime", id)
+}
+
+// ---- Conversion jobs ----
+
+/// A video the daemon has claimed for conversion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConversionJob {
+    pub id: String,
+    pub input: PathBuf,
+    /// Where to write the converted file. Scratch space: [`finish_job`] moves it into place.
+    pub output: PathBuf,
+}
+
+/// Puts back videos a previous run was converting when it stopped. Only call this with no
+/// other daemon running, which holds as each host runs one.
+pub fn reset_interrupted_jobs(host: &Host) -> Result<()> {
+    host.db.execute("UPDATE videos SET status = 'pending' WHERE status = 'processing'", [])?;
+    Ok(())
+}
+
+/// Whether any video is waiting to be converted.
+pub fn has_pending_jobs(host: &Host) -> Result<bool> {
+    Ok(host.db.query_row("SELECT EXISTS (SELECT 1 FROM videos WHERE status = 'pending')", [], |row| row.get(0))?)
+}
+
+/// Claims the oldest video waiting to be converted.
+pub fn claim_next_job(host: &Host) -> Result<Option<ConversionJob>> {
+    let claimed: Option<(String, String)> = host
+        .db
+        .query_row(
+            "UPDATE videos SET status = 'processing'
+             WHERE id = (SELECT id FROM videos WHERE status = 'pending' ORDER BY created_at, id LIMIT 1)
+             RETURNING id, file",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, file)) = claimed else { return Ok(None) };
+    let staging = dirs::ensure_dir(host.data_dir().join(STAGING_DIR))?;
+    Ok(Some(ConversionJob {
+        output: staging.join(format!("{id}.master.mp4")),
+        input: host.data_dir().join(file),
+        id,
+    }))
+}
+
+/// Moves a converted file into place and releases the video to viewers. If the video was
+/// removed in the meantime, the file is discarded instead.
+pub fn finish_job(host: &Host, job: &ConversionJob, info: &transcode::MediaInfo) -> Result<()> {
+    let rel = format!("{VIDEO_DIR}/{}.mp4", job.id);
+    let path = host.data_dir().join(&rel);
+    fs::rename(&job.output, &path)?;
+    let updated = host.db.execute(
+        "UPDATE videos SET status = 'ready', status_error = NULL, file = ?2, mime = 'video/mp4', size = ?3,
+             width = ?4, height = ?5, duration_ms = ?6
+         WHERE id = ?1",
+        params![job.id, rel, fs::metadata(&path)?.len(), info.width, info.height, info.duration_ms],
+    )?;
+    if updated == 0 {
+        let _ = fs::remove_file(&path);
+    } else if job.input != path {
+        let _ = fs::remove_file(&job.input);
+    }
+    Ok(())
+}
+
+/// Records that a video can't be converted. Its upload stays so its owner can see what
+/// happened, and is deleted along with the video.
+pub fn fail_job(host: &Host, job: &ConversionJob, error: &str) -> Result<()> {
+    host.db.execute("UPDATE videos SET status = 'failed', status_error = ?2 WHERE id = ?1", params![job.id, error])?;
+    Ok(())
 }
 
 /// The uploaded thumbnail, if the video has one.
@@ -383,6 +558,11 @@ pub(super) fn files_in_feed(host: &Host, feed: &str) -> Result<Vec<PathBuf>> {
     stored_files(host, "WHERE feed = ?1", feed)
 }
 
+/// The segment cache directory of each of a feed's videos.
+pub(super) fn caches_in_feed(host: &Host, feed: &str) -> Result<Vec<PathBuf>> {
+    Ok(list(host, feed)?.iter().map(|video| transcode::cache_dir(host.data_dir(), &video.id)).collect())
+}
+
 /// A feed's videos as RSS posts, with URLs built from the current `public_url`. `token` is
 /// added where a viewer of an `access` feed needs it (see `feed_store::render_for`).
 pub(super) fn posts(host: &Host, feed: &str, access: Access, token: Option<&str>) -> Result<Vec<VideoPost>> {
@@ -393,17 +573,28 @@ pub(super) fn posts(host: &Host, feed: &str, access: Access, token: Option<&str>
     };
     Ok(list(host, feed)?
         .into_iter()
+        .filter(|video| video.status == VideoStatus::Ready)
         .map(|video| {
+            let scalable = host.config.transcode.enabled && !video.scalable_to().is_empty();
             let mut meta = video.meta;
             if video.has_thumbnail {
                 meta.thumbnail = Some(feed_store::with_token(protocol::thumbnail_url(base, &video.id), thumbnail_token));
             }
-            VideoPost {
-                src_set: vec![VideoSource {
-                    url: feed_store::with_token(protocol::stream_url(base, &video.id), token),
-                    mime: video.mime,
+            // The master goes first: a client that only plays one source can always play it.
+            let mut src_set = vec![VideoSource {
+                url: feed_store::with_token(protocol::stream_url(base, &video.id), token),
+                mime: video.mime,
+                dimensions: video.dimensions,
+            }];
+            if scalable {
+                src_set.push(VideoSource {
+                    url: feed_store::with_token(protocol::hls_url(base, &video.id), token),
+                    mime: protocol::HLS_MIME.into(),
                     dimensions: None,
-                }],
+                });
+            }
+            VideoPost {
+                src_set,
                 comment_url: Some(api_url(social::COMMENTS, &video.id)),
                 rating_url: Some(api_url(social::RATING, &video.id)),
                 views_url: Some(api_url(social::VIEWS, &video.id)),
@@ -476,6 +667,32 @@ mod tests {
     }
 
     #[test]
+    fn thumbnails_can_be_added_and_replaced() {
+        let (host, _dir) = host_with_feeds(&["cats"]);
+        let mut with_url = meta("Video");
+        with_url.thumbnail = Some("https://elsewhere.example/t.png".into());
+        let mut up = StagedUpload::new(&host, "cats").unwrap();
+        up.write(&mp4(1000)).unwrap();
+        let video = up.commit(&host, with_url, None).unwrap();
+        assert!(!video.has_thumbnail);
+
+        let added = set_thumbnail(&host, &video.id, PNG).unwrap();
+        assert!(added.has_thumbnail);
+        assert_eq!(added.meta.thumbnail, None);
+        assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/png");
+
+        // Another format replaces the old file rather than leaving it behind.
+        set_thumbnail(&host, &video.id, b"\xFF\xD8\xFF\xE0rest").unwrap();
+        assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/jpeg");
+        assert!(!files(&host).contains(&format!("thumbnails/{}.png", video.id)));
+        assert!(files(&host).contains(&format!("thumbnails/{}.jpg", video.id)));
+
+        assert!(set_thumbnail(&host, &video.id, b"not an image").is_err());
+        assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/jpeg");
+        assert!(matches!(set_thumbnail(&host, "nope", PNG), Err(Error::NotFound(_))));
+    }
+
+    #[test]
     fn commit_publishes_everything() {
         let (host, _dir) = host_with_feeds(&["cats"]);
         let video = upload(&host, "cats", &mp4(1000), Some(PNG)).unwrap();
@@ -498,6 +715,98 @@ mod tests {
         assert_eq!(post.comment_url, Some(format!("https://host.example/api/v1/videos/{}/comments", video.id)));
         assert_eq!(post.rating_url, Some(format!("https://host.example/api/v1/videos/{}/rating", video.id)));
         assert_eq!(post.views_url, Some(format!("https://host.example/api/v1/videos/{}/views", video.id)));
+    }
+
+    #[test]
+    fn unconverted_videos_stay_out_of_sight() {
+        let (host, _dir) = host_with_feeds(&["cats"]);
+        let video = upload(&host, "cats", &mp4(100), None).unwrap();
+        host.db.execute("UPDATE videos SET status = 'pending' WHERE id = ?1", [&video.id]).unwrap();
+
+        assert!(feed_store::render(&host, "cats").unwrap().videos.is_empty());
+        assert_eq!(video_file(&host, &video.id).unwrap(), None);
+        assert_eq!(list(&host, "cats").unwrap()[0].status, VideoStatus::Pending); // its owner still sees it
+
+        let job = claim_next_job(&host).unwrap().unwrap();
+        assert_eq!(job.id, video.id);
+        assert_eq!(claim_next_job(&host).unwrap(), None);
+        assert_eq!(get(&host, &video.id).unwrap().unwrap().status, VideoStatus::Processing);
+        reset_interrupted_jobs(&host).unwrap();
+        assert_eq!(claim_next_job(&host).unwrap(), Some(job.clone()));
+
+        fail_job(&host, &job, "no good").unwrap();
+        let failed = get(&host, &video.id).unwrap().unwrap();
+        assert_eq!((failed.status, failed.status_error.as_deref()), (VideoStatus::Failed, Some("no good")));
+        assert_eq!(video_file(&host, &video.id).unwrap(), None);
+        assert_eq!(claim_next_job(&host).unwrap(), None);
+    }
+
+    #[test]
+    fn finishing_a_job_replaces_the_upload() {
+        let (mut host, _dir) = host_with_feeds(&["cats"]);
+        let video = upload(&host, "cats", &mp4(100), None).unwrap();
+        // As if this had been a WebM upload.
+        let webm = format!("videos/{}.webm", video.id);
+        fs::rename(host.data_dir().join(format!("videos/{}.mp4", video.id)), host.data_dir().join(&webm)).unwrap();
+        host.db.execute("UPDATE videos SET status = 'pending', mime = 'video/webm', file = ?2 WHERE id = ?1", [&video.id, &webm]).unwrap();
+
+        let job = claim_next_job(&host).unwrap().unwrap();
+        fs::write(&job.output, b"converted").unwrap();
+        let info = transcode::MediaInfo {
+            width: 1280,
+            height: 720,
+            duration_ms: 7000,
+            video_codec: "h264".into(),
+            pixel_format: "yuv420p".into(),
+            audio_codec: None,
+            container: "mp4".into(),
+        };
+        finish_job(&host, &job, &info).unwrap();
+
+        assert_eq!(files(&host), [format!("videos/{}.mp4", video.id)]);
+        let done = get(&host, &video.id).unwrap().unwrap();
+        assert_eq!((done.status, done.mime.as_str(), done.size), (VideoStatus::Ready, "video/mp4", 9));
+        host.config.transcode.enabled = true;
+        let feed = feed_store::render(&host, "cats").unwrap();
+        let sources = &feed.videos[0].src_set;
+        assert_eq!(sources[0].dimensions, Some((1280, 720)));
+        assert_eq!(sources[1].url, format!("https://host.example/stream/{}/hls", video.id));
+        assert!(sources[1].is_dynamic());
+    }
+
+    #[test]
+    fn finishing_a_removed_video_discards_the_result() {
+        let (host, _dir) = host_with_feeds(&["cats"]);
+        let video = upload(&host, "cats", &mp4(100), None).unwrap();
+        host.db.execute("UPDATE videos SET status = 'pending' WHERE id = ?1", [&video.id]).unwrap();
+        let job = claim_next_job(&host).unwrap().unwrap();
+        remove(&host, &video.id).unwrap();
+        fs::write(&job.output, b"converted").unwrap();
+        let info = transcode::MediaInfo {
+            width: 1,
+            height: 1,
+            duration_ms: 1,
+            video_codec: String::new(),
+            pixel_format: String::new(),
+            audio_codec: None,
+            container: String::new(),
+        };
+        finish_job(&host, &job, &info).unwrap();
+        assert_eq!(files(&host), Vec::<String>::new());
+    }
+
+    #[test]
+    fn removing_a_video_clears_its_cached_segments() {
+        let (host, _dir) = host_with_feeds(&["a", "b"]);
+        let (first, second) = (upload(&host, "a", &mp4(100), None).unwrap(), upload(&host, "b", &mp4(100), None).unwrap());
+        for id in [&first.id, &second.id] {
+            let segment = transcode::segment_path(host.data_dir(), id, 720, 0);
+            fs::create_dir_all(segment.parent().unwrap()).unwrap();
+            fs::write(segment, b"ts").unwrap();
+        }
+        remove(&host, &first.id).unwrap();
+        feed_store::remove(&host, "b").unwrap();
+        assert_eq!(files(&host), Vec::<String>::new());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use iced::{
     Task,
     widget::{button, column, container, row, scrollable, text, text_input},
 };
-use srv_core::api::videos::VideoInfo;
+use srv_core::{api::videos::VideoInfo, host::video::VideoStatus};
 
 use super::{
     Ctx, Page,
@@ -213,6 +213,14 @@ impl State {
     fn row_view<'a>(&'a self, video: &'a VideoInfo, feed_url: &str) -> Element<'a, super::Message> {
         let views = if video.views == 1 { "1 view".to_string() } else { format!("{} views", video.views) };
         let mut info = vec![ui::human_size(video.size), ui::date(video.created_at), views];
+        match video.status {
+            VideoStatus::Pending | VideoStatus::Processing => info.insert(0, "Converting, not visible yet".to_string()),
+            VideoStatus::Failed => info.insert(
+                0,
+                format!("Conversion failed: {}", video.status_error.as_deref().unwrap_or("unknown error")),
+            ),
+            VideoStatus::Ready => {}
+        }
         if !video.meta.tags.is_empty() {
             info.push(video.meta.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "));
         }

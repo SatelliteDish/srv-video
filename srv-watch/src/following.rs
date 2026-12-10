@@ -1,10 +1,11 @@
 use anyhow::{Context as _, Result};
 use clap::{Args, Subcommand};
-use cli_table::{Cell as _, Table as _, format::Align, print_stdout};
 use srv_core::{
     feed::VideoPost,
     watch::{self, FollowedFeed, follow},
 };
+
+use crate::{output, play, remote};
 
 #[derive(Debug, Args)]
 pub struct FollowingArgs {
@@ -38,6 +39,9 @@ enum VideosCommand {
 struct PlayArgs {
     /// Index from `srv-watch following videos <FEED_ID>`
     video_id: usize,
+    /// Which quality to play, like 720p (see `srv-watch qualities`). The original by default
+    #[arg(long)]
+    quality: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -53,21 +57,22 @@ pub async fn run(args: FollowingArgs) -> Result<()> {
     match args.command {
         None => print_following(&following),
         Some(FollowingCommand::Videos(args)) => {
-            let mut picked = pick(following, args.feed_id, "feed")?;
-            let videos = &picked.refresh().await?.videos;
-            print_videos(videos)?;
+            let picked = pick(following, args.feed_id, "feed")?;
+            let (feed, member) = remote::load(&picked.url).await?;
+            print_videos(&picked.url, &feed.videos);
             if let Some(VideosCommand::Play(play)) = args.command {
-                play_video(videos, play.video_id)?;
+                remote::ensure_watchable(&feed, member)?;
+                let video = feed.videos.get(play.video_id).with_context(|| format!("no video {}", play.video_id))?;
+                play::open_in_player(video, play.quality.as_deref()).await?;
             }
-            Ok(())
         }
         Some(FollowingCommand::Remove(args)) => {
             let picked = pick(following, args.feed_id, "feed")?;
             follow::unfollow(&db, &picked.url)?;
             println!("Unfollowed {}", picked.state.title());
-            Ok(())
         }
     }
+    Ok(())
 }
 
 fn pick<T>(items: Vec<T>, index: usize, what: &str) -> Result<T> {
@@ -78,40 +83,26 @@ fn pick<T>(items: Vec<T>, index: usize, what: &str) -> Result<T> {
         .with_context(|| format!("no {what} {index}; there are {count}"))
 }
 
-fn print_following(following: &[FollowedFeed]) -> Result<()> {
-    let table = following
+fn print_following(following: &[FollowedFeed]) {
+    if following.is_empty() {
+        println!("You aren't following anything yet");
+    }
+    let rows: Vec<Vec<String>> = following
         .iter()
         .enumerate()
-        .map(|(i, f)| {
-            vec![
-                i.cell(),
-                f.state.title().cell().align(Align::Center),
-                f.state.description().cell(),
-                f.url.as_str().cell(),
-            ]
-        })
-        .table();
-    Ok(print_stdout(table)?)
+        .map(|(i, f)| vec![i.to_string(), f.state.title().to_string(), f.state.description().to_string(), f.url.clone()])
+        .collect();
+    print!("{}", output::table(&rows));
 }
 
-fn print_videos(videos: &[VideoPost]) -> Result<()> {
-    let table = videos
+fn print_videos(feed_url: &str, videos: &[VideoPost]) {
+    let rows: Vec<Vec<String>> = videos
         .iter()
         .enumerate()
         .map(|(i, v)| {
-            vec![
-                i.cell(),
-                v.meta.title.as_str().cell(),
-                v.meta.description.as_deref().unwrap_or("").cell(),
-            ]
+            let link = v.link(feed_url).map_or(String::new(), |link| link.to_string());
+            vec![i.to_string(), v.meta.title.clone(), v.meta.description.clone().unwrap_or_default(), link]
         })
-        .table();
-    Ok(print_stdout(table)?)
-}
-
-fn play_video(videos: &[VideoPost], index: usize) -> Result<()> {
-    let video = videos.get(index).with_context(|| format!("no video {index}"))?;
-    let source = video.src_set.first().context("video has no sources")?;
-    open::that_detached(&source.url)?;
-    Ok(())
+        .collect();
+    print!("{}", output::table(&rows));
 }

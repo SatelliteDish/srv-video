@@ -15,6 +15,7 @@ pub mod daemon;
 pub mod feed_store;
 pub mod image;
 pub mod social;
+pub mod transcode;
 pub mod video;
 
 pub use config::HostConfig;
@@ -57,6 +58,8 @@ impl Host {
         let config = HostConfig {
             data_dir: Some(dir.path().to_path_buf()),
             public_url: "https://host.example".into(),
+            // Test fixtures are fake videos, which ffmpeg would rightly refuse.
+            transcode: config::TranscodeConfig { enabled: false, ..Default::default() },
             ..Default::default()
         };
         let db = db::open_in_memory(MIGRATIONS).unwrap();

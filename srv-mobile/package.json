@@ -1,0 +1,87 @@
+{
+  "name": "srv-mobile",
+  "version": "1.0.0",
+  "main": "expo-router/entry",
+  "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "babel-preset-expo": "~58.0.0",
+    "expo": "~58.1.2",
+    "expo-build-properties": "~58.0.12",
+    "expo-clipboard": "~58.0.4",
+    "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
+    "expo-dev-client": "~58.0.22",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.17",
+    "expo-image": "~58.0.19",
+    "expo-image-picker": "~58.0.10",
+    "expo-keep-awake": "~58.0.4",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.0.35",
+    "expo-screen-orientation": "~58.0.4",
+    "expo-secure-store": "~58.0.4",
+    "expo-sharing": "~58.0.24",
+    "expo-splash-screen": "~58.0.15",
+    "expo-sqlite": "~58.0.18",
+    "expo-status-bar": "~58.0.6",
+    "expo-system-ui": "~58.0.7",
+    "expo-video": "~58.0.14",
+    "fast-xml-parser": "^5.12.1",
+    "lucide-react-native": "^1.89.0",
+    "node-forge": "^1.4.4",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-nitro-modules": "^0.37.2",
+    "react-native-quick-base64": "^3.0.3",
+    "react-native-quick-crypto": "^1.1.10",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-worklets": "0.13.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/jest": "30.0.0",
+    "@types/node": "^26.6.11",
+    "@types/node-forge": "^1.3.14",
+    "@types/react": "~19.3.0",
+    "babel-jest": "^30.5.2",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
+    "jest": "~30.5.2",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "test": "jest",
+    "typecheck": "tsc --noEmit",
+    "lint": "expo lint",
+    "go": "expo start --go"
+  },
+  "private": true,
+  "jest": {
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/test"
+    ],
+    "transform": {
+      "\\.[jt]sx?$": [
+        "babel-jest",
+        {
+          "presets": [
+            "babel-preset-expo"
+          ]
+        }
+      ]
+    },
+    "transformIgnorePatterns": [
+      "/node_modules/(?!(fast-xml-parser|strnum|path-expression-matcher|fast-xml-builder)/)"
+    ]
+  }
+}

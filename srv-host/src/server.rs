@@ -15,6 +15,8 @@ pub enum ServerCommand {
     Start,
     /// Stop the server
     Stop,
+    /// Stop the server if it's running, then start it. Applies changed settings
+    Restart,
     /// Show whether the server is running
     Status,
     /// Show the end of the server's log
@@ -30,6 +32,12 @@ pub fn run(config: &HostConfig, cmd: ServerCommand) -> Result<()> {
         match cmd {
             ServerCommand::Start => start(config).await,
             ServerCommand::Stop => stop(config).await,
+            ServerCommand::Restart => {
+                if !matches!(daemon::local_status(config).await?, LocalStatus::Stopped) {
+                    stop(config).await?;
+                }
+                start(config).await
+            }
             ServerCommand::Status => status(config).await,
             ServerCommand::Log { lines } => {
                 for line in daemon::log_tail(config, lines)? {

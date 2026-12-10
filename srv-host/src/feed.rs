@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use clap::{Args, Subcommand};
 use srv_core::{
     account::{self, Account},
@@ -26,6 +26,8 @@ pub enum FeedCommand {
         #[arg(long, conflicts_with = "file")]
         remove: bool,
     },
+    /// Change a feed's details. Only what you give changes
+    Edit(EditArgs),
     /// Delete a feed and all of its videos
     Remove { slug: String },
     /// Who can see a feed: its mode and its block/allow lists
@@ -139,8 +141,61 @@ pub struct CreateArgs {
     related: Vec<String>,
 }
 
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    slug: String,
+    /// Title for the feed
+    #[arg(short, long)]
+    title: Option<String>,
+    /// Description of the feed. Empty text removes it
+    #[arg(short, long)]
+    description: Option<String>,
+    /// The URL to the website corresponding to the feed. Empty text removes it
+    #[arg(short, long)]
+    link: Option<String>,
+    /// URL of a picture hosted elsewhere. Empty text removes it. To upload one, see `feed image`
+    #[arg(long)]
+    image_url: Option<String>,
+    /// URL of another srv feed to recommend. Repeatable, and replaces the whole list
+    #[arg(long, conflicts_with = "no_related")]
+    related: Vec<String>,
+    /// Recommend no other feeds
+    #[arg(long)]
+    no_related: bool,
+}
+
+impl EditArgs {
+    fn changes_nothing(&self) -> bool {
+        self.title.is_none() && self.description.is_none() && self.link.is_none() && self.image_url.is_none() && self.related.is_empty() && !self.no_related
+    }
+
+    /// `fields` with these changes made.
+    fn apply(self, mut fields: FeedFields) -> FeedFields {
+        fields.title = self.title.unwrap_or(fields.title);
+        fields.description = self.description.unwrap_or(fields.description);
+        fields.link = self.link.unwrap_or(fields.link);
+        if let Some(image) = self.image_url {
+            fields.image = Some(image).filter(|url| !url.is_empty());
+        }
+        if self.no_related {
+            fields.related.clear();
+        } else if !self.related.is_empty() {
+            fields.related = self.related;
+        }
+        fields
+    }
+}
+
 pub fn run(host: &Host, cmd: FeedCommand) -> Result<()> {
     match cmd {
+        FeedCommand::Edit(args) => {
+            if args.changes_nothing() {
+                bail!("nothing to change: see `srv-host feed edit --help`");
+            }
+            let slug = args.slug.clone();
+            let feed = feed_store::update(host, &slug, args.apply(feed_store::require(host, &slug)?.fields))?;
+            println!("Updated feed \"{}\" at {}", feed.fields.title, protocol::feed_url(&host.config.public_url, &slug));
+        }
         FeedCommand::Create(args) => {
             let owner = Account::load_or_create()?;
             let fields = FeedFields {
@@ -181,4 +236,40 @@ pub fn run(host: &Host, cmd: FeedCommand) -> Result<()> {
         FeedCommand::Access(cmd) => run_access(host, cmd)?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields() -> FeedFields {
+        FeedFields {
+            title: "Title".into(),
+            link: "https://site".into(),
+            description: "About".into(),
+            image: Some("https://site/i.png".into()),
+            related: vec!["https://a/f.xml".into(), "https://b/f.xml".into()],
+        }
+    }
+
+    fn args() -> EditArgs {
+        EditArgs { slug: "cats".into(), title: None, description: None, link: None, image_url: None, related: Vec::new(), no_related: false }
+    }
+
+    #[test]
+    fn only_what_you_give_changes() {
+        assert!(args().changes_nothing());
+        let edit = EditArgs { title: Some("New".into()), ..args() };
+        assert!(!edit.changes_nothing());
+        assert_eq!(edit.apply(fields()), FeedFields { title: "New".into(), ..fields() });
+    }
+
+    #[test]
+    fn empty_text_clears_and_lists_are_replaced() {
+        let edited = EditArgs { description: Some(String::new()), image_url: Some(String::new()), related: vec!["https://c/f.xml".into()], ..args() }.apply(fields());
+        assert_eq!(edited.description, "");
+        assert_eq!(edited.image, None);
+        assert_eq!(edited.related, ["https://c/f.xml"]);
+        assert!(EditArgs { no_related: true, ..args() }.apply(fields()).related.is_empty());
+    }
 }

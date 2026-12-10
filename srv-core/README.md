@@ -1,2 +1,24 @@
 # srv-core
-This crate defines the shared protocol between a srv-host and srv-client. Currently only the RSS section is implemented, but this includes both the standard RSS fields and the extension. Later this will also include the shape of the JSON command payloads. This is the spec that will need to be matched by any system interoperable with any srv-host or srv-client.
+
+> [!NOTE]
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+
+The spec, and the logic shared by every srv binary. Anything a host and client must agree on lives here, so this crate defines what it takes to interoperate with srv.
+
+## Modules
+
+| Module | Feature | What it is |
+|---|---|---|
+| `feed` | always | The feed format, a pure codec with no I/O. See [[FeedFormat]] |
+| `protocol` | always | Public routes and constants. Changing a value is a protocol change |
+| `account` | always | Keypairs and profiles. See [[AccountKeys]] |
+| `dirs`, `db`, `error` | always | Paths and atomic writes, SQLite and migrations, errors |
+| `host` | `host` | A host's store, videos, access rules and conversion. See [[Storage]], [[Transcoding]], [[AccessControl]] |
+| `api` | `host` (client calls need `client`) | The HTTP API's routes, types and `ApiClient`. See [[Api]] |
+| `watch` | `watch` | Viewer-side follows, fetching, [[Recommendations]] and [[Downloads]]. `load_feed` (with `client`) loads a feed signed in, for members-only feeds |
+
+## Features
+Each binary enables only what it needs: `srv-daemon` and `srv-host` use `host`, and `srv-gui` and `srv-watch` use `client` and `watch`. `client` implies `host`, since it shares the API's types.
+
+## Build script
+`build.rs` hashes the source of this crate and `srv-daemon` into `SRV_BUILD_ID`. The daemon reports it from its health check, so the GUI can notice a local server built from older code.

@@ -86,7 +86,8 @@ pub async fn upload(
     let (Some(upload), Some(meta)) = (upload, meta) else {
         return Err(HttpError::bad_request(format!("an upload needs \"{META_PART}\" and \"{VIDEO_PART}\" parts")));
     };
-    let video = upload.commit(&host, meta, thumbnail.as_deref())?;
+    // Inspecting the file runs ffprobe.
+    let video = with_host(&state, move |host| upload.commit(host, meta, thumbnail.as_deref())).await?;
     slog::info!(state.log, "Published {} to {}", video.id, video.feed);
     Ok(web::Json(video))
 }
@@ -100,6 +101,20 @@ pub async fn update(
     let video = with_host(&state, move |host| {
         owned_video(host, &id, &authed)?;
         video::update_metadata(host, &id, meta.into_inner())
+    })
+    .await?;
+    Ok(web::Json(video))
+}
+
+pub async fn set_thumbnail(
+    state: web::Data<AppState>,
+    authed: Authed,
+    id: web::Path<String>,
+    body: web::Bytes,
+) -> Json<VideoInfo> {
+    let video = with_host(&state, move |host| {
+        owned_video(host, &id, &authed)?;
+        video::set_thumbnail(host, &id, &body)
     })
     .await?;
     Ok(web::Json(video))

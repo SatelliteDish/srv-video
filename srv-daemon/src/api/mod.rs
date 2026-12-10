@@ -69,6 +69,12 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
             .route(web::delete().to(videos::remove)),
     )
     .service(
+        web::resource(spec::videos::VIDEO_THUMBNAIL)
+            // The default body limit (256 KiB) is too small for images.
+            .app_data(web::PayloadConfig::new(MAX_IMAGE_BYTES))
+            .route(web::put().to(videos::set_thumbnail)),
+    )
+    .service(
         web::resource(spec::social::COMMENTS)
             .route(web::get().to(social::list_comments))
             .route(web::post().to(social::add_comment)),

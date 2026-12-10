@@ -1,23 +1,28 @@
 # srv-watch
-srv-watch is a cli client to watch videos on srv-hosts. it's built to be script-capable, with all interactive prompts explicitly opt-in with a `-i` flag. currently there is no support for any interactive prompts.
 
-## usage
-the follow command adds a feed to your following list
-```bash
-srv-watch follow https://something.com/feed.xml
-```
+> [!NOTE]
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-the following command lists all the channels you're following
-```bash
-srv-watch following
-```
+The viewer CLI. It's built to be script-capable, so it never prompts and failures use exit codes. Lists are plain aligned text (`output::table`), with links in the last column.
 
-then to see the posts of a feed you use the videos subcommand followed by the 0-based index from the following list
-```bash
-srv-watch following videos 2
-```
+It's a thin layer over `srv_core`, sharing its followed feeds, downloads and accounts with the GUI.
 
-to play one of those videos, use the play subcommand with the 0-based index on the video list
-```bash
-srv-watch following videos play 0
-```
+| File | Commands |
+|---|---|
+| `src/remote.rs` | No commands: signing in, and resolving a link to its feed and post |
+| `src/follow.rs` | `follow` (a video link follows its feed, using `feed_url_of`) |
+| `src/following.rs` | `following`, including listing and playing by index |
+| `src/play.rs` | `play`, and building the address for a quality |
+| `src/video.rs` | `qualities`, `info`, `rate`, `comments` |
+| `src/downloads.rs` | `downloads`, see [[Downloads]] |
+| `src/discover.rs` | `home`, `next`, `explore`, see [[Recommendations]] |
+
+`account` comes from [[srv-cli/README]].
+
+## Things to keep in mind
+- **All feed loading goes through `remote::load`,** so members-only feeds work everywhere. It uses `load_feed` with the active account, and watching never creates an account.
+- **Teasers load for anyone,** so anything that plays must call `ensure_watchable`, or it would hand a player a URL with no access token.
+- **Views:** `play` counts one, as the GUI does, ignoring failures. `--print-url` doesn't, so scripts resolving a URL don't inflate counts.
+- **`play` opens `src_set.first()` by default,** which [[FeedFormat#Sources|the format guarantees]] is the full video, through the OS's default opener. Lower qualities are HLS, so they depend on what that player supports.
+
+Commands are documented for users in [[on-the-command-line|Watching from the command line]].

@@ -37,6 +37,22 @@ pub struct HostConfig {
     pub daemon_bin: Option<PathBuf>,
     /// Largest video file accepted, in bytes.
     pub max_upload_bytes: u64,
+    pub transcode: TranscodeConfig,
+}
+
+/// Converting uploads and scaling video with ffmpeg. See [`super::transcode`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TranscodeConfig {
+    /// When off, or if ffmpeg can't be found, uploads are published as they are.
+    pub enabled: bool,
+    /// Path to `ffmpeg`, if it isn't on `PATH`.
+    pub ffmpeg_bin: Option<PathBuf>,
+    /// Path to `ffprobe`, if it isn't on `PATH`.
+    pub ffprobe_bin: Option<PathBuf>,
+    /// How many scaled video segments may be encoded at once.
+    pub max_concurrent_segments: usize,
+    /// How much disk scaled video segments may use, in bytes.
+    pub cache_max_bytes: u64,
 }
 
 /// Where `srv-daemon` listens.
@@ -56,7 +72,30 @@ impl Default for HostConfig {
             admins: Vec::new(),
             daemon_bin: None,
             max_upload_bytes: 10 * 1024 * 1024 * 1024,
+            transcode: TranscodeConfig::default(),
         }
+    }
+}
+
+impl Default for TranscodeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            ffmpeg_bin: None,
+            ffprobe_bin: None,
+            max_concurrent_segments: 2,
+            cache_max_bytes: 20 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+impl TranscodeConfig {
+    pub fn ffmpeg(&self) -> PathBuf {
+        self.ffmpeg_bin.clone().unwrap_or_else(|| "ffmpeg".into())
+    }
+
+    pub fn ffprobe(&self) -> PathBuf {
+        self.ffprobe_bin.clone().unwrap_or_else(|| "ffprobe".into())
     }
 }
 

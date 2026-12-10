@@ -1,0 +1,8 @@
+# Builds the docs site: `cargox dokt serve` to preview, `cargox dokt build --strict` to check.
+# Every Markdown file in the repo becomes a page, and the sidebar mirrors the folders.
+#   for-users/    how to use srv, with no mention of the code
+#   everything else (next to the code it describes): for people working on srv
+title = "srv"
+
+[todos]
+enabled = false

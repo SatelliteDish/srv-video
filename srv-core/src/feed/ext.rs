@@ -95,12 +95,15 @@ pub fn required_text(map: &Children, local: &str) -> Result<String, FeedError> {
     value_of(require(map, local)?)
 }
 
+/// The element's text, if it has any. An empty optional element is the same as a missing one,
+/// so it can't make a whole feed unreadable.
 pub fn optional_text(map: &Children, local: &str) -> Result<Option<String>, FeedError> {
-    first(map, local).map(value_of).transpose()
+    Ok(first(map, local).and_then(|e| e.value.clone()).filter(|v| !v.is_empty()))
 }
 
+/// The text of every such element, skipping empty ones.
 pub fn all_text(map: &Children, local: &str) -> Result<Vec<String>, FeedError> {
-    all(map, local).iter().map(value_of).collect()
+    Ok(all(map, local).iter().filter_map(|e| e.value.clone()).filter(|v| !v.is_empty()).collect())
 }
 
 pub fn required_attr(ext: &Extension, key: &str) -> Result<String, FeedError> {

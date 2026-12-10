@@ -7,7 +7,7 @@ use iced::{
     Length::{Fill, Fixed},
     Task,
     futures::lock::Mutex,
-    widget::{button, column, container, grid, image, row, scrollable, text},
+    widget::{button, column, container, image, row, scrollable, text},
 };
 use srv_core::watch::recommend::{Recommendation, Recommender};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use super::{Message as WatchMessage, images::Images};
 use crate::{icon, ui};
 
 /// Cards flow into as many columns as fit, at about this width.
-const CARD_WIDTH: f32 = 330.0;
+const CARD_WIDTH: f32 = 310.0;
 const THUMB_W: f32 = 128.0;
 const THUMB_H: f32 = 72.0;
 
@@ -138,7 +138,8 @@ impl State {
                 .on_press(WatchMessage::Recommendations(source, Message::LoadMore))
                 .into()
         };
-        column![grid(cards).fluid(CARD_WIDTH).spacing(8).height(Fixed(THUMB_H + 8.0)), container(footer).center_x(Fill)]
+        // Wrapped rather than a grid, whose cells are sized to the space, as the thumbnails aren't.
+        column![row(cards).spacing(8).wrap().vertical_spacing(8), container(footer).center_x(Fill)]
             .spacing(ui::SPACING)
     }
 }
@@ -153,6 +154,7 @@ fn card<'a>(r: &'a Recommendation, on_press: WatchMessage, images: &'a Images) -
         info = info.push(row![ui::glyph(icon::lock()).size(11).color(ui::AMBER), ui::subtle("Members only")].spacing(4).align_y(Center));
     }
     button(row![thumbnail, info.width(Fill)].spacing(8))
+        .width(Fixed(CARD_WIDTH))
         .style(button::text)
         .padding(4)
         .on_press(on_press)

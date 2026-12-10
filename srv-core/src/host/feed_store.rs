@@ -246,6 +246,7 @@ pub fn image_file(host: &Host, slug: &str) -> Result<Option<StoredFile>> {
 /// Deletes the feed, its videos, and their files.
 pub fn remove(host: &Host, slug: &str) -> Result<()> {
     let mut files = video::files_in_feed(host, slug)?;
+    let caches = video::caches_in_feed(host, slug)?;
     files.extend(image_file(host, slug)?.map(|f| f.path));
     if host.db.execute("DELETE FROM feeds WHERE slug = ?1", [slug])? == 0 {
         return Err(Error::NotFound(format!("feed \"{slug}\"")));
@@ -253,6 +254,9 @@ pub fn remove(host: &Host, slug: &str) -> Result<()> {
     // Rows are gone (ON DELETE CASCADE), so a file that fails to delete is only wasted space.
     for file in files {
         let _ = fs::remove_file(file);
+    }
+    for cache in caches {
+        let _ = fs::remove_dir_all(cache);
     }
     Ok(())
 }

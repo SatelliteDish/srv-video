@@ -151,7 +151,10 @@ impl App {
         .padding(10)
         .style(container::bordered_box);
 
-        let content = if self.account.is_page_open() {
+        let fullscreen = self.mode == AppMode::Watch && self.watch.is_fullscreen();
+        let content = if fullscreen {
+            self.watch.fullscreen_view().map(Message::Watch)
+        } else if self.account.is_page_open() {
             self.account.page().map(Message::Account)
         } else {
             match self.mode {
@@ -178,6 +181,9 @@ impl App {
             );
         }
         main = main.push(content);
+        if fullscreen {
+            return main.into();
+        }
 
         let body = if self.sidebar_open { row![sidebar, main] } else { row![main] };
         column![self.top_bar.view(&self.mode, self.sidebar_open).map(Message::TopBar), body.height(Fill)].into()
