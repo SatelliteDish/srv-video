@@ -241,12 +241,7 @@ async fn setting_a_thumbnail_after_uploading() {
     let (admin, bob) = (login(&app, &f.admin).await, login(&app, &f.bob).await);
     assert_eq!(create_feed(&app, &admin, &f.admin, "cats").await, StatusCode::OK);
     let meta = br#"{"title":"Kitten","thumbnail":null,"description":"","tags":[],"references":{},"related":[]}"#;
-    let (content_type, body) = multipart(&[("meta", meta), ("video", &mp4())]);
-    let req = test::TestRequest::post()
-        .uri(&spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats"))
-        .insert_header((header::CONTENT_TYPE, content_type))
-        .set_payload(body);
-    let info = json_of(test::call_service(&app, authed(req, &admin)).await).await;
+    let info = json_of(upload_file(&app, &admin, "cats", meta, &mp4()).await).await;
     assert_eq!(info["has_thumbnail"], false);
     let id = info["id"].as_str().unwrap().to_string();
 
@@ -275,19 +270,34 @@ async fn setting_a_thumbnail_after_uploading() {
     assert_eq!(test::read_body(res).await.as_ref(), large.as_slice());
 }
 
-/// A multipart body with the given `(name, bytes)` parts.
-fn multipart(parts: &[(&str, &[u8])]) -> (String, Vec<u8>) {
-    const BOUNDARY: &str = "srvtestboundary";
-    let mut body = Vec::new();
-    for (name, bytes) in parts {
-        body.extend_from_slice(
-            format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes(),
-        );
-        body.extend_from_slice(bytes);
-        body.extend_from_slice(b"\r\n");
+/// Uploads `video` in parts, returning the first response that fails, or else the finished video.
+async fn upload_file<S, B>(app: &S, token: &str, slug: &str, meta: &[u8], video: &[u8]) -> ServiceResponse<B>
+where
+    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
+    B: MessageBody,
+{
+    let body = json!({ "meta": serde_json::from_slice::<Value>(meta).unwrap(), "size": video.len() });
+    let create = spec::path(spec::uploads::FEED_UPLOADS, "{slug}", slug);
+    let res = test::call_service(app, authed(test::TestRequest::post().uri(&create).set_json(body), token)).await;
+    if res.status() != StatusCode::OK {
+        return res;
     }
-    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
-    (format!("multipart/form-data; boundary={BOUNDARY}"), body)
+    let session: srv_core::api::uploads::UploadSession = test::read_body_json(res).await;
+
+    let urls = spec::path(spec::uploads::PARTS, "{id}", &session.id);
+    let mut parts = Vec::new();
+    for number in 1..=session.part_count {
+        let req = authed(test::TestRequest::post().uri(&urls).set_json(json!({ "numbers": [number] })), token);
+        let url: srv_core::api::uploads::PartUrls = test::call_and_read_body_json(app, req).await;
+        let start = (number - 1) as usize * session.part_size as usize;
+        let bytes = video[start..(start + session.part_size as usize).min(video.len())].to_vec();
+        let req = test::TestRequest::put().uri(&url.parts[0].url).set_payload(bytes).to_request();
+        let res = test::call_service(app, req).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        parts.push(json!({ "number": number, "etag": res.headers().get(header::ETAG).unwrap().to_str().unwrap() }));
+    }
+    let complete = spec::path(spec::uploads::COMPLETE, "{id}", &session.id);
+    test::call_service(app, authed(test::TestRequest::post().uri(&complete).set_json(json!({ "parts": parts })), token)).await
 }
 
 fn mp4() -> Vec<u8> {
@@ -310,30 +320,30 @@ async fn upload_list_edit_delete() {
     let (admin, bob) = (login(&app, &f.admin).await, login(&app, &f.bob).await);
     assert_eq!(create_feed(&app, &admin, &f.admin, "cats").await, StatusCode::OK);
     let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
-    let upload = |token: &str, parts: &[(&str, &[u8])]| {
-        let (content_type, body) = multipart(parts);
-        authed(test::TestRequest::post().uri(&uri).insert_header((header::CONTENT_TYPE, content_type)).set_payload(body), token)
-    };
     let meta = br#"{"title":"Kitten","thumbnail":null,"description":"so small","tags":["cat"],"references":{},"related":[]}"#;
     let video = mp4();
     let png = b"\x89PNG\r\n\x1a\nimage-bytes".as_slice();
 
     // Not the owner.
-    let res = test::call_service(&app, upload(&bob, &[("meta", meta), ("video", &video)])).await;
-    assert_eq!(res.status(), StatusCode::FORBIDDEN);
-    // Not a video: rejected, and nothing is left on disk.
-    let res = test::call_service(&app, upload(&admin, &[("meta", meta), ("video", &[b'x'; 500])])).await;
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(files_under(&f.data_dir, "videos"), 0);
-    // Parts out of order.
-    let res = test::call_service(&app, upload(&admin, &[("video", &video), ("meta", meta)])).await;
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(upload_file(&app, &bob, "cats", meta, &video).await.status(), StatusCode::FORBIDDEN);
+    // Not a video: refused, and it doesn't become one.
+    assert_eq!(upload_file(&app, &admin, "cats", meta, &[b'x'; 500]).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(files_under(&f.data_dir, "videos") - files_under(&f.data_dir, "videos/.staging"), 0);
 
-    let res = test::call_service(&app, upload(&admin, &[("meta", meta), ("thumbnail", png), ("video", &video)])).await;
+    let res = upload_file(&app, &admin, "cats", meta, &video).await;
     assert_eq!(res.status(), StatusCode::OK);
     let info = json_of(res).await;
     let id = info["id"].as_str().unwrap().to_string();
-    assert_eq!((info["size"].as_u64(), info["has_thumbnail"].as_bool()), (Some(4000), Some(true)));
+    assert_eq!(info["size"].as_u64(), Some(4000));
+    let thumbnail_uri = spec::path(spec::videos::VIDEO_THUMBNAIL, "{id}", &id);
+    let req = authed(test::TestRequest::put().uri(&thumbnail_uri).set_payload(png), &admin);
+    assert_eq!(json_of(test::call_service(&app, req).await).await["has_thumbnail"], true);
+
+    // Uploads nobody finishes get cleared away, once they've expired.
+    let abandoned = spec::path(spec::uploads::FEED_UPLOADS, "{slug}", "cats");
+    let body = json!({ "meta": serde_json::from_slice::<Value>(meta).unwrap(), "size": 10 });
+    let req = authed(test::TestRequest::post().uri(&abandoned).set_json(body), &admin);
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::OK);
 
     // It's in the public feed, with working stream and thumbnail URLs.
     let req = test::TestRequest::get().uri(&srv_core::protocol::FEED_ROUTE.replace("{slug}", "cats")).to_request();
@@ -357,7 +367,8 @@ async fn upload_list_edit_delete() {
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     let res = test::call_service(&app, authed(test::TestRequest::delete().uri(&video_uri), &admin)).await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    assert_eq!(files_under(&f.data_dir, "videos") + files_under(&f.data_dir, "thumbnails"), 0);
+    assert_eq!(files_under(&f.data_dir, "videos") - files_under(&f.data_dir, "videos/.staging"), 0);
+    assert_eq!(files_under(&f.data_dir, "thumbnails"), 0);
 }
 
 /// Creates feed "cats" owned by the admin with one video in it. Returns the video id.
@@ -369,11 +380,7 @@ where
     let admin = login(app, &f.admin).await;
     assert_eq!(create_feed(app, &admin, &f.admin, "cats").await, StatusCode::OK);
     let meta = br#"{"title":"Kitten","thumbnail":null,"description":null,"tags":[],"references":{},"related":[]}"#;
-    let video = mp4();
-    let (content_type, body) = multipart(&[("meta", meta), ("video", &video)]);
-    let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
-    let req = authed(test::TestRequest::post().uri(&uri).insert_header((header::CONTENT_TYPE, content_type)).set_payload(body), &admin);
-    let res = test::call_service(app, req).await;
+    let res = upload_file(app, &admin, "cats", meta, &mp4()).await;
     assert_eq!(res.status(), StatusCode::OK);
     json_of(res).await["id"].as_str().unwrap().to_string()
 }
@@ -732,9 +739,7 @@ where
 {
     let admin = login(app, &f.admin).await;
     assert_eq!(create_feed(app, &admin, &f.admin, "cats").await, StatusCode::OK);
-    let (content_type, body) = multipart(&[("meta", META), ("video", video)]);
-    let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
-    test::call_service(app, authed(test::TestRequest::post().uri(&uri).insert_header((header::CONTENT_TYPE, content_type)).set_payload(body), &admin)).await
+    upload_file(app, &admin, "cats", META, video).await
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -846,13 +851,22 @@ async fn compatible_uploads_are_only_rewrapped() {
 }
 
 #[actix_web::test]
-async fn unreadable_uploads_are_refused() {
-    let Some(f) = converting_fixture("unreadable_uploads_are_refused") else { return };
+async fn unreadable_uploads_fail_when_converted() {
+    let Some(f) = converting_fixture("unreadable_uploads_fail_when_converted") else { return };
     let app = app!(f);
     // A valid header on garbage: passes the magic bytes check, but ffprobe knows better.
-    let res = upload_clip(&app, &f, &mp4()).await;
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(files_under(&f.data_dir, "videos"), 0);
+    let info = json_of(upload_clip(&app, &f, &mp4()).await).await;
+    let id = info["id"].as_str().unwrap().to_string();
+    assert_eq!(info["status"], "pending");
+    assert!(crate::worker::run_next_job(&f.state).await.unwrap());
+
+    let admin = login(&app, &f.admin).await;
+    let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
+    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await;
+    assert_eq!(list[0]["status"], "failed");
+    assert!(list[0]["status_error"].as_str().unwrap().contains("can't be read"), "{list}");
+    let req = test::TestRequest::get().uri(&format!("/stream/{id}")).to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::NOT_FOUND);
 }
 
 #[actix_web::test]

@@ -98,8 +98,8 @@ pub async fn put_part(
         return Err(wrong_size());
     }
 
-    let mut file = OpenOptions::new().write(true).open(&target.path).await.map_err(|e| srv_core::Error::from(e))?;
-    file.seek(SeekFrom::Start(target.offset)).await.map_err(|e| srv_core::Error::from(e))?;
+    let mut file = OpenOptions::new().write(true).open(&target.path).await.map_err(srv_core::Error::from)?;
+    file.seek(SeekFrom::Start(target.offset)).await.map_err(srv_core::Error::from)?;
     let (mut hash, mut received) = (Sha256::new(), 0);
     while let Some(chunk) = payload.next().await {
         let chunk = chunk.map_err(|e| HttpError::bad_request(format!("bad upload: {e}")))?;
@@ -108,13 +108,13 @@ pub async fn put_part(
             return Err(wrong_size());
         }
         hash.update(&chunk);
-        file.write_all(&chunk).await.map_err(|e| srv_core::Error::from(e))?;
+        file.write_all(&chunk).await.map_err(srv_core::Error::from)?;
     }
     if received != target.size {
         return Err(wrong_size());
     }
-    file.flush().await.map_err(|e| srv_core::Error::from(e))?;
-    file.sync_all().await.map_err(|e| srv_core::Error::from(e))?;
+    file.flush().await.map_err(srv_core::Error::from)?;
+    file.sync_all().await.map_err(srv_core::Error::from)?;
 
     let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     let etag = format!("\"{digest}\"");

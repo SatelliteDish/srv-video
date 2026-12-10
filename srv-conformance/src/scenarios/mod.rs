@@ -49,8 +49,6 @@ pub fn all() -> Vec<Scenario> {
         Anything feeds::owners_edit_and_remove_feeds,
         Anything feeds::feeds_name_their_owner,
         Anything feeds::feed_pictures,
-        Anything videos::uploads_are_for_the_feeds_owner,
-        Anything videos::malformed_uploads_are_refused,
         Anything videos::upload_list_edit_delete,
         Anything videos::thumbnails_can_be_set_later,
         Anything videos::interrupted_uploads_carry_on,
@@ -72,7 +70,7 @@ pub fn all() -> Vec<Scenario> {
         Anything media::missing_things_are_not_found,
         Transcoding media::uploads_are_converted_before_being_shown,
         Transcoding media::compatible_uploads_are_only_rewrapped,
-        Transcoding media::unreadable_uploads_are_refused,
+        Transcoding media::unreadable_uploads_fail_when_converted,
         Transcoding media::scaled_versions_play_over_hls,
     ]
 }

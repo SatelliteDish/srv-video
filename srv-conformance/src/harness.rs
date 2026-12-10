@@ -255,42 +255,30 @@ impl Ctx {
 
     // ---- Videos ----
 
-    /// Uploads with the given multipart `(name, bytes)` parts, in order.
-    pub async fn upload_parts(&self, token: &str, slug: &str, parts: &[(&str, &[u8])]) -> Result<Res> {
-        self.upload_request(token, slug, parts).send().await
-    }
-
-    /// An upload that should be refused with `status`.
-    pub async fn upload_refused(&self, token: &str, slug: &str, parts: &[(&str, &[u8])], status: StatusCode) -> Result<()> {
-        self.upload_request(token, slug, parts).refused(status).await
-    }
-
-    fn upload_request(&self, token: &str, slug: &str, parts: &[(&str, &[u8])]) -> Req {
-        const BOUNDARY: &str = "srvconformanceboundary";
-        let mut body = Vec::new();
-        for (name, bytes) in parts {
-            body.extend_from_slice(
-                format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes(),
-            );
-            body.extend_from_slice(bytes);
-            body.extend_from_slice(b"\r\n");
-        }
-        body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
-        self.post(&format!("/api/v1/feeds/{slug}/videos"))
-            .token(token)
-            .header("content-type", &format!("multipart/form-data; boundary={BOUNDARY}"))
-            .bytes(body)
-    }
-
-    /// Uploads `video`, returning its id without waiting for it to be converted.
+    /// Uploads `video` in parts, returning its id without waiting for it to be converted.
     pub async fn upload(&self, token: &str, slug: &str, video: &[u8]) -> Result<String> {
-        let info = self.upload_parts(token, slug, &[("meta", meta("Clip").as_slice()), ("video", video)]).await?.ok()?.json()?;
+        let info = self.upload_with_meta(token, slug, &meta("Clip"), video).await?;
         Ok(info["id"].as_str().context("the upload gave no id")?.to_string())
+    }
+
+    /// Uploads `video` in parts, returning the finished upload's response.
+    pub async fn upload_with_meta(&self, token: &str, slug: &str, meta: &[u8], video: &[u8]) -> Result<Value> {
+        let session = self.start_upload_with(token, slug, meta, video.len()).await?;
+        let (id, count) = (session["id"].as_str().context("no upload id")?, session["part_count"].as_u64().context("no part count")?);
+        let mut parts = Vec::new();
+        for number in 1..=count {
+            parts.push(json!({ "number": number, "etag": self.send_part(token, &session, video, number).await? }));
+        }
+        self.post(&format!("/api/v1/uploads/{id}/complete")).token(token).json(&json!({ "parts": parts })).send().await?.ok()?.json()
     }
 
     /// Starts an upload in parts of `size` bytes.
     pub async fn start_upload(&self, token: &str, slug: &str, size: usize) -> Result<Value> {
-        let body = json!({ "meta": serde_json::from_slice::<Value>(&meta("Parts"))?, "size": size });
+        self.start_upload_with(token, slug, &meta("Parts"), size).await
+    }
+
+    async fn start_upload_with(&self, token: &str, slug: &str, meta: &[u8], size: usize) -> Result<Value> {
+        let body = json!({ "meta": serde_json::from_slice::<Value>(meta)?, "size": size });
         self.post(&format!("/api/v1/feeds/{slug}/uploads")).token(token).json(&body).send().await?.ok()?.json()
     }
 

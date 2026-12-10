@@ -1,9 +1,9 @@
 //! Videos this host serves, and the upload pipeline that adds them.
 //!
-//! Uploads go through [`StagedUpload`]: bytes are written to a staging file and checked as
-//! they arrive, then [`StagedUpload::commit`] moves everything into place and records it.
-//! An upload that's dropped without committing (cancelled, connection lost, any error)
-//! deletes whatever it wrote, so a video is either fully stored or not there at all.
+//! Files on this machine go through [`StagedUpload`]: bytes are written to a staging file and
+//! checked as they arrive, then [`StagedUpload::commit`] moves everything into place and records
+//! it. An upload that's dropped without committing deletes whatever it wrote, so a video is either
+//! fully stored or not there at all. Uploads over the API come through [`upload`](super::upload).
 //!
 //! A stored video is converted before viewers can see it (see [`VideoStatus`]). The daemon
 //! does this in the background, picking up uploads from any source with [`claim_next_job`].
@@ -283,13 +283,10 @@ impl StagedUpload {
         file.sync_all()?;
         drop(file); // Windows can't rename open files.
 
-        // Without ffmpeg, the upload is published as it is.
+        // Without ffmpeg, the upload is published as it is. With it, the conversion finds out
+        // whether it's readable, as that can take a while for a large file.
         let config = &host.config.transcode;
-        let probed = if config.enabled && transcode::available(config) {
-            Some(transcode::probe(config, &self.staging)?)
-        } else {
-            None
-        };
+        let converting = config.enabled && transcode::available(config);
 
         let video_rel = format!("{VIDEO_DIR}/{}.{}", self.id, media.ext);
         let video_path = self.data_dir.join(&video_rel);
@@ -315,10 +312,10 @@ impl StagedUpload {
             has_thumbnail: thumbnail_rel.is_some(),
             created_at: unix_now(),
             views: 0,
-            status: if probed.is_some() { VideoStatus::Pending } else { VideoStatus::Ready },
+            status: if converting { VideoStatus::Pending } else { VideoStatus::Ready },
             status_error: None,
-            dimensions: probed.as_ref().map(|p| (p.width, p.height)),
-            duration_ms: probed.as_ref().map(|p| p.duration_ms),
+            dimensions: None,
+            duration_ms: None,
         };
         host.db.execute(
             "INSERT INTO videos (id, feed, meta, file, mime, size, thumbnail, thumbnail_mime, created_at, status, width, height, duration_ms)

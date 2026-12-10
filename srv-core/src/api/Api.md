@@ -43,7 +43,12 @@ Clients only have a feed link or a URL from a feed, so they find the base from w
 | `/api/v1/feeds/{slug}/image` | PUT, DELETE | Owner or admin |
 | `/api/v1/feeds/{slug}/access` | GET, PUT | Owner or admin |
 | `/api/v1/feeds/{slug}/access/{kind}` | PUT | Owner or admin |
-| `/api/v1/feeds/{slug}/videos` | GET, POST | Owner or admin |
+| `/api/v1/feeds/{slug}/videos` | GET | Owner or admin |
+| `/api/v1/feeds/{slug}/uploads` | POST | Owner or admin |
+| `/api/v1/uploads/{id}` | GET, DELETE | Owner or admin |
+| `/api/v1/uploads/{id}/parts` | POST | Owner or admin |
+| `/api/v1/uploads/{id}/parts/{number}` | PUT | Whoever has the part's URL |
+| `/api/v1/uploads/{id}/complete` | POST | Owner or admin |
 | `/api/v1/videos/{id}` | PUT, DELETE | Owner or admin |
 | `/api/v1/videos/{id}/thumbnail` | PUT (the image as the body) | Owner or admin |
 | `/api/v1/videos/{id}/comments` | GET; POST | Viewers; signed |
@@ -55,7 +60,18 @@ Clients only have a feed link or a URL from a feed, so they find the base from w
 The authoritative list is `routes` in `srv-daemon/src/api/mod.rs`. Public file routes are in `srv-core/src/protocol.rs` and described in [[srv-daemon/README]].
 
 ## Uploads
-One multipart request, with parts in this order: `meta` (`VideoMetadata` as JSON), optional `thumbnail`, then `video`. The order lets the server validate before streaming the video to disk. Nothing is published until all of it has arrived, so an interrupted upload leaves nothing behind. See [[Storage#Upload pipeline]].
+A video arrives in parts, so an interrupted upload can carry on where it stopped:
+
+1. `POST /feeds/{slug}/uploads { meta, size }` starts one, and says how to divide the file (`part_size`, `part_count`).
+2. `POST /uploads/{id}/parts { numbers }` gives a URL for each part.
+3. `PUT` each part's bytes to its URL, in any order, with `Content-Length` set. The response's `ETag` header is that part's etag.
+4. `POST /uploads/{id}/complete { parts: [{ number, etag }] }` gives the video, usually still `pending` conversion.
+
+`GET /uploads/{id}` says which parts arrived, and `DELETE` gives up. An upload that's never finished is removed after a week. Finishing one twice gives the same video, as an answer can get lost on the way back.
+
+Part URLs are the permission to send a part, so clients must not send a bearer token to them: a host can point them at another service, such as an object store. One starting with `/` is relative to the host's base URL. Every part except the last must be exactly `part_size` bytes.
+
+A file that isn't a recognisable video is refused when finishing, and the upload stays so it can be sent again. A thumbnail goes separately, once the video exists.
 
 ## Signed comments and ratings
 Comments and ratings are signed by the author's key over messages that include their content, built by `comment_message` and `rating_message`:

@@ -1,26 +1,14 @@
-//! Videos: listing, uploading, editing and deleting. Owners of the feed and admins only.
-//!
-//! Uploads are one multipart request, with parts in this order:
-//! 1. [`META_PART`]: [`VideoMetadata`] as JSON
-//! 2. [`THUMBNAIL_PART`] (optional): PNG, JPEG or WebP bytes
-//! 3. [`VIDEO_PART`]: the video file, streamed
-//!
-//! The server streams the video straight to disk and publishes it only once all of it has
-//! arrived, so an interrupted upload leaves nothing behind.
+//! Videos: listing, editing and deleting. Owners of the feed and admins only. Uploading is in
+//! [`uploads`](super::uploads).
 pub use crate::{feed::VideoMetadata, host::video::VideoInfo};
 
-/// `GET`: the feed's videos, newest first. `POST` multipart: upload one.
+/// `GET`: the feed's videos, newest first.
 pub const FEED_VIDEOS: &str = "/api/v1/feeds/{slug}/videos";
 /// `PUT` [`VideoMetadata`], `DELETE`.
 pub const VIDEO: &str = "/api/v1/videos/{id}";
 /// `PUT` the image file as the body (PNG, JPEG or WebP, up to
-/// [`MAX_IMAGE_BYTES`](crate::protocol::MAX_IMAGE_BYTES)). For clients that can't send a binary
-/// part alongside a streamed video, and for changing a thumbnail later.
+/// [`MAX_IMAGE_BYTES`](crate::protocol::MAX_IMAGE_BYTES)).
 pub const VIDEO_THUMBNAIL: &str = "/api/v1/videos/{id}/thumbnail";
-
-pub const META_PART: &str = "meta";
-pub const THUMBNAIL_PART: &str = "thumbnail";
-pub const VIDEO_PART: &str = "video";
 
 #[cfg(feature = "client")]
 impl super::ApiClient {

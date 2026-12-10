@@ -60,9 +60,7 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
             .route(web::delete().to(feeds::remove_image)),
     )
     .service(
-        web::resource(spec::videos::FEED_VIDEOS)
-            .route(web::get().to(videos::list))
-            .route(web::post().to(videos::upload)),
+        web::resource(spec::videos::FEED_VIDEOS).route(web::get().to(videos::list)),
     )
     .service(web::resource(spec::uploads::FEED_UPLOADS).route(web::post().to(uploads::create)))
     .service(
