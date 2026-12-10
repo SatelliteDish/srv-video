@@ -6,7 +6,7 @@
 srv lets creators publish video from their own server, and lets viewers follow them from an app, with no central platform, ads or tracking.
 
 > [!WARNING]
-> srv isn't ready for production yet. It only speaks plain HTTP for now, so don't expose a host to the internet on a machine holding anything private.
+> This is a first release, and it hasn't had an outside security audit. Read [[SECURITY|Security]] before exposing a host to the internet.
 
 ## Where to start
 
@@ -19,6 +19,11 @@ srv lets creators publish video from their own server, and lets viewers follow t
 | Watch or upload from my phone | [[on-your-phone|Using srv on your phone]] |
 | Comment, rate or watch members-only videos | [[accounts|Accounts]] |
 | Publish my own videos | [[getting-started|Start hosting]] |
+| Decide where to run a host | [[choosing-a-setup|Choosing a setup]] |
+| Run a host with Docker | [[docker|Running with Docker]] |
+| Put a host on the internet safely | [[https|HTTPS]] |
+| Keep a host running after a restart | [[running-as-a-service|Keeping the server running]] |
+| Move to a new version | [[upgrading|Upgrading]] |
 | Run a host from the desktop app | [[hosting-in-the-app|Hosting in the app]] |
 | Run a host from a terminal | [[srv-host-commands|srv-host commands]] |
 | Choose who can see a feed | [[access|Who can see your feed]] |

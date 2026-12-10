@@ -35,7 +35,7 @@ By default a host can only be reached from its own computer, so you need to chan
 
 ```json
 {
-  "public_url": "https://videos.example.com",
+  "public_url": "http://192.168.1.20:8080",
   "server": { "bind": "0.0.0.0", "port": 8080 }
 }
 ```
@@ -43,4 +43,6 @@ By default a host can only be reached from its own computer, so you need to chan
 See [[configuration|Host settings]] for where this goes, then restart the server.
 
 > [!WARNING]
-> srv only speaks plain HTTP for now. To offer HTTPS, put it behind a web server you already run, such as Caddy or nginx, set up as a reverse proxy. Don't expose it on a machine holding anything private.
+> Plain HTTP lets others on the network read sign-ins, so set up [[https|HTTPS]] for any host people reach over the internet.
+
+To keep it running after a restart, see [[running-as-a-service|Keeping the server running]].

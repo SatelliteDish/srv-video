@@ -79,7 +79,7 @@ Directories come from `srv-core/src/dirs.rs`, one set per role. On Linux:
 
 ## Known gaps
 
-- Transport is plain HTTP, with no certificate support yet.
+- `srv-host server install` has no Windows version, and the desktop app doesn't bring GStreamer with it.
 - ffmpeg decodes untrusted files with time and memory limits, restricted to reading local files, but it isn't sandboxed beyond that unless run in a container, as on AWS and in the Docker image. Memory limits aren't enforced on macOS or Windows.
 - The GUI's Settings page doesn't expose `transcode.*`, unlike `srv-host config`.
 - See also [[Transcoding#Known limits]].

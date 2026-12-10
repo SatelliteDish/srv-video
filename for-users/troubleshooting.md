@@ -24,6 +24,10 @@
 
 **Nobody else can reach my host.** Check that `server.bind` isn't `127.0.0.1` and that `public_url` is an address viewers can reach, then restart the server. Your firewall or router may also need to allow the port. See [[getting-started#Letting other people watch|Letting other people watch]].
 
+**The HTTPS certificate isn't working.** `srv-host server log` says why. Usually the domain doesn't point at this machine yet, or port 443 isn't reachable from the internet. See [[https|HTTPS]].
+
+**"Permission denied" using port 443.** See [[https|HTTPS]] for how to allow it, which is needed again after each update.
+
 **Links point to the wrong address.** They're built from `public_url`. Fix it and restart, and links update straight away.
 
 **The server stopped unexpectedly.** Read `srv-host server log`, or the log on the app's **Server** page.
