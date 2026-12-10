@@ -32,12 +32,29 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio_util::sync::CancellationToken;
 
 mod api;
+pub mod conversion;
 mod error;
 mod stream;
 mod worker;
 
 pub use api::server::VERSION;
 use error::HttpError;
+
+/// Something to do when a video starts waiting to be converted, if that happens somewhere else.
+pub type OnVideoWaiting = Arc<dyn Fn(String) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
+
+/// How to set up an [`Engine`], beyond its [`HostConfig`].
+#[derive(Default)]
+pub struct EngineOptions {
+    /// See [`EngineOptions::standalone`].
+    pub shutdown: Option<CancellationToken>,
+    /// Instead of [`Engine::spawn_worker`], for when conversions run somewhere else. Set
+    /// `transcode.elsewhere` too.
+    pub on_video_waiting: Option<OnVideoWaiting>,
+    /// How to connect to the database in `database_url`.
+    #[cfg(feature = "postgres")]
+    pub database: srv_core::host::sql::PoolOptions,
+}
 
 /// A host's server, cheap to clone. Every clone is the same server.
 #[derive(Clone)]
@@ -50,6 +67,7 @@ pub struct Inner {
     started: Instant,
     /// Set if this is a program of its own. Cancelled to ask it to stop.
     shutdown: Option<CancellationToken>,
+    on_video_waiting: Option<OnVideoWaiting>,
     segments: stream::SegmentEncoder,
     /// Connections to the database, if it's somewhere else.
     #[cfg(feature = "postgres")]
@@ -67,19 +85,19 @@ impl Deref for Engine {
 impl Engine {
     /// A server for the host `config` describes. Sets up its data directory if that's new.
     pub fn new(config: HostConfig) -> srv_core::Result<Self> {
-        Self::build(config, None)
+        Self::with_options(config, EngineOptions::default())
     }
 
     /// Like [`new`](Self::new), for a program that's only this server, listening on its configured
     /// port. Admins can ask it to stop over the API, which cancels `shutdown` for the program to act
     /// on, and clients on the same machine can log in over loopback.
     pub fn standalone(config: HostConfig, shutdown: CancellationToken) -> srv_core::Result<Self> {
-        Self::build(config, Some(shutdown))
+        Self::with_options(config, EngineOptions { shutdown: Some(shutdown), ..Default::default() })
     }
 
-    fn build(config: HostConfig, shutdown: Option<CancellationToken>) -> srv_core::Result<Self> {
+    pub fn with_options(config: HostConfig, options: EngineOptions) -> srv_core::Result<Self> {
         #[cfg(feature = "postgres")]
-        let database = config.database_url.as_deref().map(|url| srv_core::host::sql::Pool::connect(url, Default::default())).transpose()?;
+        let database = config.database_url.as_deref().map(|url| srv_core::host::sql::Pool::connect(url, options.database.clone())).transpose()?;
         Ok(Self(Arc::new(Inner {
             #[cfg(feature = "postgres")]
             database,
@@ -87,8 +105,20 @@ impl Engine {
             segments: stream::SegmentEncoder::new(config.transcode.max_concurrent_segments),
             config,
             started: Instant::now(),
-            shutdown,
+            shutdown: options.shutdown,
+            on_video_waiting: options.on_video_waiting,
         })))
+    }
+
+    /// Runs `f` against this host, on the blocking pool. For what's beyond the HTTP routes, such as
+    /// hearing back from conversions.
+    pub async fn with_host<T, F>(&self, f: F) -> srv_core::Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Host) -> srv_core::Result<T> + Send + 'static,
+    {
+        let engine = self.clone();
+        spawn_blocking(move || f(&engine.open_host()?)).await.map_err(|e| srv_core::Error::Io(std::io::Error::other(e.to_string())))?
     }
 
     pub fn config(&self) -> &HostConfig {

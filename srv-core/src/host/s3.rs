@@ -1,10 +1,19 @@
 //! Keeping a host's files in S3, or anything that speaks like it. Requests are signed here and sent
 //! with a plain HTTP client, as this needs nothing else from AWS, and it blocks, like the database.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::blocking::{Body, Client};
+use rsa::{
+    RsaPrivateKey,
+    pkcs1::DecodeRsaPrivateKey as _,
+    pkcs1v15::SigningKey,
+    pkcs8::DecodePrivateKey as _,
+    signature::{SignatureEncoding as _, Signer as _},
+};
 use rusty_s3::{
     Bucket, Credentials, S3Action, UrlStyle,
     actions::{CompleteMultipartUpload, CreateMultipartUpload, DeleteObjects, ListObjectsV2, ListParts, ObjectIdentifier},
 };
+use sha1::Sha1;
 use std::{
     fs,
     io::{Read as _, Write as _},
@@ -13,8 +22,8 @@ use std::{
     time::Duration,
 };
 
-use super::config::S3Config;
-use crate::{Error, Result};
+use super::config::{CdnConfig, S3Config};
+use crate::{Error, Result, unix_now};
 
 /// How long a request that's about to be sent stays signed for.
 const REQUEST_LIFETIME: Duration = Duration::from_secs(60 * 60);
@@ -52,6 +61,49 @@ fn http(e: reqwest::Error) -> Error {
 pub struct S3Store {
     bucket: Bucket,
     credentials: Credentials,
+    cdn: Option<Cdn>,
+}
+
+/// Signs links to CloudFront, in its own format. See
+/// <https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-signed-urls.html>.
+struct Cdn {
+    url: String,
+    key_id: String,
+    key: SigningKey<Sha1>,
+}
+
+impl Cdn {
+    fn new(config: &CdnConfig) -> Result<Self> {
+        let invalid = |e: String| Error::Invalid(format!("the CDN's private key: {e}"));
+        let key = RsaPrivateKey::from_pkcs8_pem(&config.private_key)
+            .or_else(|_| RsaPrivateKey::from_pkcs1_pem(&config.private_key))
+            .map_err(|e| invalid(e.to_string()))?;
+        Ok(Self { url: config.url.trim_end_matches('/').to_string(), key_id: config.key_id.clone(), key: SigningKey::new(key) })
+    }
+
+    fn encoded(&self, bytes: &[u8]) -> String {
+        // Base64, with what URLs can't carry swapped as CloudFront expects.
+        STANDARD.encode(bytes).replace('+', "-").replace('=', "_").replace('/', "~")
+    }
+
+    fn signature(&self, policy: &str) -> String {
+        self.encoded(&self.key.sign(policy.as_bytes()).to_vec())
+    }
+
+    /// A link to one file. Its policy goes unsaid, as CloudFront works it out from the link.
+    fn link(&self, key: &str, expires: u64) -> String {
+        let url = format!("{}/{key}", self.url);
+        let policy = format!(r#"{{"Statement":[{{"Resource":"{url}","Condition":{{"DateLessThan":{{"AWS:EpochTime":{expires}}}}}}}]}}"#);
+        format!("{url}?Expires={expires}&Signature={}&Key-Pair-Id={}", self.signature(&policy), self.key_id)
+    }
+
+    /// What to add to links to anything in a folder, so a playlist needs signing once rather than
+    /// for each of its segments.
+    fn folder_query(&self, folder: &str, expires: u64) -> String {
+        let resource = format!("{}/{}/*", self.url, folder.trim_end_matches('/'));
+        let policy = format!(r#"{{"Statement":[{{"Resource":"{resource}","Condition":{{"DateLessThan":{{"AWS:EpochTime":{expires}}}}}}}]}}"#);
+        format!("Policy={}&Signature={}&Key-Pair-Id={}", self.encoded(policy.as_bytes()), self.signature(&policy), self.key_id)
+    }
 }
 
 /// A part of a file in S3, sent so far.
@@ -71,10 +123,14 @@ impl S3Store {
         let style = if config.path_style.unwrap_or(config.endpoint.is_some()) { UrlStyle::Path } else { UrlStyle::VirtualHost };
         let bucket = Bucket::new(endpoint, style, config.bucket.clone(), config.region.clone()).map_err(|e| invalid(e.to_string()))?;
         let credentials = match (&config.access_key, &config.secret_key) {
-            (Some(key), Some(secret)) => Credentials::new(key, secret),
+            (Some(key), Some(secret)) => match &config.session_token {
+                Some(token) => Credentials::new_with_token(key, secret, token),
+                None => Credentials::new(key, secret),
+            },
             _ => Credentials::from_env().ok_or_else(|| invalid("no access key was given, here or in AWS_ACCESS_KEY_ID".into()))?,
         };
-        Ok(Self { bucket, credentials })
+        let cdn = config.cdn.as_ref().map(Cdn::new).transpose()?;
+        Ok(Self { bucket, credentials, cdn })
     }
 
     pub fn put(&self, key: &str, bytes: &[u8], mime: &str) -> Result<()> {
@@ -156,12 +212,30 @@ impl S3Store {
     }
 
     pub fn link(&self, key: &str, mime: &str, for_at_least: Duration) -> String {
+        if let Some(cdn) = &self.cdn {
+            return cdn.link(key, unix_now() + for_at_least.as_secs());
+        }
         let mut action = self.bucket.get_object(Some(&self.credentials), key);
         action.query_mut().insert("response-content-type", mime.to_string());
         action.sign(for_at_least.min(MAX_LINK_LIFETIME)).to_string()
     }
 
+    /// Links to everything in a folder, cheaply where that's possible.
+    pub fn folder_links(&self, folder: &str, mime: &str, for_at_least: Duration) -> Box<dyn Fn(&str) -> String + '_> {
+        if let Some(cdn) = &self.cdn {
+            let query = cdn.folder_query(folder, unix_now() + for_at_least.as_secs());
+            let base = format!("{}/{}", cdn.url, folder.trim_end_matches('/'));
+            return Box::new(move |name| format!("{base}/{name}?{query}"));
+        }
+        let (folder, mime) = (folder.trim_end_matches('/').to_string(), mime.to_string());
+        Box::new(move |name| self.link(&format!("{folder}/{name}"), &mime, for_at_least))
+    }
+
     pub fn head_link(&self, key: &str, mime: &str, for_at_least: Duration) -> String {
+        // A CloudFront link is good for HEAD too.
+        if let Some(cdn) = &self.cdn {
+            return cdn.link(key, unix_now() + for_at_least.as_secs());
+        }
         let mut action = self.bucket.head_object(Some(&self.credentials), key);
         action.query_mut().insert("response-content-type", mime.to_string());
         action.sign(for_at_least.min(MAX_LINK_LIFETIME)).to_string()
@@ -215,5 +289,77 @@ impl S3Store {
         let url = self.bucket.abort_multipart_upload(Some(&self.credentials), key, id).sign(REQUEST_LIFETIME);
         checked(client().delete(url).send().map_err(http)?)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsa::{pkcs1v15::{Signature, VerifyingKey}, pkcs8::EncodePrivateKey as _, signature::Verifier as _};
+
+    /// Base64 as CloudFront has it, back to bytes.
+    fn decoded(text: &str) -> Vec<u8> {
+        STANDARD.decode(text.replace('-', "+").replace('_', "=").replace('~', "/")).unwrap()
+    }
+
+    fn query<'a>(link: &'a str, name: &str) -> &'a str {
+        let query = link.split_once('?').unwrap().1;
+        query.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}=")[..])).unwrap_or_else(|| panic!("no {name} in {link}"))
+    }
+
+    fn store(key: &RsaPrivateKey) -> S3Store {
+        let cdn = CdnConfig {
+            url: "https://cdn.example/".into(),
+            key_id: "KEY123".into(),
+            private_key: key.to_pkcs8_pem(Default::default()).unwrap().to_string(),
+        };
+        S3Store::new(&S3Config {
+            bucket: "b".into(),
+            region: "us-east-1".into(),
+            endpoint: None,
+            access_key: Some("a".into()),
+            secret_key: Some("s".into()),
+            session_token: None,
+            cdn: Some(cdn),
+            path_style: None,
+        })
+        .unwrap()
+    }
+
+    fn checks_out(key: &RsaPrivateKey, signed: &str, signature: &str) -> bool {
+        let verifier = VerifyingKey::<Sha1>::new(key.to_public_key());
+        let signature = Signature::try_from(decoded(signature).as_slice()).unwrap();
+        verifier.verify(signed.as_bytes(), &signature).is_ok()
+    }
+
+    #[test]
+    fn links_are_signed_as_cloudfront_wants() {
+        let key = RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+        let store = store(&key);
+        let link = store.link("videos/a.mp4", "video/mp4", Duration::from_secs(100));
+        assert!(link.starts_with("https://cdn.example/videos/a.mp4?Expires="), "{link}");
+        assert_eq!(query(&link, "Key-Pair-Id"), "KEY123");
+        let expires = query(&link, "Expires");
+        assert!(expires.parse::<u64>().unwrap() >= unix_now() + 99);
+        // Exactly this, with no spaces: CloudFront rebuilds it from the link to check the signature.
+        let policy = format!(r#"{{"Statement":[{{"Resource":"https://cdn.example/videos/a.mp4","Condition":{{"DateLessThan":{{"AWS:EpochTime":{expires}}}}}}}]}}"#);
+        assert!(checks_out(&key, &policy, query(&link, "Signature")));
+        assert!(!checks_out(&key, &policy.replace("a.mp4", "b.mp4"), query(&link, "Signature")));
+        assert_eq!(store.head_link("videos/a.mp4", "video/mp4", Duration::from_secs(100)).split_once('?').unwrap().0, link.split_once('?').unwrap().0);
+    }
+
+    #[test]
+    fn a_folder_is_signed_once_and_covers_only_itself() {
+        let key = RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+        let store = store(&key);
+        let links = store.folder_links("cache/hls/a/", "video/mp2t", Duration::from_secs(100));
+        let (first, second) = (links("720/0.ts"), links("720/1.ts"));
+        assert!(first.starts_with("https://cdn.example/cache/hls/a/720/0.ts?Policy="), "{first}");
+        assert_eq!(first.split_once('?').unwrap().1, second.split_once('?').unwrap().1);
+
+        let policy = String::from_utf8(decoded(query(&first, "Policy"))).unwrap();
+        assert!(policy.contains(r#""Resource":"https://cdn.example/cache/hls/a/*""#), "{policy}");
+        assert!(!policy.contains(' '), "{policy}");
+        assert!(checks_out(&key, &policy, query(&first, "Signature")));
     }
 }
