@@ -68,6 +68,13 @@ pub struct PartTarget {
     pub size: u64,
 }
 
+/// Removes an upload's rows, once it's finished or given up on.
+fn forget(host: &Host, id: &str) -> Result<()> {
+    host.db.execute("DELETE FROM upload_parts WHERE upload = ?1", [id])?;
+    host.db.execute("DELETE FROM uploads WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 fn file_for(host: &Host, id: &str) -> PathBuf {
     host.data_dir().join(STAGING_DIR).join(format!("{id}.{FILE_EXTENSION}"))
 }
@@ -188,14 +195,21 @@ pub fn complete(host: &Host, id: &str, parts: &[UploadedPart]) -> Result<video::
     let mut head = [0; video::SNIFF_LEN];
     let read = fs::File::open(&path)?.read(&mut head)?;
     let info = video::store_finished_file(host, id, &session.feed, &path, &head[..read], meta, session.size)?;
-    host.db.execute("DELETE FROM uploads WHERE id = ?1", [id])?;
+    forget(host, id)?;
     Ok(info)
+}
+
+/// Removes the rows of a feed's unfinished uploads, before the feed goes. Their files follow in the
+/// next [`sweep`].
+pub(super) fn forget_for_feed(host: &Host, feed: &str) -> Result<()> {
+    let ids: Vec<String> = host.db.prepare("SELECT id FROM uploads WHERE feed = ?1")?.query_map([feed], |row| row.get(0))?.collect::<sql::Result<_>>()?;
+    ids.iter().try_for_each(|id| forget(host, id))
 }
 
 /// Gives up on an upload, discarding what it received.
 pub fn abort(host: &Host, id: &str) -> Result<()> {
     require(host, id)?;
-    host.db.execute("DELETE FROM uploads WHERE id = ?1", [id])?;
+    forget(host, id)?;
     let _ = fs::remove_file(file_for(host, id));
     Ok(())
 }
@@ -203,7 +217,11 @@ pub fn abort(host: &Host, id: &str) -> Result<()> {
 /// Removes uploads past their expiry, and any file no upload claims any more, as when its feed was
 /// deleted. Returns how many files went.
 pub fn sweep(host: &Host) -> Result<u64> {
-    host.db.execute("DELETE FROM uploads WHERE expires_at <= ?1", [unix_now()])?;
+    let expired: Vec<String> =
+        host.db.prepare("SELECT id FROM uploads WHERE expires_at <= ?1")?.query_map([unix_now()], |row| row.get(0))?.collect::<sql::Result<_>>()?;
+    for id in expired {
+        forget(host, &id)?;
+    }
     let Ok(entries) = fs::read_dir(host.data_dir().join(STAGING_DIR)) else { return Ok(0) };
     let mut removed = 0;
     for path in entries.flatten().map(|entry| entry.path()) {

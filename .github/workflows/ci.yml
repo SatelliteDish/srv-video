@@ -35,6 +35,33 @@ jobs:
       - name: Conformance, inside an Actix Web app
         run: target/debug/srv-conformance --daemon --daemon-bin target/debug/examples/actix_mounted --under /video
 
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Core tests on Postgres
+        run: |
+          createdb coretest
+          SRV_TEST_DATABASE_URL="postgres://postgres@127.0.0.1/coretest?sslmode=disable" cargo test -p srv-core --features postgres --lib host:: --locked -- --test-threads=8
+      - name: Conformance on Postgres
+        run: |
+          cargo build -p srv-daemon -p srv-conformance --locked
+          createdb conformance
+          SRV_DATABASE_URL="postgres://postgres@127.0.0.1/conformance?sslmode=disable" target/debug/srv-conformance --daemon
+
   host:
     strategy:
       fail-fast: false

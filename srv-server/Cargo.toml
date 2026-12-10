@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["postgres"]
+# Hosts keeping their database in Postgres, or something that speaks like it.
+postgres = ["srv-core/postgres"]
+
 [dependencies]
 srv-core = { workspace = true, features = ["host"] }
 

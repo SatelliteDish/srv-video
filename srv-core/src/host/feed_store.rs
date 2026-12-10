@@ -248,10 +248,17 @@ pub fn remove(host: &Host, slug: &str) -> Result<()> {
     let mut files = video::files_in_feed(host, slug)?;
     let caches = video::caches_in_feed(host, slug)?;
     files.extend(image_file(host, slug)?.map(|f| f.path));
+    // The feed goes last, so if this stops partway the rest can still be removed by trying again.
+    for video in super::video::list(host, slug)? {
+        super::social::remove_for_video(host, &video.id)?;
+        host.db.execute("DELETE FROM videos WHERE id = ?1", [&video.id])?;
+    }
+    super::access::remove_for_feed(host, slug)?;
+    super::upload::forget_for_feed(host, slug)?;
     if host.db.execute("DELETE FROM feeds WHERE slug = ?1", [slug])? == 0 {
         return Err(Error::NotFound(format!("feed \"{slug}\"")));
     }
-    // Rows are gone (ON DELETE CASCADE), so a file that fails to delete is only wasted space.
+    // The rows are gone, so a file that fails to delete is only wasted space.
     for file in files {
         let _ = fs::remove_file(file);
     }

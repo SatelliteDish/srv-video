@@ -37,6 +37,10 @@ pub struct HostConfig {
     pub daemon_bin: Option<PathBuf>,
     /// Largest video file accepted, in bytes.
     pub max_upload_bytes: u64,
+    /// Where to keep the database, as a `postgres://` URL, for a host using Postgres or something
+    /// that speaks like it. Without one, it's a SQLite file in the data dir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_url: Option<String>,
     pub transcode: TranscodeConfig,
 }
 
@@ -72,6 +76,7 @@ impl Default for HostConfig {
             admins: Vec::new(),
             daemon_bin: None,
             max_upload_bytes: 10 * 1024 * 1024 * 1024,
+            database_url: None,
             transcode: TranscodeConfig::default(),
         }
     }

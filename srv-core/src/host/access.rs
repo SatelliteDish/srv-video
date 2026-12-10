@@ -16,7 +16,10 @@
 //! with other tools (a membership platform's export, say): see [`parse_entries`].
 use super::sql::{self, Optional as _, params};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use super::{Host, feed_store::{self, FeedInfo}, video};
 use crate::{Error, Result};
@@ -169,14 +172,50 @@ pub fn replace(host: &Host, slug: &str, kind: ListKind, entries: Vec<AccessEntry
     feed_store::require(host, slug)?;
     let cleaned = entries.into_iter().map(clean).collect::<Result<Vec<_>>>()?;
     let (entries, _) = merge(&[], cleaned);
-    host.db.transaction(|tx| {
-        tx.execute("DELETE FROM feed_access WHERE feed = ?1 AND kind = ?2", [slug, kind.as_str()])?;
-        let mut insert = tx.prepare("INSERT INTO feed_access (feed, kind, fingerprint, note) VALUES (?1, ?2, ?3, ?4)")?;
-        for e in &entries {
-            insert.execute(params![slug, kind.as_str(), e.fingerprint, e.note])?;
-        }
-        Ok(())
-    })
+    let current = list(host, slug, kind)?;
+    let wanted: HashMap<&str, &str> = entries.iter().map(|e| (e.fingerprint.as_str(), e.note.as_str())).collect();
+    let changed: Vec<&AccessEntry> = {
+        let existing: HashMap<&str, &str> = current.iter().map(|e| (e.fingerprint.as_str(), e.note.as_str())).collect();
+        entries.iter().filter(|e| existing.get(e.fingerprint.as_str()) != Some(&e.note.as_str())).collect()
+    };
+    let gone: Vec<&str> = current.iter().map(|e| e.fingerprint.as_str()).filter(|f| !wanted.contains_key(f)).collect();
+
+    // Only what's different, a batch at a time, as a list can be more than one transaction can
+    // change on some databases. New entries first, and it all works if it's run again after failing.
+    for batch in changed.chunks(sql::BATCH_ROWS / 4) {
+        let places: Vec<String> = (0..batch.len()).map(|i| format!("(?1, ?2, ?{}, ?{})", i * 2 + 3, i * 2 + 4)).collect();
+        let mut values = params![slug, kind.as_str()];
+        values.extend(batch.iter().flat_map(|e| params![e.fingerprint, e.note]));
+        host.db.execute(
+            &format!(
+                "INSERT INTO feed_access (feed, kind, fingerprint, note) VALUES {}
+                 ON CONFLICT (feed, kind, fingerprint) DO UPDATE SET note = excluded.note",
+                places.join(", ")
+            ),
+            values,
+        )?;
+    }
+    for batch in gone.chunks(sql::BATCH_ROWS / 4) {
+        let places: Vec<String> = (0..batch.len()).map(|i| format!("?{}", i + 3)).collect();
+        let mut values = params![slug, kind.as_str()];
+        values.extend(batch.iter().flat_map(|f| params![f]));
+        host.db.execute(&format!("DELETE FROM feed_access WHERE feed = ?1 AND kind = ?2 AND fingerprint IN ({})", places.join(", ")), values)?;
+    }
+    Ok(())
+}
+
+/// Removes a feed's lists, before the feed goes.
+pub(super) fn remove_for_feed(host: &Host, feed: &str) -> Result<()> {
+    sql::repeat_until_done(
+        &host.db,
+        &format!(
+            "DELETE FROM feed_access WHERE (feed, kind, fingerprint) IN
+             (SELECT feed, kind, fingerprint FROM feed_access WHERE feed = ?1 LIMIT {})",
+            sql::BATCH_ROWS
+        ),
+        params![feed],
+    )?;
+    Ok(())
 }
 
 /// Adds or updates one entry.
@@ -185,7 +224,7 @@ pub fn add(host: &Host, slug: &str, kind: ListKind, entry: AccessEntry) -> Resul
     let e = clean(entry)?;
     host.db.execute(
         "INSERT INTO feed_access (feed, kind, fingerprint, note) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT DO UPDATE SET note = excluded.note",
+         ON CONFLICT (feed, kind, fingerprint) DO UPDATE SET note = excluded.note",
         params![slug, kind.as_str(), e.fingerprint, e.note],
     )?;
     Ok(())
@@ -502,5 +541,28 @@ mod tests {
         assert_eq!(Format::from_path(Path::new("list.CSV")).unwrap(), Format::Csv);
         assert_eq!(Format::from_path(Path::new("a/b.json")).unwrap(), Format::Json);
         assert!(Format::from_path(Path::new("list.txt")).is_err());
+    }
+
+    #[test]
+    fn long_lists_only_change_what_changed() {
+        let (host, _dir, _) = feed_host();
+        let fingerprint = |i: usize| format!("{i:064x}");
+        let list_of = |range: std::ops::Range<usize>, note: &str| -> Vec<AccessEntry> {
+            range.map(|i| AccessEntry { fingerprint: fingerprint(i), note: note.into() }).collect()
+        };
+        replace(&host, "cats", ListKind::Allow, list_of(0..5000, "first")).unwrap();
+        assert_eq!(list(&host, "cats", ListKind::Allow).unwrap().len(), 5000);
+
+        let mut next = list_of(2000..7000, "first");
+        next[0].note = "changed".into();
+        replace(&host, "cats", ListKind::Allow, next).unwrap();
+        let found = list(&host, "cats", ListKind::Allow).unwrap();
+        assert_eq!(found.len(), 5000);
+        assert!(!found.iter().any(|e| e.fingerprint == fingerprint(0)));
+        assert!(found.iter().any(|e| e.fingerprint == fingerprint(6999)));
+        assert_eq!(found.iter().find(|e| e.fingerprint == fingerprint(2000)).unwrap().note, "changed");
+
+        replace(&host, "cats", ListKind::Allow, Vec::new()).unwrap();
+        assert!(list(&host, "cats", ListKind::Allow).unwrap().is_empty());
     }
 }

@@ -444,7 +444,7 @@ pub fn page(host: &Host, feed: &str, limit: usize, after: Option<&str>) -> Resul
         })
         .transpose()?;
     let sql = format!(
-        "{SELECT} WHERE feed = ?1 AND (?2 IS NULL OR created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4"
+        "{SELECT} WHERE feed = ?1 AND (CAST(?2 AS BIGINT) IS NULL OR created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4"
     );
     let mut statement = host.db.prepare(&sql)?;
     let (created_at, id) = after.map_or((None, None), |(created_at, id)| (Some(created_at), Some(id)));
@@ -511,6 +511,7 @@ pub fn set_thumbnail(host: &Host, id: &str, bytes: &[u8]) -> Result<VideoInfo> {
 
 pub fn remove(host: &Host, id: &str) -> Result<()> {
     let files = stored_files(host, "WHERE id = ?1", id)?;
+    super::social::remove_for_video(host, id)?;
     if host.db.execute("DELETE FROM videos WHERE id = ?1", [id])? == 0 {
         return Err(Error::NotFound(format!("video \"{id}\"")));
     }
@@ -931,6 +932,47 @@ mod tests {
         assert!(up.commit(&host, meta("V"), Some(PNG)).is_err());
 
         assert_eq!(files(&host), Vec::<String>::new());
+    }
+
+    /// Aurora DSQL refuses a transaction changing over 3,000 rows, so nothing here can need one.
+    /// Each statement stands alone, so this checks none of them reach that many.
+    #[test]
+    fn removing_a_feed_stays_within_transaction_limits() {
+        let (host, _dir) = host_with_feeds(&["cats"]);
+        let mut staged = StagedUpload::new(&host, "cats").unwrap();
+        staged.write(&mp4(100)).unwrap();
+        let video = staged.commit(&host, meta("Popular"), None).unwrap();
+        let mut places = Vec::new();
+        for i in 0..7000 {
+            places.push(format!("('r{i}', '{id}', 'rater', NULL, 1, 'a', 'k', 's{i}')", id = video.id));
+        }
+        let many = |table: &str, rows: &[String]| {
+            for chunk in rows.chunks(500) {
+                host.db.execute(&format!("INSERT INTO {table} VALUES {}", chunk.join(", ")), params![]).unwrap();
+            }
+        };
+        host.db
+            .execute("INSERT INTO commenters (fingerprint, public_key, name, name_at) VALUES ('author', 'k', 'n', 1)", params![])
+            .unwrap();
+        let comments: Vec<String> = (0..3500)
+            .map(|i| format!("('c{i}', '{id}', 'author', 'n', 'b', 'a', 1, 's{i}')", id = video.id))
+            .collect();
+        for chunk in comments.chunks(500) {
+            host.db
+                .execute(&format!("INSERT INTO comments (id, video, author, signed_name, body, audience, created_at, signature) VALUES {}", chunk.join(", ")), params![])
+                .unwrap();
+        }
+        let ratings: Vec<String> = (0..3500).map(|i| format!("('{id}', 'r{i}', 1, 1, 'a', 'k', 's')", id = video.id)).collect();
+        many("ratings", &ratings);
+        let comment_ratings: Vec<String> = (0..3500).map(|i| format!("('c{i}', 'r{i}', 1, 1, 'a', 'k', 's')")).collect();
+        many("comment_ratings", &comment_ratings);
+
+        feed_store::remove(&host, "cats").unwrap();
+        for table in ["comments", "ratings", "comment_ratings", "videos", "feeds"] {
+            let left: i64 = host.db.query_row(&format!("SELECT COUNT(*) FROM {table}"), params![], |r| r.get(0)).unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
+        assert!(super::sql::BATCH_ROWS < 3000);
     }
 
     #[test]
