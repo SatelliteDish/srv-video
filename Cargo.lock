@@ -5687,25 +5687,12 @@ dependencies = [
 name = "srv-daemon"
 version = "0.1.0"
 dependencies = [
- "actix-http",
  "actix-web",
- "base64",
- "chrono",
- "futures",
- "jsonwebtoken",
- "rand 0.8.6",
- "rsa",
- "serde",
- "serde_json",
- "sha2",
  "slog",
  "slog-async",
  "slog-term",
  "srv-core",
- "tap",
- "tempfile",
- "tokio",
- "tokio-util",
+ "srv-server",
 ]
 
 [[package]]
@@ -5733,6 +5720,29 @@ dependencies = [
  "srv-cli",
  "srv-core",
  "tokio",
+]
+
+[[package]]
+name = "srv-server"
+version = "0.1.0"
+dependencies = [
+ "actix-http",
+ "actix-web",
+ "base64",
+ "chrono",
+ "futures",
+ "jsonwebtoken",
+ "rand 0.8.6",
+ "rsa",
+ "serde",
+ "serde_json",
+ "sha2",
+ "slog",
+ "srv-core",
+ "tap",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
