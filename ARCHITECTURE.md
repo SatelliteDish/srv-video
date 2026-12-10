@@ -80,8 +80,6 @@ Directories come from `srv-core/src/dirs.rs`, one set per role. On Linux:
 ## Known gaps
 
 - Transport is plain HTTP, with no certificate support yet.
-- ffmpeg decodes untrusted files with no timeout, memory limit or sandbox, restricted only to reading local files. This should be solved before launch.
-- `srv-daemon/src/config.rs` is dead code: it isn't declared as a module.
-- `srv-host` works on one machine's data, so only the GUI can manage a remote host.
+- ffmpeg decodes untrusted files with time and memory limits, restricted to reading local files, but it isn't sandboxed beyond that unless run in a container, as on AWS and in the Docker image. Memory limits aren't enforced on macOS or Windows.
 - The GUI's Settings page doesn't expose `transcode.*`, unlike `srv-host config`.
 - See also [[Transcoding#Known limits]].

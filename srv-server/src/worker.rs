@@ -39,16 +39,33 @@ impl Drop for RemoveOnDrop {
     }
 }
 
-/// Runs ffmpeg to completion, stopping it if this future is dropped.
-pub async fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>) -> Result<(), String> {
-    let output = Command::new(ffmpeg)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .output()
+/// What one run of ffmpeg is allowed.
+#[derive(Debug, Clone, Copy)]
+pub struct FfmpegLimits {
+    pub time: Duration,
+    pub memory_mib: u64,
+}
+
+/// Runs ffmpeg to completion, stopping it if this future is dropped or it goes past `limits`.
+pub async fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>, limits: FfmpegLimits) -> Result<(), String> {
+    let mut command = Command::new(ffmpeg);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        let bytes = limits.memory_mib.saturating_mul(1024 * 1024);
+        // SAFETY: only makes a system call, which is all that's safe between fork and exec. Not every
+        // system can enforce this, which isn't a reason not to convert a video.
+        unsafe {
+            command.pre_exec(move || {
+                let limit = libc::rlimit { rlim_cur: bytes as libc::rlim_t, rlim_max: bytes as libc::rlim_t };
+                libc::setrlimit(libc::RLIMIT_AS, &limit);
+                Ok(())
+            });
+        }
+    }
+    let output = tokio::time::timeout(limits.time, command.output())
         .await
+        .map_err(|_| format!("ffmpeg was stopped after {}s, the most it's allowed", limits.time.as_secs()))?
         .map_err(|e| format!("could not run {}: {e}", ffmpeg.display()))?;
     if output.status.success() {
         return Ok(());
@@ -182,4 +199,40 @@ async fn convert(state: &Engine, job: &ConversionJob) -> Result<MasterPlan, Stri
     let done = job.clone();
     with_host(state, move |host| video::finish_job(host, &done, &result)).await.map_err(|e| e.to_string())?;
     Ok(plan)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn limits(secs: u64) -> FfmpegLimits {
+        FfmpegLimits { time: Duration::from_secs(secs), memory_mib: 1024 }
+    }
+
+    fn shell(script: &str) -> Vec<OsString> {
+        vec!["-c".into(), script.into()]
+    }
+
+    #[tokio::test]
+    async fn runaway_runs_get_stopped() {
+        let started = std::time::Instant::now();
+        let result = run_ffmpeg(Path::new("/bin/sh"), shell("sleep 30"), limits(1)).await;
+        assert!(result.unwrap_err().contains("stopped after 1s"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn memory_is_limited() {
+        let result = run_ffmpeg(Path::new("/bin/sh"), shell("ulimit -v"), limits(5)).await;
+        assert!(result.is_ok(), "{result:?}");
+        let script = "[ \"$(ulimit -v)\" = 1048576 ] || { echo the limit is $(ulimit -v) >&2; exit 1; }";
+        let result = run_ffmpeg(Path::new("/bin/sh"), shell(script), limits(5)).await;
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn failures_say_why() {
+        let result = run_ffmpeg(Path::new("/bin/sh"), shell("echo nope >&2; exit 3"), limits(5)).await;
+        assert!(result.unwrap_err().contains("nope"));
+    }
 }

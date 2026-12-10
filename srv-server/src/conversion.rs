@@ -6,10 +6,13 @@ use srv_core::host::{
     config::TranscodeConfig,
     transcode::{self, MasterPlan, MediaInfo},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::task::spawn_blocking;
 
-use crate::worker::{RemoveOnDrop, run_ffmpeg};
+use crate::worker::{FfmpegLimits, RemoveOnDrop, run_ffmpeg};
 
 async fn probed(config: &TranscodeConfig, path: &Path) -> Result<MediaInfo, String> {
     let (config, path) = (config.clone(), path.to_path_buf());
@@ -21,7 +24,8 @@ async fn probed(config: &TranscodeConfig, path: &Path) -> Result<MediaInfo, Stri
 pub async fn convert_master(config: &TranscodeConfig, input: &Path, output: &Path) -> Result<(MasterPlan, MediaInfo), String> {
     let source = probed(config, input).await?;
     let plan = transcode::plan_master(&source);
-    run_ffmpeg(&config.ffmpeg(), transcode::master_args(plan, input, output)).await?;
+    let limits = FfmpegLimits { time: Duration::from_secs(config.max_conversion_secs), memory_mib: config.max_ffmpeg_memory_mib };
+    run_ffmpeg(&config.ffmpeg(), transcode::master_args(plan, input, output), limits).await?;
     // Inspected again, as the result is what's served.
     Ok((plan, probed(config, output).await?))
 }
@@ -39,13 +43,14 @@ pub async fn make_all_segments(
     let dimensions = (info.width, info.height);
     let count = transcode::segment_count(info.duration_ms);
     let segments: Vec<(u64, u64)> = transcode::ladder(dimensions).into_iter().flat_map(|rung| (0..count).map(move |n| (rung, n))).collect();
+    let limits = FfmpegLimits { time: Duration::from_secs(config.max_segment_secs), memory_mib: config.max_ffmpeg_memory_mib };
     let ffmpeg = config.ffmpeg();
     let keep = &keep;
     let ffmpeg = &ffmpeg;
     let results: Vec<Result<(), String>> = stream::iter(segments)
         .map(|(rung, n)| async move {
             let partial = RemoveOnDrop(scratch.join(format!("{id}.{rung}.{n}.ts")));
-            run_ffmpeg(ffmpeg, transcode::segment_args(master, dimensions, rung, n, count, &partial.0)).await?;
+            run_ffmpeg(ffmpeg, transcode::segment_args(master, dimensions, rung, n, count, &partial.0), limits).await?;
             keep(transcode::segment_key(id, rung, n), partial.0.clone()).await
         })
         .buffer_unordered(config.max_concurrent_segments.max(1))

@@ -14,6 +14,9 @@ postgres = ["srv-core/postgres"]
 # Hosts keeping their video in S3, or something that speaks like it.
 s3 = ["srv-core/s3"]
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dependencies]
 srv-core = { workspace = true, features = ["host"] }
 

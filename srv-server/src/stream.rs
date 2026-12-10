@@ -41,7 +41,7 @@ use crate::{
     api::Viewer,
     error::HttpError,
     with_host,
-    worker::{RemoveOnDrop, run_ffmpeg},
+    worker::{FfmpegLimits, RemoveOnDrop, run_ffmpeg},
 };
 
 /// The least a link to a file in object storage lasts for.
@@ -164,13 +164,18 @@ pub async fn hls_segment(
         Err(place) => return deliver(place, transcode::SEGMENT_MIME.into(), &headers).await,
     };
 
-    if let Err(e) = state.segments.ensure(&state.config.transcode.ffmpeg(), &output, ffmpeg_args).await {
+    if let Err(e) = state.segments.ensure(&state.config.transcode.ffmpeg(), &output, ffmpeg_args, segment_limits(&state)).await {
         if !matches!(e, SegmentError::Busy) {
             error!("Could not encode {route}: {e}");
         }
         return Ok(e.into_response());
     }
     serve(output, transcode::SEGMENT_MIME.into(), &headers).await
+}
+
+fn segment_limits(state: &Engine) -> FfmpegLimits {
+    let config = &state.config.transcode;
+    FfmpegLimits { time: Duration::from_secs(config.max_segment_secs), memory_mib: config.max_ffmpeg_memory_mib }
 }
 
 /// Where a segment is written until it's complete.
@@ -244,7 +249,7 @@ impl SegmentEncoder {
     /// Makes sure the segment at `output` exists, running ffmpeg with `args` if it doesn't.
     /// `args` write to its [`partial_path`], so a cached segment is always complete. Dropping
     /// this future, as happens when a viewer goes away, stops the encode.
-    async fn ensure(&self, ffmpeg: &Path, output: &Path, args: Vec<OsString>) -> Result<(), SegmentError> {
+    async fn ensure(&self, ffmpeg: &Path, output: &Path, args: Vec<OsString>, limits: FfmpegLimits) -> Result<(), SegmentError> {
         let exists = || async { fs::try_exists(output).await.unwrap_or(false) };
         if exists().await {
             return Ok(());
@@ -264,7 +269,7 @@ impl SegmentEncoder {
         let dir = output.parent().expect("segments are in a directory");
         fs::create_dir_all(dir).await.map_err(|e| failed(e.to_string()))?;
         let partial = RemoveOnDrop(partial_path(output));
-        run_ffmpeg(ffmpeg, args).await.map_err(failed)?;
+        run_ffmpeg(ffmpeg, args, limits).await.map_err(failed)?;
         fs::rename(&partial.0, output).await.map_err(|e| failed(e.to_string()))?;
         Ok(())
     }
@@ -422,7 +427,7 @@ mod encoder_tests {
 
     /// "ffmpeg" here is a shell, so tests can say what an encode does.
     async fn encode(encoder: &SegmentEncoder, output: &Path, script: String) -> Result<(), SegmentError> {
-        encoder.ensure(Path::new("/bin/sh"), output, vec!["-c".into(), script.into()]).await
+        encoder.ensure(Path::new("/bin/sh"), output, vec!["-c".into(), script.into()], FfmpegLimits { time: Duration::from_secs(60), memory_mib: 1024 }).await
     }
 
     fn write_partial(output: &Path) -> String {

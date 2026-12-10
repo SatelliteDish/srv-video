@@ -68,6 +68,16 @@ pub struct TranscodeConfig {
     /// Conversions happen somewhere else, so new videos wait for that even without ffmpeg here.
     #[serde(default)]
     pub elsewhere: bool,
+    /// How long converting one video can take before it's given up on, in seconds.
+    #[serde(default = "default_conversion_secs")]
+    pub max_conversion_secs: u64,
+    /// How long encoding one segment can take before it's given up on, in seconds.
+    #[serde(default = "default_segment_secs")]
+    pub max_segment_secs: u64,
+    /// How much memory one run of ffmpeg can use, in MiB, on systems that can enforce it. ffmpeg
+    /// reads files anyone with an upload could have made, so this limits what one of those can do.
+    #[serde(default = "default_ffmpeg_memory_mib")]
+    pub max_ffmpeg_memory_mib: u64,
 }
 
 /// Object storage for a host. Videos go straight to and from it, rather than through the host.
@@ -132,6 +142,18 @@ impl Default for HostConfig {
     }
 }
 
+fn default_conversion_secs() -> u64 {
+    24 * 60 * 60
+}
+
+fn default_segment_secs() -> u64 {
+    5 * 60
+}
+
+fn default_ffmpeg_memory_mib() -> u64 {
+    8 * 1024
+}
+
 impl Default for TranscodeConfig {
     fn default() -> Self {
         Self {
@@ -141,6 +163,9 @@ impl Default for TranscodeConfig {
             max_concurrent_segments: 2,
             cache_max_bytes: 20 * 1024 * 1024 * 1024,
             elsewhere: false,
+            max_conversion_secs: default_conversion_secs(),
+            max_segment_secs: default_segment_secs(),
+            max_ffmpeg_memory_mib: default_ffmpeg_memory_mib(),
         }
     }
 }
