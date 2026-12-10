@@ -101,6 +101,136 @@ pub async fn thumbnails_can_be_set_later(ctx: Arc<Ctx>) -> Result<()> {
     Ok(())
 }
 
+/// Bytes long enough to take three parts, that hosts accept without looking closer.
+fn three_parts(part_size: u64) -> Vec<u8> {
+    let mut video = fake_mp4();
+    video.resize(part_size as usize * 2 + 1000, 9);
+    for (i, byte) in video.iter_mut().enumerate().skip(32) {
+        *byte = (i % 251) as u8; // so a part in the wrong place shows
+    }
+    video
+}
+
+pub async fn interrupted_uploads_carry_on(ctx: Arc<Ctx>) -> Result<()> {
+    let token = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&token, ctx.admin()).await?;
+    // Sized from a first session, as it's the host that decides how to divide a file.
+    let probe = ctx.start_upload(&token, &slug, 1).await?;
+    let part_size = probe["part_size"].as_u64().context("no part size")?;
+    ctx.delete(&format!("/api/v1/uploads/{}", probe["id"].as_str().context("no id")?)).token(&token).send().await?.expect(StatusCode::NO_CONTENT)?;
+
+    let video = three_parts(part_size);
+    let session = ctx.start_upload(&token, &slug, video.len()).await?;
+    let id = session["id"].as_str().context("no id")?;
+    check_eq!(session["part_count"], json!(3), "the number of parts");
+    check_eq!(session["size"], json!(video.len()), "the size");
+    let uri = format!("/api/v1/uploads/{id}");
+
+    // In any order, and then the connection's lost before the rest are sent.
+    let last = ctx.send_part(&token, &session, &video, 3).await?;
+    let first = ctx.send_part(&token, &session, &video, 1).await?;
+    let progress = ctx.get(&uri).token(&token).send().await?.ok()?.json()?;
+    check_eq!(progress["parts"], json!([{ "number": 1, "etag": first }, { "number": 3, "etag": last }]), "what arrived");
+
+    // Nothing shows until it's finished.
+    ensure!(ctx.feed(&slug, None).await?.videos.is_empty(), "an unfinished upload is in its feed");
+    let complete = format!("{uri}/complete");
+    let parts = |list: serde_json::Value| json!({ "parts": list });
+    let partial = parts(json!([{ "number": 1, "etag": first }, { "number": 3, "etag": last }]));
+    ctx.post(&complete).token(&token).json(&partial).send().await?.expect(StatusCode::BAD_REQUEST)?;
+
+    // Carrying on: a part that was sent again replaces what arrived before.
+    let middle = ctx.send_part(&token, &session, &video, 2).await?;
+    let first = ctx.send_part(&token, &session, &video, 1).await?;
+    let wrong = parts(json!([{ "number": 1, "etag": "\"not-this\"" }, { "number": 2, "etag": middle }, { "number": 3, "etag": last }]));
+    ctx.post(&complete).token(&token).json(&wrong).send().await?.expect(StatusCode::BAD_REQUEST)?;
+
+    let all = parts(json!([{ "number": 1, "etag": first }, { "number": 2, "etag": middle }, { "number": 3, "etag": last }]));
+    let info = ctx.post(&complete).token(&token).json(&all).send().await?.ok()?.json()?;
+    check_eq!(info["id"], json!(id), "the video's id");
+    check_eq!(info["size"], json!(video.len()), "the video's size");
+    // Finishing again is fine, as the answer can get lost on the way back.
+    check_eq!(ctx.post(&complete).token(&token).json(&all).send().await?.ok()?.json()?["id"], json!(id), "finishing twice");
+    ctx.listed(&token, &slug, id).await?;
+
+    if !ctx.host.transcoding {
+        let stream = &ctx.feed(&slug, None).await?.videos[0].src_set[0].url;
+        ensure!(ctx.get(stream).send().await?.ok()?.body == video, "the video came back different");
+    }
+    Ok(())
+}
+
+pub async fn uploads_in_parts_are_for_the_feeds_owner(ctx: Arc<Ctx>) -> Result<()> {
+    let bob = ctx.login(&account("Bob").await?).await?;
+    let admin = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&admin, ctx.admin()).await?;
+    let start = |token: String, slug: String| {
+        let body = json!({ "meta": serde_json::from_slice::<serde_json::Value>(&meta("Parts")).unwrap(), "size": 10 });
+        ctx.post(&format!("/api/v1/feeds/{slug}/uploads")).token(&token).json(&body).send()
+    };
+    start(bob.clone(), slug.clone()).await?.expect(StatusCode::FORBIDDEN)?;
+    start(admin.clone(), "no-such-feed".into()).await?.expect(StatusCode::NOT_FOUND)?;
+
+    let session = ctx.start_upload(&admin, &slug, 10).await?;
+    let id = session["id"].as_str().context("no id")?;
+    let uri = format!("/api/v1/uploads/{id}");
+    let numbers = json!({ "numbers": [1] });
+    let finish = json!({ "parts": [] });
+    ctx.get(&uri).send().await?.expect(StatusCode::UNAUTHORIZED)?;
+    ctx.get(&uri).token(&bob).send().await?.expect(StatusCode::FORBIDDEN)?;
+    ctx.post(&format!("{uri}/parts")).token(&bob).json(&numbers).send().await?.expect(StatusCode::FORBIDDEN)?;
+    ctx.post(&format!("{uri}/complete")).token(&bob).json(&finish).send().await?.expect(StatusCode::FORBIDDEN)?;
+    ctx.delete(&uri).token(&bob).send().await?.expect(StatusCode::FORBIDDEN)?;
+
+    // The part URL is what lets someone send a part, and it can be guessed from nothing else.
+    let url = ctx.part_url(&admin, &session, 1).await?;
+    let (path, _) = url.split_once('?').context("no key in the part URL")?;
+    let res = ctx.put(path).bytes(vec![1; 10]).send().await?;
+    ensure!(res.status.is_client_error(), "a part with no key got {}", res.status);
+    let res = ctx.put(&format!("{path}?key=wrong")).bytes(vec![1; 10]).send().await?;
+    ensure!(res.status.is_client_error(), "a part with the wrong key got {}", res.status);
+    check_eq!(ctx.get(&uri).token(&admin).send().await?.ok()?.json()?["parts"], json!([]), "what arrived");
+
+    ctx.delete(&uri).token(&admin).send().await?.expect(StatusCode::NO_CONTENT)?;
+    ctx.get(&uri).token(&admin).send().await?.expect(StatusCode::NOT_FOUND)?;
+    Ok(())
+}
+
+pub async fn bad_uploads_in_parts_are_refused(ctx: Arc<Ctx>) -> Result<()> {
+    let admin = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&admin, ctx.admin()).await?;
+    let good = serde_json::from_slice::<serde_json::Value>(&meta("Parts"))?;
+    let uri = format!("/api/v1/feeds/{slug}/uploads");
+
+    // Empty, far too big, or with no title.
+    ctx.post(&uri).token(&admin).json(&json!({ "meta": good, "size": 0 })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    ctx.post(&uri).token(&admin).json(&json!({ "meta": good, "size": u64::MAX / 2 })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    let mut untitled = good.clone();
+    untitled["title"] = "".into();
+    ctx.post(&uri).token(&admin).json(&json!({ "meta": untitled, "size": 10 })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+
+    let session = ctx.start_upload(&admin, &slug, 500).await?;
+    let id = session["id"].as_str().context("no id")?;
+    let parts = format!("/api/v1/uploads/{id}/parts");
+    // Parts it doesn't have.
+    for number in [0, 2] {
+        ctx.post(&parts).token(&admin).json(&json!({ "numbers": [number] })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    }
+    // The wrong size: a part is exactly what the session says, so a file can't change partway.
+    let url = ctx.part_url(&admin, &session, 1).await?;
+    ctx.put(&url).bytes(vec![1; 499]).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    ctx.put(&url).bytes(vec![1; 501]).refused(StatusCode::BAD_REQUEST).await?;
+    check_eq!(ctx.get(&format!("/api/v1/uploads/{id}")).token(&admin).send().await?.ok()?.json()?["parts"], json!([]), "what arrived");
+
+    // Not a video, however it's sent. A host doesn't lose the upload over it, so it can be fixed.
+    let etag = ctx.send_part(&admin, &session, &[b'x'; 500], 1).await?;
+    let finish = json!({ "parts": [{ "number": 1, "etag": etag }] });
+    ctx.post(&format!("/api/v1/uploads/{id}/complete")).token(&admin).json(&finish).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    check_eq!(ctx.get(&format!("/api/v1/feeds/{slug}/videos")).token(&admin).send().await?.ok()?.json()?, json!([]), "the videos");
+    ctx.delete(&format!("/api/v1/uploads/{id}")).token(&admin).send().await?.expect(StatusCode::NO_CONTENT)?;
+    Ok(())
+}
+
 /// Without transcoding, uploads are published as they are, at one resolution.
 pub async fn without_transcoding_uploads_publish_as_they_are(ctx: Arc<Ctx>) -> Result<()> {
     let admin = ctx.admin_token().await?;

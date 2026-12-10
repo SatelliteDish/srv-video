@@ -10,6 +10,7 @@ pub mod auth;
 pub mod feeds;
 pub mod server;
 pub mod social;
+pub mod uploads;
 pub mod videos;
 
 pub use auth::{AuthState, Authed, Viewer};
@@ -63,6 +64,15 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
             .route(web::get().to(videos::list))
             .route(web::post().to(videos::upload)),
     )
+    .service(web::resource(spec::uploads::FEED_UPLOADS).route(web::post().to(uploads::create)))
+    .service(
+        web::resource(spec::uploads::UPLOAD)
+            .route(web::get().to(uploads::get))
+            .route(web::delete().to(uploads::abort)),
+    )
+    .service(web::resource(spec::uploads::PARTS).route(web::post().to(uploads::part_urls)))
+    .service(web::resource("/api/v1/uploads/{id}/parts/{number}").route(web::put().to(uploads::put_part)))
+    .service(web::resource(spec::uploads::COMPLETE).route(web::post().to(uploads::complete)))
     .service(
         web::resource(spec::videos::VIDEO)
             .route(web::put().to(videos::update))

@@ -13,6 +13,7 @@ pub mod auth;
 pub mod feeds;
 pub mod server;
 pub mod social;
+pub mod uploads;
 pub mod videos;
 
 /// Body of every error response.

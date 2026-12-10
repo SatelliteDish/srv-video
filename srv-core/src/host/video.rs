@@ -128,7 +128,7 @@ struct Media {
 }
 
 /// Bytes needed to identify a file. Matroska's doctype sits within the first few dozen.
-const SNIFF_LEN: usize = 64;
+pub(super) const SNIFF_LEN: usize = 64;
 
 /// Identifies a video by its magic bytes. Extensions lie; headers don't.
 fn sniff_video(head: &[u8]) -> Option<Media> {
@@ -155,6 +155,51 @@ fn unsupported_video() -> Error {
 }
 
 // ---- Uploading ----
+
+/// Turns a finished file into a video, moving it out of `staging`. `head` is its first bytes, up to
+/// [`SNIFF_LEN`]. Files that aren't videos are refused here, as ffmpeg must never be pointed at
+/// anything else, and left where they are.
+pub(super) fn store_finished_file(
+    host: &Host,
+    id: &str,
+    feed: &str,
+    staging: &Path,
+    head: &[u8],
+    meta: VideoMetadata,
+    size: u64,
+) -> Result<VideoInfo> {
+    let media = sniff_video(head).ok_or_else(unsupported_video)?;
+    fs::File::open(staging)?.sync_all()?;
+    let config = &host.config.transcode;
+    let converting = config.enabled && transcode::available(config);
+
+    let rel = format!("{VIDEO_DIR}/{id}.{}", media.ext);
+    let path = host.data_dir().join(&rel);
+    fs::rename(staging, &path)?;
+    let info = VideoInfo {
+        id: id.to_string(),
+        feed: feed.to_string(),
+        meta,
+        mime: media.mime.to_string(),
+        size,
+        has_thumbnail: false,
+        created_at: unix_now(),
+        views: 0,
+        status: if converting { VideoStatus::Pending } else { VideoStatus::Ready },
+        status_error: None,
+        dimensions: None,
+        duration_ms: None,
+    };
+    let inserted = host.db.execute(
+        "INSERT INTO videos (id, feed, meta, file, mime, size, created_at, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![info.id, info.feed, serde_json::to_string(&info.meta)?, rel, info.mime, info.size, info.created_at, info.status.as_str()],
+    );
+    if let Err(e) = inserted {
+        let _ = fs::rename(&path, staging);
+        return Err(e.into());
+    }
+    Ok(info)
+}
 
 /// An upload in progress. See the module docs.
 pub struct StagedUpload {
@@ -384,7 +429,7 @@ pub fn list(host: &Host, feed: &str) -> Result<Vec<VideoInfo>> {
 }
 
 /// Checks what a creator sets on a video: a title, and related videos as srv links.
-fn validate_metadata(meta: &VideoMetadata) -> Result<()> {
+pub(super) fn validate_metadata(meta: &VideoMetadata) -> Result<()> {
     if meta.title.trim().is_empty() {
         return Err(Error::Invalid("a video needs a title".into()));
     }

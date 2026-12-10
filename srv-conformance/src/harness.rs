@@ -288,6 +288,30 @@ impl Ctx {
         Ok(info["id"].as_str().context("the upload gave no id")?.to_string())
     }
 
+    /// Starts an upload in parts of `size` bytes.
+    pub async fn start_upload(&self, token: &str, slug: &str, size: usize) -> Result<Value> {
+        let body = json!({ "meta": serde_json::from_slice::<Value>(&meta("Parts"))?, "size": size });
+        self.post(&format!("/api/v1/feeds/{slug}/uploads")).token(token).json(&body).send().await?.ok()?.json()
+    }
+
+    /// Sends one part of `video`, as an upload's session divides it, returning its etag. Finds
+    /// where to send it first, and sends no login, as it could be going to another service.
+    pub async fn send_part(&self, token: &str, session: &Value, video: &[u8], number: u64) -> Result<String> {
+        let url = self.part_url(token, session, number).await?;
+        let part_size = session["part_size"].as_u64().context("no part size")? as usize;
+        let start = (number as usize - 1) * part_size;
+        let bytes = video[start..(start + part_size).min(video.len())].to_vec();
+        let res = self.put(&url).bytes(bytes).send().await?.ok()?;
+        Ok(res.header("etag").context("a part's response has no ETag")?.to_string())
+    }
+
+    pub async fn part_url(&self, token: &str, session: &Value, number: u64) -> Result<String> {
+        let id = session["id"].as_str().context("no upload id")?;
+        let urls = self.post(&format!("/api/v1/uploads/{id}/parts")).token(token).json(&json!({ "numbers": [number] })).send().await?.ok()?.json()?;
+        check_eq!(urls["parts"][0]["number"], json!(number), "the number of the part asked for");
+        Ok(urls["parts"][0]["url"].as_str().context("no part URL")?.to_string())
+    }
+
     /// The video's entry in its feed's management list.
     pub async fn listed(&self, token: &str, slug: &str, id: &str) -> Result<Value> {
         let list = self.get(&format!("/api/v1/feeds/{slug}/videos")).token(token).send().await?.ok()?.json()?;
