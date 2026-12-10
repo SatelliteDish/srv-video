@@ -36,6 +36,9 @@ struct Args {
     /// Which program --daemon starts. Defaults to the srv-daemon built next to this one.
     #[arg(long, requires = "daemon")]
     daemon_bin: Option<PathBuf>,
+    /// Have --daemon speak HTTPS, using the certificate and key in SRV_SERVER__TLS__*.
+    #[arg(long, requires = "daemon")]
+    https: bool,
     /// The path --daemon's program has the host under, such as /video.
     #[arg(long, requires = "daemon", default_value = "")]
     under: String,
@@ -74,7 +77,7 @@ async fn main() -> Result<()> {
         }
         (None, _) if args.daemon => {
             let admin = account("Conformance").await?;
-            let daemon = daemon::Daemon::start(args.daemon_bin.as_deref(), &args.under, &admin, transcoding, &http).await?;
+            let daemon = daemon::Daemon::start(args.daemon_bin.as_deref(), &args.under, args.https, &admin, transcoding, &http).await?;
             (daemon.base.clone(), admin, Some(daemon))
         }
         _ => bail!("say what to test, with --daemon or --host and --admin-key"),

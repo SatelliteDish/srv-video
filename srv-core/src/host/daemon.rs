@@ -73,6 +73,10 @@ pub fn log_tail(config: &HostConfig, lines: usize) -> Result<Vec<String>> {
 
 /// The URL a client on this machine reaches a local daemon at.
 pub fn local_url(config: &HostConfig) -> String {
+    // With HTTPS, there's a port of its own for this, which only ever listens here.
+    if config.server.tls.is_some() {
+        return format!("http://127.0.0.1:{}", config.server.local_port);
+    }
     let host = match config.server.bind.as_str() {
         "" | "0.0.0.0" => "127.0.0.1",
         "::" | "[::]" => "[::1]",
@@ -275,5 +279,7 @@ mod tests {
         assert_eq!(local_url(&config), "http://127.0.0.1:8080");
         config.server.bind = "::".into();
         assert_eq!(local_url(&config), "http://[::1]:8080");
+        config.server.tls = Some(Default::default());
+        assert_eq!(local_url(&config), "http://127.0.0.1:8081");
     }
 }

@@ -76,6 +76,20 @@ pub fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
     Ok(())
 }
 
+/// Makes a folder only the current user can get into, including one that's already there, for when
+/// something else writes the keys in it.
+pub fn create_private_dir(path: &Path) -> Result<()> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(windows)]
+    restrict_to_this_user(path)?;
+    Ok(())
+}
+
 /// Removes everyone but the current user from a file, before anything's in it. Files otherwise
 /// inherit their folder's permissions, which is usually fine in a profile, but not to rely on for keys.
 #[cfg(windows)]
@@ -84,7 +98,8 @@ fn restrict_to_this_user(path: &Path) -> Result<()> {
     let status = std::process::Command::new("icacls")
         .arg(path)
         .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{user}:F"))
+        // For a folder, what's put in it later gets the same.
+        .arg(format!("{user}:{}", if path.is_dir() { "(OI)(CI)F" } else { "F" }))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()?;
@@ -108,5 +123,24 @@ mod windows_tests {
         for other in ["BUILTIN\\Users", "Everyone", "Authenticated Users"] {
             assert!(!listing.contains(other), "{other} can read it: {listing}");
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn private_folders_are_only_for_this_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("a/b");
+        create_private_dir(&private).unwrap();
+        assert_eq!(fs::metadata(&private).unwrap().permissions().mode() & 0o777, 0o700);
+
+        // One that was already there and open to everyone is closed.
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o755)).unwrap();
+        create_private_dir(&private).unwrap();
+        assert_eq!(fs::metadata(&private).unwrap().permissions().mode() & 0o777, 0o700);
     }
 }

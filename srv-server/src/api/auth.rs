@@ -143,7 +143,7 @@ pub(crate) fn audiences(state: &Engine) -> Vec<String> {
     if state.shutdown.is_none() {
         return vec![public];
     }
-    let port = state.config.server.port;
+    let port = state.config.server.loopback_port();
     vec![public, format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")]
 }
 

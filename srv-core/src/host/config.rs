@@ -122,6 +122,44 @@ pub struct CdnConfig {
 pub struct ServerConfig {
     pub bind: String,
     pub port: u16,
+    /// Speak HTTPS on `port`. Without this, it's plain HTTP, for behind something that does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<TlsConfig>,
+    /// With `tls`, a port for tools on this machine, on plain HTTP and only reachable from here.
+    #[serde(default = "default_local_port")]
+    pub local_port: u16,
+}
+
+fn default_local_port() -> u16 {
+    8081
+}
+
+/// Where a host gets its HTTPS certificate: files you keep up to date, or Let's Encrypt, which needs
+/// the server reachable on port 443 at `acme_domains`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TlsConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acme_domains: Vec<String>,
+    /// Where Let's Encrypt can say if something's wrong with your certificates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_email: Option<String>,
+    /// For a certificate authority other than Let's Encrypt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_directory: Option<String>,
+    /// The certificate authority that `acme_directory` itself uses, if it isn't a public one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_directory_ca_file: Option<PathBuf>,
+}
+
+impl ServerConfig {
+    /// The port tools on this machine use, which isn't `port` if that's speaking HTTPS.
+    pub fn loopback_port(&self) -> u16 {
+        if self.tls.is_some() { self.local_port } else { self.port }
+    }
 }
 
 impl Default for HostConfig {
@@ -182,7 +220,7 @@ impl TranscodeConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { bind: "127.0.0.1".into(), port: 8080 }
+        Self { bind: "127.0.0.1".into(), port: 8080, tls: None, local_port: default_local_port() }
     }
 }
 
