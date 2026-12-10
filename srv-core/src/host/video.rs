@@ -46,6 +46,11 @@ pub(super) const SCHEMA_V1: &str = "
     CREATE INDEX videos_by_feed ON videos (feed, created_at);
 ";
 
+/// When whoever's converting a video has to have checked in by, or someone else can take over.
+pub(super) const SCHEMA_V2: &str = "
+    ALTER TABLE videos ADD COLUMN lease_until INTEGER;
+";
+
 const VIDEO_DIR: &str = "videos";
 const STAGING_DIR: &str = "videos/.staging";
 const THUMBNAIL_DIR: &str = "thumbnails";
@@ -541,27 +546,35 @@ pub struct ConversionJob {
     pub output: PathBuf,
 }
 
-/// Puts back videos a previous run was converting when it stopped. Only call this with no
-/// other daemon running, which holds as each host runs one.
-pub fn reset_interrupted_jobs(host: &Host) -> Result<()> {
-    host.db.execute("UPDATE videos SET status = 'pending' WHERE status = 'processing'", params![])?;
-    Ok(())
-}
+/// How long a claim on a video lasts without being renewed. If a converter stops, this is how long
+/// until another takes over.
+pub const LEASE_SECS: u64 = 120;
+/// How often whoever's converting should renew their claim.
+pub const LEASE_RENEW_SECS: u64 = 30;
 
-/// Whether any video is waiting to be converted.
+/// Videos waiting for someone to convert them, or whose converter seems to have stopped.
+const CLAIMABLE: &str = "(status = 'pending' OR (status = 'processing' AND COALESCE(lease_until, 0) < ?1))";
+
+/// Whether any video can be claimed.
 pub fn has_pending_jobs(host: &Host) -> Result<bool> {
-    Ok(host.db.query_row("SELECT EXISTS (SELECT 1 FROM videos WHERE status = 'pending')", params![], |row| row.get(0))?)
+    Ok(host.db.query_row(&format!("SELECT EXISTS (SELECT 1 FROM videos WHERE {CLAIMABLE})"), [unix_now()], |row| row.get(0))?)
 }
 
-/// Claims the oldest video waiting to be converted.
+/// Takes the oldest video that needs converting, for this caller alone. Any number of processes can
+/// do this at once, and they need to keep calling [`renew_job`] until they're done.
 pub fn claim_next_job(host: &Host) -> Result<Option<ConversionJob>> {
+    // The condition is repeated as this can wait for another process claiming the same row, and
+    // then the subquery isn't run again, but the outer condition is checked again.
+    let now = unix_now();
     let claimed: Option<(String, String)> = host
         .db
         .query_row(
-            "UPDATE videos SET status = 'processing'
-             WHERE id = (SELECT id FROM videos WHERE status = 'pending' ORDER BY created_at, id LIMIT 1)
-             RETURNING id, file",
-            params![],
+            &format!(
+                "UPDATE videos SET status = 'processing', lease_until = ?2
+                 WHERE id = (SELECT id FROM videos WHERE {CLAIMABLE} ORDER BY created_at, id LIMIT 1) AND {CLAIMABLE}
+                 RETURNING id, file"
+            ),
+            params![now, now + LEASE_SECS],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -572,6 +585,15 @@ pub fn claim_next_job(host: &Host) -> Result<Option<ConversionJob>> {
         input: host.data_dir().join(file),
         id,
     }))
+}
+
+/// Keeps a claim going. A conversion can take hours, and should only be taken over if it's stopped.
+pub fn renew_job(host: &Host, job: &ConversionJob) -> Result<()> {
+    host.db.execute(
+        "UPDATE videos SET lease_until = ?2 WHERE id = ?1 AND status = 'processing'",
+        params![job.id, unix_now() + LEASE_SECS],
+    )?;
+    Ok(())
 }
 
 /// Moves a converted file into place and releases the video to viewers. If the video was
@@ -810,7 +832,7 @@ mod tests {
         assert_eq!(job.id, video.id);
         assert_eq!(claim_next_job(&host).unwrap(), None);
         assert_eq!(get(&host, &video.id).unwrap().unwrap().status, VideoStatus::Processing);
-        reset_interrupted_jobs(&host).unwrap();
+        host.db.execute("UPDATE videos SET lease_until = 1", params![]).unwrap(); // its converter stopped
         assert_eq!(claim_next_job(&host).unwrap(), Some(job.clone()));
 
         fail_job(&host, &job, "no good").unwrap();

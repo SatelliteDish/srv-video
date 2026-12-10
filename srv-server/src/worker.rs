@@ -62,9 +62,6 @@ pub async fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>) -> Result<(), String
 
 /// Runs for as long as the daemon does.
 pub async fn run(state: Engine) {
-    if let Err(e) = with_host(&state, video::reset_interrupted_jobs).await {
-        error!("Could not resume interrupted conversions: {e}");
-    }
     // Separate from conversions, which can take hours, and needed even with them turned off:
     // scaled video that was already cached still has to be trimmed. Started only now because
     // opening a host can migrate its database, which two connections can't do at once.
@@ -136,7 +133,21 @@ pub async fn run_next_job(state: &Engine) -> Result<bool, crate::error::HttpErro
         return Ok(false);
     };
     info!("Converting video {}", job.id);
-    match convert(state, &job).await {
+    // Keeping the claim as long as this takes, in case other processes are looking for work.
+    let renewing = async {
+        loop {
+            sleep(Duration::from_secs(video::LEASE_RENEW_SECS)).await;
+            let job = job.clone();
+            if let Err(e) = with_host(state, move |host| video::renew_job(host, &job)).await {
+                warn!("Could not keep the claim on a conversion: {e}");
+            }
+        }
+    };
+    let outcome = tokio::select! {
+        outcome = convert(state, &job) => outcome,
+        never = renewing => never,
+    };
+    match outcome {
         Ok(plan) => info!("Converted video {} ({plan:?})", job.id),
         Err(reason) => {
             error!("Could not convert video {}: {reason}", job.id);

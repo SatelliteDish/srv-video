@@ -13,6 +13,7 @@ pub mod config;
 pub mod daemon;
 pub mod feed_store;
 pub mod image;
+pub mod nonce;
 pub mod sql;
 pub mod social;
 pub mod transcode;
@@ -30,7 +31,7 @@ pub struct StoredFile {
 
 /// Order matters (videos reference feeds). Append-only: databases in use have already run
 /// the earlier entries, so changes go in a new one.
-const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1, feed_store::SCHEMA_V3, upload::SCHEMA_V1, social::SCHEMA_V3];
+const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1, feed_store::SCHEMA_V3, upload::SCHEMA_V1, social::SCHEMA_V3, nonce::SCHEMA_V1, video::SCHEMA_V2];
 
 /// The same schema for databases that aren't SQLite, in steps that stand alone, as some can only
 /// make one change per transaction. Append-only, like [`MIGRATIONS`]. Rows that depend on others
@@ -80,6 +81,8 @@ pub(crate) const POSTGRES_SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS upload_parts (
         upload TEXT NOT NULL REFERENCES uploads (id), number BIGINT NOT NULL, etag TEXT NOT NULL, PRIMARY KEY (upload, number)
     )",
+    "CREATE TABLE IF NOT EXISTS used_nonces (id TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)",
+    "ALTER TABLE videos ADD COLUMN IF NOT EXISTS lease_until BIGINT",
 ];
 
 

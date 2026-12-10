@@ -18,17 +18,14 @@ use srv_core::{
         audience_of,
     },
     dirs,
-    host::HostConfig,
+    host::{HostConfig, nonce},
     unix_now,
 };
-use std::{collections::HashMap, fs, sync::Mutex};
+use std::{collections::HashMap, fs};
 
-use crate::{Engine, error::{HttpError, JsonBody}};
+use crate::{Engine, error::{HttpError, JsonBody}, with_host};
 
 const SECRET_FILE: &str = "jwt_secret";
-/// Outstanding challenges are capped, so nobody can fill memory by requesting them.
-const MAX_PENDING: usize = 10_000;
-
 /// How long a members-only feed's access tokens last. Each use still re-checks the feed's
 /// list, so removing someone takes effect at once.
 pub const ACCESS_TOKEN_LIFETIME_SECS: u64 = 6 * 60 * 60;
@@ -42,20 +39,32 @@ struct AccessClaims {
     exp: u64,
 }
 
-/// Token signing keys plus the challenges waiting to be answered.
+/// What a nonce says: it was issued to `sub`, until `exp`. Signed, so a challenge needs nothing kept
+/// and can be answered by another process. `jti` is what gets recorded once it's used.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct NonceClaims {
+    sub: String,
+    jti: String,
+    exp: u64,
+}
+
+/// Token signing keys.
 pub struct AuthState {
     encoding: EncodingKey,
     decoding: DecodingKey,
     access_encoding: EncodingKey,
     access_decoding: DecodingKey,
-    /// nonce → (fingerprint it was issued to, expiry)
-    pending: Mutex<HashMap<String, (String, u64)>>,
+    nonce_encoding: EncodingKey,
+    nonce_decoding: DecodingKey,
 }
 
 impl AuthState {
     /// Uses the secret in the data dir, creating it on first start. Deleting it logs
     /// everyone out.
     pub fn load_or_create(config: &HostConfig) -> Result<Self> {
+        if let Some(secret) = &config.secret {
+            return Ok(Self::from_secret(secret.as_bytes()));
+        }
         let path = config.data_dir()?.join(SECRET_FILE);
         let secret = if path.try_exists()? {
             fs::read(&path)?
@@ -71,12 +80,14 @@ impl AuthState {
     pub fn from_secret(secret: &[u8]) -> Self {
         use sha2::{Digest as _, Sha256};
         let access_secret = Sha256::new().chain_update(secret).chain_update(b"access").finalize();
+        let nonce_secret = Sha256::new().chain_update(secret).chain_update(b"nonce").finalize();
         Self {
             encoding: EncodingKey::from_secret(secret),
             decoding: DecodingKey::from_secret(secret),
             access_encoding: EncodingKey::from_secret(&access_secret),
             access_decoding: DecodingKey::from_secret(&access_secret),
-            pending: Mutex::new(HashMap::new()),
+            nonce_encoding: EncodingKey::from_secret(&nonce_secret),
+            nonce_decoding: DecodingKey::from_secret(&nonce_secret),
         }
     }
 
@@ -91,6 +102,21 @@ impl AuthState {
     fn verify(&self, token: &str) -> Option<Claims> {
         let validation = Validation::new(Algorithm::HS256);
         jsonwebtoken::decode::<Claims>(token, &self.decoding, &validation).ok().map(|d| d.claims)
+    }
+
+    fn issue_nonce(&self, fingerprint: &str) -> Result<String> {
+        let mut id = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut id);
+        let claims = NonceClaims { sub: fingerprint.into(), jti: URL_SAFE_NO_PAD.encode(id), exp: unix_now() + NONCE_LIFETIME_SECS };
+        jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &self.nonce_encoding)
+            .map_err(|e| Error::Invalid(format!("could not issue a challenge: {e}")))
+    }
+
+    /// What a nonce says, if it's one of ours and hasn't expired.
+    fn verify_nonce(&self, nonce: &str) -> Option<NonceClaims> {
+        let mut validation = Validation::new(Algorithm::HS256);
+        validation.leeway = 0;
+        jsonwebtoken::decode::<NonceClaims>(nonce, &self.nonce_decoding, &validation).ok().map(|d| d.claims)
     }
 
     /// A token letting `fingerprint` watch `feed`, for its video URLs.
@@ -126,18 +152,7 @@ pub async fn challenge(
     JsonBody(req): JsonBody<ChallengeRequest>,
 ) -> std::result::Result<Json<ChallengeResponse>, HttpError> {
     let fingerprint = account::fingerprint(&account::public_key_from_pem(&req.public_key)?);
-    let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let nonce = URL_SAFE_NO_PAD.encode(bytes);
-
-    let now = unix_now();
-    let mut pending = state.auth.pending.lock().expect("not poisoned");
-    pending.retain(|_, (_, expires)| *expires > now);
-    if pending.len() >= MAX_PENDING {
-        return Err(HttpError::unavailable("Too many logins in progress, try again shortly"));
-    }
-    pending.insert(nonce.clone(), (fingerprint, now + NONCE_LIFETIME_SECS));
-    Ok(Json(ChallengeResponse { nonce }))
+    Ok(Json(ChallengeResponse { nonce: state.auth.issue_nonce(&fingerprint)? }))
 }
 
 pub async fn token(
@@ -148,11 +163,11 @@ pub async fn token(
     let fingerprint = account::fingerprint(&key);
     let denied = |why: &str| Err(Error::Unauthorized(why.to_string()).into());
 
-    // Single use: removed whether or not the rest succeeds.
-    let issued = state.auth.pending.lock().expect("not poisoned").remove(&req.nonce);
-    match issued {
-        Some((issued_to, expires)) if issued_to == fingerprint && expires > unix_now() => {}
-        _ => return denied("unknown or expired challenge"),
+    let issued = state.auth.verify_nonce(&req.nonce).filter(|claims| claims.sub == fingerprint);
+    let Some(NonceClaims { jti, exp, .. }) = issued else { return denied("unknown or expired challenge") };
+    // Single use: spent whether or not the rest succeeds.
+    if !with_host(&state, move |host| nonce::spend(host, &jti, exp)).await? {
+        return denied("unknown or expired challenge");
     }
     if !audiences(&state).contains(&req.audience.to_ascii_lowercase()) {
         return denied("this login was meant for a different host");

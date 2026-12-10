@@ -41,6 +41,10 @@ pub struct HostConfig {
     /// that speaks like it. Without one, it's a SQLite file in the data dir.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_url: Option<String>,
+    /// What logins are signed with, for hosts with no data dir of their own to keep it in, or
+    /// several processes that need to share one. Without one, it's made once and kept in the data dir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
     pub transcode: TranscodeConfig,
 }
 
@@ -77,6 +81,7 @@ impl Default for HostConfig {
             daemon_bin: None,
             max_upload_bytes: 10 * 1024 * 1024 * 1024,
             database_url: None,
+            secret: None,
             transcode: TranscodeConfig::default(),
         }
     }

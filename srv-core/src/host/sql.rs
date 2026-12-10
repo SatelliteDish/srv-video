@@ -432,6 +432,15 @@ mod pg {
         })
     }
 
+    fn is_migration_collision(error: &postgres::Error) -> bool {
+        use postgres::error::SqlState;
+        // The last is how Postgres words two processes changing the same catalog row.
+        error.code().is_some_and(|code| {
+            [SqlState::UNIQUE_VIOLATION, SqlState::DUPLICATE_TABLE, SqlState::DUPLICATE_OBJECT, SqlState::T_R_SERIALIZATION_FAILURE, SqlState::T_R_DEADLOCK_DETECTED, SqlState::INTERNAL_ERROR]
+                .contains(code)
+        })
+    }
+
     /// `?1` becomes `$1`, which is all that differs in how the two write parameters.
     fn translate(sql: &str) -> String {
         sql.replace('?', "$")
@@ -507,12 +516,12 @@ mod pg {
         /// at once just do some of the same work.
         fn migrate(self: &Arc<Self>) -> Result<()> {
             let mut connection = self.take()?;
-            connection.batch("CREATE TABLE IF NOT EXISTS srv_schema (step BIGINT PRIMARY KEY)")?;
+            connection.migration_step("CREATE TABLE IF NOT EXISTS srv_schema (step BIGINT PRIMARY KEY)")?;
             let done = connection.rows("SELECT COALESCE(MAX(step), 0) FROM srv_schema", &[])?;
             let done: i64 = done[0].get(0usize)?;
             for (index, step) in super::super::POSTGRES_SCHEMA.iter().enumerate().skip(done as usize) {
                 let step = if self.options.dsql { step.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX ASYNC IF NOT EXISTS") } else { step.to_string() };
-                connection.batch(&step)?;
+                connection.migration_step(&step)?;
                 connection.execute("INSERT INTO srv_schema (step) VALUES (?1) ON CONFLICT (step) DO NOTHING", &[Value::Int(index as i64 + 1)])?;
             }
             Ok(())
@@ -582,6 +591,20 @@ mod pg {
             })
         }
 
+        /// Runs a step of changing the schema, which can run into another process doing the same.
+        /// `IF NOT EXISTS` doesn't stop Postgres objecting if they happen at the same moment, but
+        /// trying again sees what the other one did.
+        fn migration_step(&mut self, sql: &str) -> Result<()> {
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                match self.batch(sql) {
+                    Err(Error::Postgres(e)) if attempt < MAX_ATTEMPTS && is_migration_collision(&e) => back_off(attempt),
+                    result => return result,
+                }
+            }
+        }
+
         pub(super) fn batch(&mut self, sql: &str) -> Result<()> {
             self.with_retries(|this| Ok(this.client().batch_execute(sql)?))
         }
@@ -597,6 +620,38 @@ mod pg {
                 drop(idle);
                 std::thread::spawn(move || drop(client));
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// As when several serverless instances start at once on a new database.
+        #[test]
+        fn many_processes_can_set_up_a_database_at_once() {
+            let Ok(url) = std::env::var("SRV_TEST_DATABASE_URL") else { return };
+            let schema = format!("race_{}", std::process::id());
+            let mut admin = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+            admin.batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}")).unwrap();
+            let separator = if url.contains('?') { '&' } else { '?' };
+            let url = format!("{url}{separator}options=-csearch_path%3D{schema}");
+            let starting = std::sync::Arc::new(std::sync::Barrier::new(16));
+            let tries: Vec<_> = (0..16)
+                .map(|_| {
+                    let (url, starting) = (url.clone(), starting.clone());
+                    std::thread::spawn(move || {
+                        starting.wait();
+                        Pool::connect(&url, Default::default()).map(|_| ())
+                    })
+                })
+                .collect();
+            for attempt in tries {
+                attempt.join().unwrap().unwrap();
+            }
+            let steps: i64 = admin.query_one(&format!("SELECT COUNT(*) FROM {schema}.srv_schema"), &[]).unwrap().get(0);
+            assert_eq!(steps as usize, crate::host::POSTGRES_SCHEMA.len());
+            admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
         }
     }
 }
