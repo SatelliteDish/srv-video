@@ -39,6 +39,15 @@ impl ControlFile {
         dirs::write_atomic(&Self::path(config)?, &serde_json::to_vec_pretty(self)?, false)
     }
 
+    /// Removes the file, if this process wrote it. A stopping server can outlive the viewers it's
+    /// finishing with, by which time another may have started and written its own.
+    pub fn remove_own(config: &HostConfig) -> Result<()> {
+        match Self::read(config) {
+            Ok(Some(control)) if control.pid != std::process::id() => Ok(()),
+            _ => Self::remove(config),
+        }
+    }
+
     pub fn remove(config: &HostConfig) -> Result<()> {
         match fs::remove_file(Self::path(config)?) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),

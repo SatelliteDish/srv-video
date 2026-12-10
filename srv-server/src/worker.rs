@@ -2,8 +2,7 @@
 //!
 //! Jobs live in the database rather than in memory: `srv-host` adds videos directly, without
 //! the daemon knowing, and unfinished work should survive a restart. So this polls for them.
-use actix_web::web;
-use slog::{error, info, warn};
+use tracing::{error, info, warn};
 use srv_core::host::{
     transcode::{self, MasterPlan},
     upload,
@@ -18,10 +17,11 @@ use std::{
 };
 use tokio::{
     process::Command,
+    task::spawn_blocking,
     time::{interval, sleep},
 };
 
-use crate::{AppState, with_host};
+use crate::{Engine, with_host};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const EVICT_INTERVAL: Duration = Duration::from_secs(60);
@@ -61,20 +61,20 @@ pub async fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>) -> Result<(), String
 }
 
 /// Runs for as long as the daemon does.
-pub async fn run(state: web::Data<AppState>) {
+pub async fn run(state: Engine) {
     if let Err(e) = with_host(&state, video::reset_interrupted_jobs).await {
-        error!(state.log, "Could not resume interrupted conversions: {e}");
+        error!("Could not resume interrupted conversions: {e}");
     }
     // Separate from conversions, which can take hours, and needed even with them turned off:
     // scaled video that was already cached still has to be trimmed. Started only now because
     // opening a host can migrate its database, which two connections can't do at once.
-    actix_web::rt::spawn(evict_periodically(state.clone()));
+    tokio::spawn(evict_periodically(state.clone()));
 
     if !state.config.transcode.enabled {
         return;
     }
     if !ffmpeg_available(&state).await {
-        warn!(state.log, "ffmpeg or ffprobe not found: videos will be published as uploaded, and only at their own resolution");
+        warn!("ffmpeg or ffprobe not found: videos will be published as uploaded, and only at their own resolution");
     }
 
     loop {
@@ -82,19 +82,19 @@ pub async fn run(state: web::Data<AppState>) {
             Ok(true) => {}
             Ok(false) => sleep(POLL_INTERVAL).await,
             Err(e) => {
-                error!(state.log, "Could not check for videos to convert: {e}");
+                error!("Could not check for videos to convert: {e}");
                 sleep(POLL_INTERVAL).await;
             }
         }
     }
 }
 
-async fn ffmpeg_available(state: &web::Data<AppState>) -> bool {
+async fn ffmpeg_available(state: &Engine) -> bool {
     let config = state.config.transcode.clone();
-    web::block(move || transcode::available(&config)).await.unwrap_or(false)
+    spawn_blocking(move || transcode::available(&config)).await.unwrap_or(false)
 }
 
-async fn evict_periodically(state: web::Data<AppState>) {
+async fn evict_periodically(state: Engine) {
     let mut ticks = interval(EVICT_INTERVAL);
     loop {
         ticks.tick().await;
@@ -102,31 +102,31 @@ async fn evict_periodically(state: web::Data<AppState>) {
     }
 }
 
-async fn evict(state: &web::Data<AppState>) {
+async fn evict(state: &Engine) {
     let max_bytes = state.config.transcode.cache_max_bytes;
     let result = with_host(state, move |host| Ok(transcode::evict_cache(host.data_dir(), max_bytes))).await;
     match result {
         Ok(0) => {}
-        Ok(freed) => info!(state.log, "Freed {freed} bytes of cached video segments"),
-        Err(e) => warn!(state.log, "Could not trim the video segment cache: {e}"),
+        Ok(freed) => info!("Freed {freed} bytes of cached video segments"),
+        Err(e) => warn!("Could not trim the video segment cache: {e}"),
     }
     match with_host(state, upload::sweep).await {
         Ok(0) => {}
-        Ok(removed) => info!(state.log, "Removed {removed} abandoned uploads"),
-        Err(e) => warn!(state.log, "Could not clean up abandoned uploads: {e}"),
+        Ok(removed) => info!("Removed {removed} abandoned uploads"),
+        Err(e) => warn!("Could not clean up abandoned uploads: {e}"),
     }
 }
 
 /// Converts the next waiting video. Returns whether there was one it could convert: with
 /// transcoding off or ffmpeg missing, videos keep waiting, since neither says anything is
 /// wrong with them.
-pub async fn run_next_job(state: &web::Data<AppState>) -> Result<bool, crate::error::HttpError> {
+pub async fn run_next_job(state: &Engine) -> Result<bool, crate::error::HttpError> {
     if !state.config.transcode.enabled || !with_host(state, video::has_pending_jobs).await? {
         return Ok(false);
     }
     if !ffmpeg_available(state).await {
         if !REPORTED_MISSING.swap(true, Ordering::Relaxed) {
-            warn!(state.log, "ffmpeg or ffprobe not found: videos waiting to be converted will stay hidden until they're available");
+            warn!("ffmpeg or ffprobe not found: videos waiting to be converted will stay hidden until they're available");
         }
         return Ok(false);
     }
@@ -135,11 +135,11 @@ pub async fn run_next_job(state: &web::Data<AppState>) -> Result<bool, crate::er
     let Some(job) = with_host(state, video::claim_next_job).await? else {
         return Ok(false);
     };
-    info!(state.log, "Converting video {}", job.id);
+    info!("Converting video {}", job.id);
     match convert(state, &job).await {
-        Ok(plan) => info!(state.log, "Converted video {} ({plan:?})", job.id),
+        Ok(plan) => info!("Converted video {} ({plan:?})", job.id),
         Err(reason) => {
-            error!(state.log, "Could not convert video {}: {reason}", job.id);
+            error!("Could not convert video {}: {reason}", job.id);
             let failed = job.clone();
             with_host(state, move |host| video::fail_job(host, &failed, &reason)).await?;
         }
@@ -147,18 +147,18 @@ pub async fn run_next_job(state: &web::Data<AppState>) -> Result<bool, crate::er
     Ok(true)
 }
 
-async fn convert(state: &web::Data<AppState>, job: &ConversionJob) -> Result<MasterPlan, String> {
+async fn convert(state: &Engine, job: &ConversionJob) -> Result<MasterPlan, String> {
     let config = state.config.transcode.clone();
     let output = RemoveOnDrop(job.output.clone());
 
     let (probe_config, input) = (config.clone(), job.input.clone());
-    let source = web::block(move || transcode::probe(&probe_config, &input)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let source = spawn_blocking(move || transcode::probe(&probe_config, &input)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     let plan = transcode::plan_master(&source);
     run_ffmpeg(&config.ffmpeg(), transcode::master_args(plan, &job.input, &job.output)).await?;
 
     // Inspected again, as the result is what's served.
     let (probe_config, converted) = (config, output.0.clone());
-    let result = web::block(move || transcode::probe(&probe_config, &converted)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let result = spawn_blocking(move || transcode::probe(&probe_config, &converted)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     let done = job.clone();
     with_host(state, move |host| video::finish_job(host, &done, &result)).await.map_err(|e| e.to_string())?;
     Ok(plan)

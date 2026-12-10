@@ -23,6 +23,8 @@ pub const FEED_UPLOADS: &str = "/api/v1/feeds/{slug}/uploads";
 pub const UPLOAD: &str = "/api/v1/uploads/{id}";
 /// `POST` [`PartsRequest`], giving [`PartUrls`].
 pub const PARTS: &str = "/api/v1/uploads/{id}/parts";
+/// `PUT` one part's bytes, if a host's part URLs lead to it, as `srv-daemon`'s do.
+pub const PART: &str = "/api/v1/uploads/{id}/parts/{number}";
 /// `POST` [`CompleteUpload`], giving the video.
 pub const COMPLETE: &str = "/api/v1/uploads/{id}/complete";
 

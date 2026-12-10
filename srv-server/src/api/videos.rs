@@ -1,14 +1,14 @@
 //! Video management. Types in `srv_core::api::videos`, and uploading is in [`super::uploads`].
-use actix_web::{HttpResponse, web};
+use axum::{Json, body::Bytes, extract::{Path, Query, State}, http::StatusCode};
 use srv_core::{
     api::videos::{MAX_PAGE, VideoInfo, VideoMetadata, VideoPage},
     host::{Host, feed_store, video},
 };
 
 use super::{Authed, feeds::owned};
-use crate::{AppState, error::HttpError, with_host};
+use crate::{Engine, error::{HttpError, JsonBody}, with_host};
 
-type Json<T> = Result<web::Json<T>, HttpError>;
+type Reply<T> = Result<Json<T>, HttpError>;
 
 /// The video, if `authed` may manage it (owns its feed, or is an admin).
 fn owned_video(host: &Host, id: &str, authed: &Authed) -> srv_core::Result<VideoInfo> {
@@ -23,48 +23,48 @@ pub struct PageQuery {
     after: Option<String>,
 }
 
-pub async fn list(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>, query: web::Query<PageQuery>) -> Json<VideoPage> {
+pub async fn list(State(state): State<Engine>, authed: Authed, Path(slug): Path<String>, Query(query): Query<PageQuery>) -> Reply<VideoPage> {
     let page = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
         video::page(host, &slug, query.limit.unwrap_or(MAX_PAGE), query.after.as_deref())
     })
     .await?;
-    Ok(web::Json(page))
+    Ok(Json(page))
 }
 
 pub async fn update(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     authed: Authed,
-    id: web::Path<String>,
-    meta: web::Json<VideoMetadata>,
-) -> Json<VideoInfo> {
+    Path(id): Path<String>,
+    JsonBody(meta): JsonBody<VideoMetadata>,
+) -> Reply<VideoInfo> {
     let video = with_host(&state, move |host| {
         owned_video(host, &id, &authed)?;
-        video::update_metadata(host, &id, meta.into_inner())
+        video::update_metadata(host, &id, meta)
     })
     .await?;
-    Ok(web::Json(video))
+    Ok(Json(video))
 }
 
 pub async fn set_thumbnail(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     authed: Authed,
-    id: web::Path<String>,
-    body: web::Bytes,
-) -> Json<VideoInfo> {
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Reply<VideoInfo> {
     let video = with_host(&state, move |host| {
         owned_video(host, &id, &authed)?;
         video::set_thumbnail(host, &id, &body)
     })
     .await?;
-    Ok(web::Json(video))
+    Ok(Json(video))
 }
 
-pub async fn remove(state: web::Data<AppState>, authed: Authed, id: web::Path<String>) -> Result<HttpResponse, HttpError> {
+pub async fn remove(State(state): State<Engine>, authed: Authed, Path(id): Path<String>) -> Result<StatusCode, HttpError> {
     with_host(&state, move |host| {
         owned_video(host, &id, &authed)?;
         video::remove(host, &id)
     })
     .await?;
-    Ok(HttpResponse::NoContent().finish())
+    Ok(StatusCode::NO_CONTENT)
 }

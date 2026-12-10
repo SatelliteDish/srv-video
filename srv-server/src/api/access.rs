@@ -1,53 +1,52 @@
 //! A feed's access mode and lists. Types in `srv_core::api::access`.
-use actix_web::web;
+use axum::{Json, extract::{Path, State}};
 use srv_core::{
     api::access::{AccessEntry, AccessLists, ListKind, SetAccess},
     host::access,
 };
 
 use super::{Authed, feeds::owned};
-use crate::{AppState, error::HttpError, with_host};
+use crate::{Engine, error::{HttpError, JsonBody}, with_host};
 
-type Json<T> = Result<web::Json<T>, HttpError>;
+type Reply<T> = Result<Json<T>, HttpError>;
 
-pub async fn get(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>) -> Json<AccessLists> {
+pub async fn get(State(state): State<Engine>, authed: Authed, Path(slug): Path<String>) -> Reply<AccessLists> {
     let lists = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
         access::lists(host, &slug)
     })
     .await?;
-    Ok(web::Json(lists))
+    Ok(Json(lists))
 }
 
 pub async fn set_mode(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     authed: Authed,
-    slug: web::Path<String>,
-    req: web::Json<SetAccess>,
-) -> Json<AccessLists> {
+    Path(slug): Path<String>,
+    JsonBody(req): JsonBody<SetAccess>,
+) -> Reply<AccessLists> {
     let lists = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
         access::set_access(host, &slug, req.access)?;
         access::lists(host, &slug)
     })
     .await?;
-    slog::info!(state.log, "Feed access changed");
-    Ok(web::Json(lists))
+    tracing::info!("Feed access changed");
+    Ok(Json(lists))
 }
 
 pub async fn set_list(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     authed: Authed,
-    path: web::Path<(String, String)>,
-    entries: web::Json<Vec<AccessEntry>>,
-) -> Json<AccessLists> {
-    let (slug, kind) = path.into_inner();
+    Path((slug, kind)): Path<(String, String)>,
+    JsonBody(entries): JsonBody<Vec<AccessEntry>>,
+) -> Reply<AccessLists> {
     let kind: ListKind = kind.parse()?;
     let lists = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
-        access::replace(host, &slug, kind, entries.into_inner())?;
+        access::replace(host, &slug, kind, entries)?;
         access::lists(host, &slug)
     })
     .await?;
-    Ok(web::Json(lists))
+    Ok(Json(lists))
 }

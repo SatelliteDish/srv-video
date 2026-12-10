@@ -1,5 +1,5 @@
 //! Feed management. Types in `srv_core::api::feeds`.
-use actix_web::{HttpResponse, web};
+use axum::{Json, body::Bytes, extract::{Path, State}, http::StatusCode};
 use srv_core::{
     Error, account,
     api::feeds::{CreateFeed, FeedFields, FeedInfo},
@@ -7,9 +7,9 @@ use srv_core::{
 };
 
 use super::Authed;
-use crate::{AppState, error::HttpError, with_host};
+use crate::{Engine, error::{HttpError, JsonBody}, with_host};
 
-type Json<T> = Result<web::Json<T>, HttpError>;
+type Reply<T> = Result<Json<T>, HttpError>;
 
 /// The feed, if `authed` may manage it.
 pub(super) fn owned(host: &Host, slug: &str, authed: &Authed) -> srv_core::Result<FeedInfo> {
@@ -18,70 +18,70 @@ pub(super) fn owned(host: &Host, slug: &str, authed: &Authed) -> srv_core::Resul
     Ok(feed)
 }
 
-pub async fn list(state: web::Data<AppState>, authed: Authed) -> Json<Vec<FeedInfo>> {
+pub async fn list(State(state): State<Engine>, authed: Authed) -> Reply<Vec<FeedInfo>> {
     let feeds = with_host(&state, move |host| {
         if authed.is_admin { feed_store::list(host) } else { feed_store::list_owned(host, &authed.fingerprint) }
     })
     .await?;
-    Ok(web::Json(feeds))
+    Ok(Json(feeds))
 }
 
-pub async fn create(state: web::Data<AppState>, authed: Authed, req: web::Json<CreateFeed>) -> Json<FeedInfo> {
+pub async fn create(State(state): State<Engine>, authed: Authed, JsonBody(req): JsonBody<CreateFeed>) -> Reply<FeedInfo> {
     authed.require_admin()?;
-    let CreateFeed { slug, owner_key, fields } = req.into_inner();
+    let CreateFeed { slug, owner_key, fields } = req;
     let owner = account::public_key_from_pem(&owner_key)?;
     if account::fingerprint(&owner) != authed.fingerprint {
         return Err(Error::Forbidden("feeds can only be created for your own key".into()).into());
     }
-    Ok(web::Json(with_host(&state, move |host| feed_store::create(host, &slug, &owner, fields)).await?))
+    Ok(Json(with_host(&state, move |host| feed_store::create(host, &slug, &owner, fields)).await?))
 }
 
-pub async fn get(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>) -> Json<FeedInfo> {
-    Ok(web::Json(with_host(&state, move |host| owned(host, &slug, &authed)).await?))
+pub async fn get(State(state): State<Engine>, authed: Authed, Path(slug): Path<String>) -> Reply<FeedInfo> {
+    Ok(Json(with_host(&state, move |host| owned(host, &slug, &authed)).await?))
 }
 
 pub async fn update(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     authed: Authed,
-    slug: web::Path<String>,
-    fields: web::Json<FeedFields>,
-) -> Json<FeedInfo> {
+    Path(slug): Path<String>,
+    JsonBody(fields): JsonBody<FeedFields>,
+) -> Reply<FeedInfo> {
     let feed = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
-        feed_store::update(host, &slug, fields.into_inner())
+        feed_store::update(host, &slug, fields)
     })
     .await?;
-    Ok(web::Json(feed))
+    Ok(Json(feed))
 }
 
 pub async fn set_image(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     authed: Authed,
-    slug: web::Path<String>,
-    body: web::Bytes,
-) -> Json<FeedInfo> {
+    Path(slug): Path<String>,
+    body: Bytes,
+) -> Reply<FeedInfo> {
     let feed = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
         feed_store::set_image(host, &slug, &body)
     })
     .await?;
-    Ok(web::Json(feed))
+    Ok(Json(feed))
 }
 
-pub async fn remove_image(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>) -> Json<FeedInfo> {
+pub async fn remove_image(State(state): State<Engine>, authed: Authed, Path(slug): Path<String>) -> Reply<FeedInfo> {
     let feed = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
         feed_store::remove_image(host, &slug)
     })
     .await?;
-    Ok(web::Json(feed))
+    Ok(Json(feed))
 }
 
-pub async fn remove(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>) -> Result<HttpResponse, HttpError> {
+pub async fn remove(State(state): State<Engine>, authed: Authed, Path(slug): Path<String>) -> Result<StatusCode, HttpError> {
     with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
         feed_store::remove(host, &slug)
     })
     .await?;
-    Ok(HttpResponse::NoContent().finish())
+    Ok(StatusCode::NO_CONTENT)
 }

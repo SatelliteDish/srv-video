@@ -1,13 +1,13 @@
 //! The public file routes (videos, thumbnails, feed pictures), with HTTP range support so
 //! players can seek, and on-demand HLS for other resolutions.
-use actix_web::{
-    HttpRequest, HttpResponse, Result, error,
-    http::header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER},
-    web,
+use axum::{
+    body::Body,
+    extract::{Path as UrlPath, Query, State},
+    http::{HeaderMap, StatusCode, header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER}},
+    response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
-use futures::TryStreamExt as _;
-use slog::{Logger, error, o};
+use tracing::error;
 use serde::Deserialize;
 use srv_core::{
     Error,
@@ -27,7 +27,6 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tap::TapFallible as _;
 use tokio::{
     fs::{self, File},
     io::{AsyncReadExt as _, AsyncSeekExt as _},
@@ -37,8 +36,9 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 
 use crate::{
-    AppState,
+    Engine,
     api::Viewer,
+    error::HttpError,
     with_host,
     worker::{RemoveOnDrop, run_ffmpeg},
 };
@@ -48,20 +48,19 @@ const HTTP_DATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
 /// Checks the feed's access rules for a file: streams are for members of members-only feeds,
 /// thumbnails and pictures only of fully private ones.
-fn check(host: &srv_core::host::Host, state: &AppState, viewer: &Viewer, feed: &str, action: Action) -> srv_core::Result<()> {
+fn check(host: &srv_core::host::Host, state: &Engine, viewer: &Viewer, feed: &str, action: Action) -> srv_core::Result<()> {
     let feed = feed_store::require(host, feed)?;
     access::require(host, &feed, viewer.fingerprint(&state.auth, &feed.slug).as_deref(), action)
 }
 
-pub async fn stream(state: web::Data<AppState>, viewer: Viewer, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
-    let log = state.log.new(o!("route" => format!("/stream/{id}")));
+pub async fn stream(State(state): State<Engine>, viewer: Viewer, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
     let st = state.clone();
     let file = with_host(&state, move |host| {
         check(host, &st, &viewer, &video::require(host, &id)?.feed, Action::Watch)?;
         video::video_file(host, &id)
     })
     .await?;
-    serve(log, file.ok_or_else(|| error::ErrorNotFound("No such video"))?, &req).await
+    serve(file.ok_or_else(|| HttpError::not_found("No such video"))?, &headers).await
 }
 
 #[derive(Deserialize)]
@@ -73,18 +72,17 @@ pub struct PlaylistQuery {
 }
 
 /// With transcoding off, a host offers no scaled video, cached or not.
-fn require_scaling(state: &AppState) -> Result<()> {
-    if state.config.transcode.enabled { Ok(()) } else { Err(error::ErrorNotFound("This host doesn't scale video")) }
+fn require_scaling(state: &Engine) -> Result<(), HttpError> {
+    if state.config.transcode.enabled { Ok(()) } else { Err(HttpError::not_found("This host doesn't scale video")) }
 }
 
 pub async fn hls_playlist(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     viewer: Viewer,
-    id: web::Path<String>,
-    query: web::Query<PlaylistQuery>,
-) -> Result<HttpResponse> {
+    UrlPath(id): UrlPath<String>,
+    Query(PlaylistQuery { d, access }): Query<PlaylistQuery>,
+) -> Result<Response, HttpError> {
     require_scaling(&state)?;
-    let PlaylistQuery { d, access } = query.into_inner();
     let st = state.clone();
     let token = access.clone();
     let playlist = with_host(&state, move |host| {
@@ -105,23 +103,25 @@ pub async fn hls_playlist(
         })
     })
     .await?;
-    let mut response = HttpResponse::Ok();
+    let mut response = ([(CONTENT_TYPE, HLS_MIME)], playlist).into_response();
     if access.is_some() {
         // Holds someone's access token: never cache it in between.
-        response.insert_header((CACHE_CONTROL, "private, no-store"));
+        response.headers_mut().insert(CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
     }
-    Ok(response.content_type(HLS_MIME).body(playlist))
+    Ok(response)
 }
 
 pub async fn hls_segment(
-    state: web::Data<AppState>,
+    State(state): State<Engine>,
     viewer: Viewer,
-    path: web::Path<(String, u64, u64)>,
-    req: HttpRequest,
-) -> Result<HttpResponse> {
+    UrlPath((id, rung, file)): UrlPath<(String, String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
     require_scaling(&state)?;
-    let (id, rung, n) = path.into_inner();
-    let log = state.log.new(o!("route" => format!("/stream/{id}/hls/{rung}/{n}.ts")));
+    // Only real segments of real resolutions exist, so anything else is simply not there.
+    let number = |text: &str| text.parse::<u64>().map_err(|_| HttpError::not_found(format!("segment {file} at {rung}")));
+    let (rung, n) = (number(&rung)?, number(file.strip_suffix(".ts").unwrap_or_default())?);
+    let route = format!("/stream/{id}/hls/{rung}/{n}.ts");
     let st = state.clone();
     let (output, ffmpeg_args) = with_host(&state, move |host| {
         let video = video::require(host, &id)?;
@@ -141,13 +141,13 @@ pub async fn hls_segment(
     })
     .await?;
 
-    state.segments.ensure(&state.config.transcode.ffmpeg(), &output, ffmpeg_args).await.map_err(|e| {
+    if let Err(e) = state.segments.ensure(&state.config.transcode.ffmpeg(), &output, ffmpeg_args).await {
         if !matches!(e, SegmentError::Busy) {
-            error!(log, "Could not encode segment: {e}");
+            error!("Could not encode {route}: {e}");
         }
-        e.into_actix()
-    })?;
-    serve(log, StoredFile { path: output, mime: transcode::SEGMENT_MIME.into() }, &req).await
+        return Ok(e.into_response());
+    }
+    serve(StoredFile { path: output, mime: transcode::SEGMENT_MIME.into() }, &headers).await
 }
 
 /// Where a segment is written until it's complete.
@@ -182,15 +182,16 @@ impl std::fmt::Display for SegmentError {
     }
 }
 
-impl SegmentError {
-    fn into_actix(self) -> actix_web::Error {
+impl IntoResponse for SegmentError {
+    fn into_response(self) -> Response {
         match self {
             Self::Busy => {
-                let response = HttpResponse::ServiceUnavailable().insert_header((RETRY_AFTER, "5")).finish();
-                error::InternalError::from_response("This host is busy", response).into()
+                let mut response = HttpError::unavailable("This host is busy").into_response();
+                response.headers_mut().insert(RETRY_AFTER, axum::http::HeaderValue::from_static("5"));
+                response
             }
             // The details are in the log, and may contain file paths.
-            Self::Failed(_) => error::ErrorInternalServerError("Could not encode this video"),
+            Self::Failed(_) => HttpError::internal("Could not encode this video").into_response(),
         }
     }
 }
@@ -246,42 +247,44 @@ impl SegmentEncoder {
     }
 }
 
-pub async fn thumbnail(state: web::Data<AppState>, viewer: Viewer, id: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
-    let log = state.log.new(o!("route" => format!("/thumbnail/{id}")));
+pub async fn thumbnail(State(state): State<Engine>, viewer: Viewer, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
     let st = state.clone();
     let file = with_host(&state, move |host| {
         check(host, &st, &viewer, &video::require(host, &id)?.feed, Action::See)?;
         video::thumbnail_file(host, &id)
     })
     .await?;
-    serve(log, file.ok_or_else(|| error::ErrorNotFound("No such thumbnail"))?, &req).await
+    serve(file.ok_or_else(|| HttpError::not_found("No such thumbnail"))?, &headers).await
 }
 
-pub async fn feed_image(state: web::Data<AppState>, viewer: Viewer, slug: web::Path<String>, req: HttpRequest) -> Result<HttpResponse> {
-    let log = state.log.new(o!("route" => format!("/feeds/{slug}/image")));
+pub async fn feed_image(State(state): State<Engine>, viewer: Viewer, UrlPath(slug): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
     let st = state.clone();
     let file = with_host(&state, move |host| {
         check(host, &st, &viewer, &slug, Action::See)?;
         feed_store::image_file(host, &slug)
     })
     .await?;
-    serve(log, file.ok_or_else(|| error::ErrorNotFound("No uploaded image"))?, &req).await
+    serve(file.ok_or_else(|| HttpError::not_found("No uploaded image"))?, &headers).await
 }
 
-async fn serve(log: Logger, stored: StoredFile, req: &HttpRequest) -> Result<HttpResponse> {
+async fn serve(stored: StoredFile, headers: &HeaderMap) -> Result<Response, HttpError> {
     let StoredFile { path, mime } = stored;
-    let file = File::open(&path).await
-        .tap_err(|e| error!(log, "File registered but can't be opened at {}: {e}", path.display()))
-        .map_err(error::ErrorNotFound)?;
-    let metadata = file.metadata().await.map_err(error::ErrorInternalServerError)?;
+    let mut file = File::open(&path).await.map_err(|e| {
+        error!("File registered but can't be opened at {}: {e}", path.display());
+        HttpError::not_found("That file is missing")
+    })?;
+    let internal = |e: std::io::Error| {
+        error!("Could not read {}: {e}", path.display());
+        HttpError::internal("Internal server error")
+    };
+    let metadata = file.metadata().await.map_err(internal)?;
     let len = metadata.len();
-    let modified: DateTime<Utc> = metadata.modified().map_err(error::ErrorInternalServerError)?.into();
+    let modified: DateTime<Utc> = metadata.modified().map_err(internal)?.into();
     let last_modified = modified.format(HTTP_DATE).to_string();
     let etag = format!("\"{len:x}-{:x}\"", modified.timestamp_nanos_opt().unwrap_or_default());
 
-    let headers = req.headers();
     if headers.get(IF_NONE_MATCH).and_then(|h| h.to_str().ok()).is_some_and(|tags| none_match_hits(tags, &etag)) {
-        return Ok(HttpResponse::NotModified().insert_header((ETAG, etag)).insert_header((LAST_MODIFIED, last_modified)).finish());
+        return Ok((StatusCode::NOT_MODIFIED, [(ETAG, etag), (LAST_MODIFIED, last_modified)]).into_response());
     }
     let range_header = headers.get(RANGE).and_then(|h| h.to_str().ok());
     // If-Range: only honour the range if the client's copy is still current.
@@ -293,34 +296,27 @@ async fn serve(log: Logger, stored: StoredFile, req: &HttpRequest) -> Result<Htt
     let range = match range_header.filter(|_| if_range_ok).map(|h| parse_range(h, len)) {
         Some(Ok(range)) => Some(range),
         None | Some(Err(RangeError::Unsupported)) => None, // serve the whole file
-        Some(Err(RangeError::Malformed)) => return Err(error::ErrorBadRequest("Malformed Range header")),
+        Some(Err(RangeError::Malformed)) => return Err(HttpError::bad_request("Malformed Range header")),
         Some(Err(RangeError::Unsatisfiable)) => {
-            return Ok(HttpResponse::RangeNotSatisfiable()
-                .insert_header((CONTENT_RANGE, format!("bytes */{len}")))
-                .finish());
+            return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(CONTENT_RANGE, format!("bytes */{len}"))]).into_response());
         }
     };
 
-    let mut response = match &range {
-        Some(range) => {
-            let mut res = HttpResponse::PartialContent();
-            res.insert_header((CONTENT_RANGE, format!("bytes {}-{}/{len}", range.start(), range.end())));
-            res
-        }
-        None => HttpResponse::Ok(),
-    };
-    response
-        .content_type(mime)
-        .insert_header((ACCEPT_RANGES, "bytes"))
-        .insert_header((ETAG, etag))
-        .insert_header((LAST_MODIFIED, last_modified));
+    let (start, count) = range.as_ref().map_or((0, len), |r| (*r.start(), r.end() - r.start() + 1));
+    file.seek(SeekFrom::Start(start)).await.map_err(internal)?;
+    let body = Body::from_stream(ReaderStream::new(file.take(count)));
 
-    let (start, count) = range.map_or((0, len), |r| (*r.start(), r.end() - r.start() + 1));
-    let mut file = file;
-    file.seek(SeekFrom::Start(start)).await.map_err(error::ErrorInternalServerError)?;
-    let body = ReaderStream::new(file.take(count)).map_err(error::ErrorInternalServerError);
-
-    Ok(response.insert_header((CONTENT_LENGTH, count)).streaming(body))
+    let mut response = Response::builder()
+        .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header(CONTENT_TYPE, mime)
+        .header(ACCEPT_RANGES, "bytes")
+        .header(ETAG, etag)
+        .header(LAST_MODIFIED, last_modified)
+        .header(CONTENT_LENGTH, count);
+    if let Some(range) = &range {
+        response = response.header(CONTENT_RANGE, format!("bytes {}-{}/{len}", range.start(), range.end()));
+    }
+    response.body(body).map_err(|e| HttpError::internal(e.to_string()))
 }
 
 /// Whether an `If-None-Match` header lists `etag`. Weak tags count: this only decides whether to
@@ -382,7 +378,7 @@ mod encoder_tests {
         format!("echo ts > '{}'", partial_path(output).display())
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn requests_for_one_segment_share_an_encode() {
         let dir = tempfile::tempdir().unwrap();
         let (output, runs) = (dir.path().join("0.ts"), dir.path().join("runs"));
@@ -397,7 +393,7 @@ mod encoder_tests {
         assert!(!partial_path(&output).exists());
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn caps_encodes_running_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let (lock, overlaps) = (dir.path().join("lock"), dir.path().join("overlaps"));
@@ -421,7 +417,7 @@ mod encoder_tests {
         assert!(!overlaps.exists());
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn tells_requests_to_come_back_when_full() {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("0.ts");
@@ -430,10 +426,10 @@ mod encoder_tests {
         let _taken = encoder.slots.acquire().await.unwrap();
         let result = encode(&encoder, &output, write_partial(&output)).await;
         assert!(matches!(result, Err(SegmentError::Busy)));
-        assert_eq!(result.unwrap_err().into_actix().as_response_error().status_code(), 503);
+        assert_eq!(result.unwrap_err().into_response().status(), 503);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn failed_encodes_leave_nothing_behind() {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("0.ts");
@@ -444,7 +440,7 @@ mod encoder_tests {
         assert!(!output.exists() && !partial_path(&output).exists());
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn abandoned_encodes_stop_and_clean_up() {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("0.ts");

@@ -1,29 +1,29 @@
 //! Health, status and shutdown. Types in `srv_core::api::server`.
-use actix_web::{HttpResponse, web};
+use axum::{Json, extract::State, http::StatusCode};
 use srv_core::{
     api::server::{Features, Health, ServerStatus},
     host::{feed_store, video},
 };
 
 use super::Authed;
-use crate::{AppState, error::HttpError, with_host};
+use crate::{Engine, error::HttpError, with_host};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub async fn health(state: web::Data<AppState>) -> web::Json<Health> {
-    web::Json(Health {
+pub async fn health(State(state): State<Engine>) -> Json<Health> {
+    Json(Health {
         version: VERSION.into(),
         uptime_secs: state.started.elapsed().as_secs(),
         build: srv_core::BUILD_ID.into(),
-        features: Features { server_control: true, transcoding: state.config.transcode.enabled },
+        features: Features { server_control: state.shutdown.is_some(), transcoding: state.config.transcode.enabled },
     })
 }
 
-pub async fn status(state: web::Data<AppState>, authed: Authed) -> Result<web::Json<ServerStatus>, HttpError> {
+pub async fn status(State(state): State<Engine>, authed: Authed) -> Result<Json<ServerStatus>, HttpError> {
     authed.require_admin()?;
     let (feeds, videos) = with_host(&state, |host| Ok((feed_store::list(host)?.len() as u64, video::count(host)?))).await?;
     let config = &state.config;
-    Ok(web::Json(ServerStatus {
+    Ok(Json(ServerStatus {
         version: VERSION.into(),
         uptime_secs: state.started.elapsed().as_secs(),
         pid: std::process::id(),
@@ -35,11 +35,10 @@ pub async fn status(state: web::Data<AppState>, authed: Authed) -> Result<web::J
     }))
 }
 
-pub async fn shutdown(state: web::Data<AppState>, authed: Authed) -> Result<HttpResponse, HttpError> {
+pub async fn shutdown(State(state): State<Engine>, authed: Authed) -> Result<StatusCode, HttpError> {
     authed.require_admin()?;
-    let handle = state.server.get().cloned().ok_or_else(|| HttpError::unavailable("server is still starting"))?;
-    slog::info!(state.log, "Shutdown requested by {}", authed.fingerprint);
-    // After this response is sent: graceful, so in-flight streams finish.
-    actix_web::rt::spawn(async move { handle.stop(true).await });
-    Ok(HttpResponse::NoContent().finish())
+    let shutdown = state.shutdown.as_ref().ok_or_else(|| HttpError::not_found("this host can't be stopped from here"))?;
+    tracing::info!("Shutdown requested by {}", authed.fingerprint);
+    shutdown.cancel();
+    Ok(StatusCode::NO_CONTENT)
 }
