@@ -5,7 +5,7 @@ export type VideoStatus = 'pending' | 'processing' | 'ready' | 'failed';
 export type ListKind = 'block' | 'allow';
 
 export interface ErrorBody { error: string }
-export interface Health { version: string; uptime_secs: number; build?: string }
+export interface Health { version: string; uptime_secs: number; build?: string; features?: { server_control: boolean; transcoding: boolean } }
 export interface ServerStatus {
   version: string; uptime_secs: number; pid: number; public_url: string;
   bind: string; port: number; feeds: number; videos: number;

@@ -178,6 +178,10 @@ impl Ctx {
         self.request(Method::DELETE, target)
     }
 
+    pub fn head(&self, target: &str) -> Req {
+        self.request(Method::HEAD, target)
+    }
+
     // ---- Logging in ----
 
     /// Asks for a nonce and signs it for `audience`, giving the body of a token request.

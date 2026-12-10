@@ -10,6 +10,8 @@ pub async fn health_needs_no_login(ctx: Arc<Ctx>) -> Result<()> {
     let health = ctx.get("/api/v1/health").send().await?.ok()?.json()?;
     anyhow::ensure!(health["version"].is_string(), "no version in {health}");
     anyhow::ensure!(health["build"].is_string(), "no build in {health}");
+    anyhow::ensure!(health["features"]["server_control"].is_boolean(), "no server_control in {health}");
+    check_eq!(health["features"]["transcoding"], json!(ctx.host.transcoding), "whether it says it transcodes");
     Ok(())
 }
 

@@ -63,6 +63,7 @@ pub fn all() -> Vec<Scenario> {
         Anything access::teasers_show_the_feed_but_not_the_videos,
         Transcoding access::scaled_video_follows_the_feeds_access_rules,
         Anything media::streams_support_seeking,
+        Anything media::files_can_be_checked_without_fetching_them,
         Anything media::missing_things_are_not_found,
         Transcoding media::uploads_are_converted_before_being_shown,
         Transcoding media::compatible_uploads_are_only_rewrapped,

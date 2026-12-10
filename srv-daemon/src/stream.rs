@@ -2,7 +2,7 @@
 //! players can seek, and on-demand HLS for other resolutions.
 use actix_web::{
     HttpRequest, HttpResponse, Result, error,
-    http::header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER},
+    http::header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER},
     web,
 };
 use chrono::{DateTime, Utc};
@@ -277,14 +277,18 @@ async fn serve(log: Logger, stored: StoredFile, req: &HttpRequest) -> Result<Htt
     let len = metadata.len();
     let modified: DateTime<Utc> = metadata.modified().map_err(error::ErrorInternalServerError)?.into();
     let last_modified = modified.format(HTTP_DATE).to_string();
+    let etag = format!("\"{len:x}-{:x}\"", modified.timestamp_nanos_opt().unwrap_or_default());
 
     let headers = req.headers();
+    if headers.get(IF_NONE_MATCH).and_then(|h| h.to_str().ok()).is_some_and(|tags| none_match_hits(tags, &etag)) {
+        return Ok(HttpResponse::NotModified().insert_header((ETAG, etag)).insert_header((LAST_MODIFIED, last_modified)).finish());
+    }
     let range_header = headers.get(RANGE).and_then(|h| h.to_str().ok());
     // If-Range: only honour the range if the client's copy is still current.
     let if_range_ok = headers
         .get(IF_RANGE)
         .and_then(|h| h.to_str().ok())
-        .is_none_or(|date| date == last_modified);
+        .is_none_or(|validator| validator == etag || validator == last_modified);
 
     let range = match range_header.filter(|_| if_range_ok).map(|h| parse_range(h, len)) {
         Some(Ok(range)) => Some(range),
@@ -308,6 +312,7 @@ async fn serve(log: Logger, stored: StoredFile, req: &HttpRequest) -> Result<Htt
     response
         .content_type(mime)
         .insert_header((ACCEPT_RANGES, "bytes"))
+        .insert_header((ETAG, etag))
         .insert_header((LAST_MODIFIED, last_modified));
 
     let (start, count) = range.map_or((0, len), |r| (*r.start(), r.end() - r.start() + 1));
@@ -316,6 +321,12 @@ async fn serve(log: Logger, stored: StoredFile, req: &HttpRequest) -> Result<Htt
     let body = ReaderStream::new(file.take(count)).map_err(error::ErrorInternalServerError);
 
     Ok(response.insert_header((CONTENT_LENGTH, count)).streaming(body))
+}
+
+/// Whether an `If-None-Match` header lists `etag`. Weak tags count: this only decides whether to
+/// send the file again.
+fn none_match_hits(tags: &str, etag: &str) -> bool {
+    tags.split(',').map(str::trim).any(|tag| tag == "*" || tag.trim_start_matches("W/") == etag)
 }
 
 #[derive(Debug, PartialEq)]
@@ -449,7 +460,16 @@ mod encoder_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{RangeError::*, parse_range};
+    use super::{RangeError::*, parse_range, none_match_hits};
+
+    #[test]
+    fn none_match() {
+        let etag = "\"a-1\"";
+        for hit in ["\"a-1\"", "W/\"a-1\"", "\"b\", \"a-1\"", "*"] {
+            assert!(none_match_hits(hit, etag), "{hit}");
+        }
+        assert!(!none_match_hits("\"b\"", etag));
+    }
 
     #[test]
     fn closed_range() {

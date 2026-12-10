@@ -42,6 +42,27 @@ pub async fn streams_support_seeking(ctx: Arc<Ctx>) -> Result<()> {
     Ok(())
 }
 
+pub async fn files_can_be_checked_without_fetching_them(ctx: Arc<Ctx>) -> Result<()> {
+    let (_, slug, _) = ctx.published_video().await?;
+    let url = sources(&ctx.feed(&slug, None).await?)?[0].url.clone();
+    let whole = ctx.get(&url).send().await?.ok()?;
+    let etag = whole.header("etag").context("no ETag")?.to_string();
+
+    let head = ctx.head(&url).send().await?.ok()?;
+    ensure!(head.body.is_empty(), "HEAD sent {} bytes", head.body.len());
+    check_eq!(head.header("content-length"), whole.header("content-length"), "the length from HEAD");
+    check_eq!(head.header("content-type"), whole.header("content-type"), "the type from HEAD");
+    check_eq!(head.header("etag"), Some(etag.as_str()), "the ETag from HEAD");
+
+    // Only what's changed has to be sent again.
+    ctx.get(&url).header("if-none-match", &etag).send().await?.expect(StatusCode::NOT_MODIFIED)?;
+    ctx.get(&url).header("if-none-match", "\"something-else\"").send().await?.ok()?;
+    // A range is only for the copy it came from.
+    ctx.get(&url).header("range", "bytes=0-9").header("if-range", &etag).send().await?.expect(StatusCode::PARTIAL_CONTENT)?;
+    ctx.get(&url).header("range", "bytes=0-9").header("if-range", "\"something-else\"").send().await?.ok()?;
+    Ok(())
+}
+
 pub async fn missing_things_are_not_found(ctx: Arc<Ctx>) -> Result<()> {
     for uri in ["/stream/no-such-video", "/stream/no-such-video/hls", "/thumbnail/no-such-video", "/feeds/no-such-feed.xml", "/feeds/no-such-feed/image"] {
         ctx.get(uri).send().await?.expect(StatusCode::NOT_FOUND)?;

@@ -11,7 +11,7 @@ Start, stop and restart the server, and read its log. After changing settings, a
 Choose a file (MP4, MOV, WebM or MKV), then add a title and optionally:
 
 - a description and comma-separated tags
-- a thumbnail (PNG, JPEG or WebP, up to 5 MiB)
+- a thumbnail (PNG, JPEG or WebP, up to 4 MiB)
 - **References**, for links such as sponsors, sources and credits
 - **Related videos**, which viewers are shown first in Up next. Paste their video links here.
 

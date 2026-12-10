@@ -1,7 +1,7 @@
 //! Health, status and shutdown. Types in `srv_core::api::server`.
 use actix_web::{HttpResponse, web};
 use srv_core::{
-    api::server::{Health, ServerStatus},
+    api::server::{Features, Health, ServerStatus},
     host::{feed_store, video},
 };
 
@@ -15,6 +15,7 @@ pub async fn health(state: web::Data<AppState>) -> web::Json<Health> {
         version: VERSION.into(),
         uptime_secs: state.started.elapsed().as_secs(),
         build: srv_core::BUILD_ID.into(),
+        features: Features { server_control: true, transcoding: state.config.transcode.enabled },
     })
 }
 
