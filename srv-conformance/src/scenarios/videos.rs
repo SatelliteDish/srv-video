@@ -198,7 +198,7 @@ pub async fn bad_uploads_in_parts_are_refused(ctx: Arc<Ctx>) -> Result<()> {
     let etag = ctx.send_part(&admin, &session, &[b'x'; 500], 1).await?;
     let finish = json!({ "parts": [{ "number": 1, "etag": etag }] });
     ctx.post(&format!("/api/v1/uploads/{id}/complete")).token(&admin).json(&finish).send().await?.expect(StatusCode::BAD_REQUEST)?;
-    check_eq!(ctx.get(&format!("/api/v1/feeds/{slug}/videos")).token(&admin).send().await?.ok()?.json()?, json!([]), "the videos");
+    check_eq!(ctx.get(&format!("/api/v1/feeds/{slug}/videos")).token(&admin).send().await?.ok()?.json()?["videos"], json!([]), "the videos");
     ctx.delete(&format!("/api/v1/uploads/{id}")).token(&admin).send().await?.expect(StatusCode::NO_CONTENT)?;
     Ok(())
 }
@@ -252,6 +252,40 @@ pub async fn the_client_uploads_and_resumes(ctx: Arc<Ctx>) -> Result<()> {
             ensure!(ctx.get(&post.src_set[0].url).send().await?.ok()?.body == video, "a video came back different");
         }
     }
+    Ok(())
+}
+
+pub async fn long_lists_come_in_pages(ctx: Arc<Ctx>) -> Result<()> {
+    let token = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&token, ctx.admin()).await?;
+    let uri = format!("/api/v1/feeds/{slug}/videos");
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ids.push(ctx.upload(&token, &slug, &ctx.host.clip).await?);
+    }
+
+    let (mut seen, mut after) = (Vec::new(), None::<String>);
+    loop {
+        let target = match &after {
+            Some(after) => format!("{uri}?limit=2&after={after}"),
+            None => format!("{uri}?limit=2"),
+        };
+        let page = ctx.get(&target).token(&token).send().await?.ok()?.json()?;
+        let videos = page["videos"].as_array().context("no videos")?;
+        ensure!(videos.len() <= 2, "asked for 2, got {}", videos.len());
+        seen.extend(videos.iter().map(|v| v["id"].as_str().unwrap_or_default().to_string()));
+        match page["next"].as_str() {
+            Some(next) => after = Some(next.to_string()),
+            None => break,
+        }
+        ensure!(seen.len() <= ids.len(), "more pages than videos");
+    }
+    let mut expected = ids.clone();
+    seen.sort();
+    expected.sort();
+    check_eq!(seen, expected, "the videos across all pages");
+
+    ctx.get(&format!("{uri}?after=nonsense")).token(&token).send().await?.expect(StatusCode::BAD_REQUEST)?;
     Ok(())
 }
 

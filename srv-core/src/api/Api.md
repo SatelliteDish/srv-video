@@ -31,6 +31,9 @@ Everything a host serves sits under its base URL, which is usually just its orig
 
 Clients only have a feed link or a URL from a feed, so they find the base from what comes before `/api/v1/` or `/feeds/` in its path (`mount_path`). That can't come from the feed itself: signing in to a private feed has to happen before it can be read. Bearer tokens only go to URLs under that base.
 
+## Delivering files
+Clients take links to video from the feed, and a host can answer them directly or redirect, so video can come from a CDN rather than the host itself. Clients and players have to follow redirects, including for byte ranges, and clients mustn't send a login along to wherever they're redirected. Direct video (`/stream/{id}`) supports `Range`, `If-Range`, `HEAD` and `ETag`, wherever it ends up being served from.
+
 ## Routes
 
 | Route | Methods | Who |
@@ -72,6 +75,11 @@ A video arrives in parts, so an interrupted upload can carry on where it stopped
 Part URLs are the permission to send a part, so clients must not send a bearer token to them: a host can point them at another service, such as an object store. One starting with `/` is relative to the host's base URL. Every part except the last must be exactly `part_size` bytes.
 
 A file that isn't a recognisable video is refused when finishing, and the upload stays so it can be sent again. A thumbnail goes separately, once the video exists.
+
+## Limits
+Hosts can have limits of their own, as what fits on one doesn't always fit on another: a serverless host takes smaller requests than a server of your own. Anything too big is refused with 413. In particular, a list set with `/feeds/{slug}/access/{kind}` can be as much as 16 MiB on `srv-daemon`, and around 5 MiB where requests pass through a serverless function.
+
+`/feeds/{slug}/videos` comes in pages: `{ videos, next }`. Ask for the next with `?after=<next>`, until `next` is null. `?limit=` asks for fewer than the most a page can have. `next` is only meaningful to the host that gave it.
 
 ## Signed comments and ratings
 Comments and ratings are signed by the author's key over messages that include their content, built by `comment_message` and `rating_message`:

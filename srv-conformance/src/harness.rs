@@ -303,7 +303,8 @@ impl Ctx {
     /// The video's entry in its feed's management list.
     pub async fn listed(&self, token: &str, slug: &str, id: &str) -> Result<Value> {
         let list = self.get(&format!("/api/v1/feeds/{slug}/videos")).token(token).send().await?.ok()?.json()?;
-        list.as_array()
+        list["videos"]
+            .as_array()
             .and_then(|videos| videos.iter().find(|v| v["id"] == id))
             .cloned()
             .with_context(|| format!("video {id} isn't listed"))

@@ -52,6 +52,14 @@ const THUMBNAIL_DIR: &str = "thumbnails";
 /// Chunk size for reading local files into an upload.
 pub const CHUNK_SIZE: usize = 8 * 1024 * 1024;
 
+/// Part of a feed's list of videos.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoPage {
+    pub videos: Vec<VideoInfo>,
+    /// Where the next page starts, as `after`. `None` on the last.
+    pub next: Option<String>,
+}
+
 /// A published video, as listed to its owner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VideoInfo {
@@ -423,6 +431,34 @@ pub fn list(host: &Host, feed: &str) -> Result<Vec<VideoInfo>> {
         .query_map([feed], from_row)?
         .collect::<rusqlite::Result<_>>()
         .map_err(Into::into)
+}
+
+/// A page of a feed's videos, newest first, and where the next page starts if there is one.
+/// `limit` is clamped to [`api::videos::MAX_PAGE`]. `after` is a position an earlier page gave.
+pub fn page(host: &Host, feed: &str, limit: usize, after: Option<&str>) -> Result<VideoPage> {
+    let limit = limit.clamp(1, api::videos::MAX_PAGE);
+    let after = after
+        .map(|cursor| {
+            let (created_at, id) = cursor.split_once(':').ok_or_else(|| Error::Invalid("that isn't a position in this list".into()))?;
+            let created_at = created_at.parse::<u64>().map_err(|_| Error::Invalid("that isn't a position in this list".into()))?;
+            Ok::<_, Error>((created_at, id.to_string()))
+        })
+        .transpose()?;
+    let sql = format!(
+        "{SELECT} WHERE feed = ?1 AND (?2 IS NULL OR created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4"
+    );
+    let mut statement = host.db.prepare(&sql)?;
+    let (created_at, id) = after.map_or((None, None), |(created_at, id)| (Some(created_at), Some(id)));
+    // One extra, to see if there's a next page without another query.
+    let mut videos = statement
+        .query_map(params![feed, created_at, id, limit + 1], from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let next = (videos.len() > limit).then(|| {
+        videos.truncate(limit);
+        let last = videos.last().expect("limit is at least 1");
+        format!("{}:{}", last.created_at, last.id)
+    });
+    Ok(VideoPage { videos, next })
 }
 
 /// Checks what a creator sets on a video: a title, and related videos as srv links.
@@ -895,6 +931,44 @@ mod tests {
         assert!(up.commit(&host, meta("V"), Some(PNG)).is_err());
 
         assert_eq!(files(&host), Vec::<String>::new());
+    }
+
+    #[test]
+    fn listing_in_pages() {
+        let (host, _dir) = host_with_feeds(&["cats", "dogs"]);
+        let upload = |feed: &str, title: &str, at: u64| {
+            let mut staged = StagedUpload::new(&host, feed).unwrap();
+            staged.write(&mp4(100)).unwrap();
+            let info = staged.commit(&host, meta(title), None).unwrap();
+            host.db.execute("UPDATE videos SET created_at = ?2 WHERE id = ?1", params![info.id, at]).unwrap();
+            info.id
+        };
+        // Some at the same moment, which paging mustn't skip or repeat.
+        let mut ids: Vec<(u64, String)> = (0..7).map(|i| (i / 3, upload("cats", &format!("v{i}"), i / 3))).collect();
+        upload("dogs", "other", 1);
+        ids.sort();
+        ids.reverse();
+        let expected: Vec<String> = ids.into_iter().map(|(_, id)| id).collect();
+
+        let (mut seen, mut after, mut pages) = (Vec::new(), None::<String>, 0);
+        loop {
+            let page = page(&host, "cats", 3, after.as_deref()).unwrap();
+            assert!(page.videos.len() <= 3);
+            seen.extend(page.videos.into_iter().map(|v| v.id));
+            pages += 1;
+            after = page.next;
+            if after.is_none() {
+                break;
+            }
+        }
+        assert_eq!((seen, pages), (expected, 3));
+
+        // Limits are clamped, and nonsense is refused.
+        assert_eq!(page(&host, "cats", 0, None).unwrap().videos.len(), 1);
+        for bad in ["nonsense", "x:y"] {
+            assert!(matches!(page(&host, "cats", 3, Some(bad)), Err(Error::Invalid(_))), "{bad}");
+        }
+        assert!(page(&host, "cats", 10, None).unwrap().next.is_none());
     }
 
     #[test]

@@ -1,9 +1,12 @@
 //! Videos: listing, editing and deleting. Owners of the feed and admins only. Uploading is in
 //! [`uploads`](super::uploads).
-pub use crate::{feed::VideoMetadata, host::video::VideoInfo};
+pub use crate::{feed::VideoMetadata, host::video::{VideoInfo, VideoPage}};
 
-/// `GET`: the feed's videos, newest first.
+/// `GET`: a [`VideoPage`] of the feed's videos, newest first. Takes `limit` (at most [`MAX_PAGE`]) and
+/// `after`, which is the last page's `next`.
 pub const FEED_VIDEOS: &str = "/api/v1/feeds/{slug}/videos";
+/// How many videos a page can have. Also what a page has if the request doesn't say.
+pub const MAX_PAGE: usize = 200;
 /// `PUT` [`VideoMetadata`], `DELETE`.
 pub const VIDEO: &str = "/api/v1/videos/{id}";
 /// `PUT` the image file as the body (PNG, JPEG or WebP, up to
@@ -12,9 +15,22 @@ pub const VIDEO_THUMBNAIL: &str = "/api/v1/videos/{id}/thumbnail";
 
 #[cfg(feature = "client")]
 impl super::ApiClient {
+    /// All of a feed's videos, however many pages that takes.
     pub async fn list_videos(&self, feed: &str) -> crate::Result<Vec<VideoInfo>> {
         let url = self.url(&super::path(FEED_VIDEOS, "{slug}", feed));
-        self.authed(|http| http.get(&url)).await
+        let (mut videos, mut after) = (Vec::new(), None::<String>);
+        loop {
+            let target = match &after {
+                Some(after) => reqwest::Url::parse_with_params(&url, [("after", after)]).map_err(|e| crate::Error::Invalid(e.to_string()))?.to_string(),
+                None => url.clone(),
+            };
+            let page: VideoPage = self.authed(|http| http.get(&target)).await?;
+            videos.extend(page.videos);
+            after = page.next;
+            if after.is_none() {
+                return Ok(videos);
+            }
+        }
     }
 
     /// Uploads `file` to `feed`, calling `progress(bytes_sent, total)` as it goes, and trying again

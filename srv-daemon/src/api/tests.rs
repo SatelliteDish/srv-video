@@ -353,7 +353,7 @@ async fn upload_list_edit_delete() {
     let req = test::TestRequest::get().uri(&format!("/stream/{id}")).to_request();
     assert_eq!(test::call_and_read_body(&app, req).await.as_ref(), video.as_slice());
 
-    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await;
+    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await["videos"].clone();
     assert_eq!(list.as_array().unwrap().len(), 1);
 
     let video_uri = spec::path(spec::videos::VIDEO, "{id}", &id);
@@ -862,7 +862,7 @@ async fn unreadable_uploads_fail_when_converted() {
 
     let admin = login(&app, &f.admin).await;
     let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
-    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await;
+    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await["videos"].clone();
     assert_eq!(list[0]["status"], "failed");
     assert!(list[0]["status_error"].as_str().unwrap().contains("can't be read"), "{list}");
     let req = test::TestRequest::get().uri(&format!("/stream/{id}")).to_request();
@@ -881,7 +881,7 @@ async fn failed_conversions_are_reported_to_the_owner() {
 
     let admin = login(&app, &f.admin).await;
     let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
-    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await;
+    let list = json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await["videos"].clone();
     assert_eq!(list[0]["status"], "failed");
     assert!(list[0]["status_error"].as_str().unwrap().contains("can't be read"), "{list}");
 
@@ -932,7 +932,7 @@ async fn videos_wait_for_ffmpeg_to_come_back() {
 
     let admin = login(&app, &f.admin).await;
     let uri = spec::path(spec::videos::FEED_VIDEOS, "{slug}", "cats");
-    let status = async || json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await[0]["status"].clone();
+    let status = async || json_of(test::call_service(&app, authed(test::TestRequest::get().uri(&uri), &admin)).await).await["videos"][0]["status"].clone();
 
     let missing = restarted_with(&f, TranscodeConfig { ffmpeg_bin: Some("/nonexistent/ffmpeg".into()), ..Default::default() });
     assert!(!crate::worker::run_next_job(&missing).await.unwrap());

@@ -130,7 +130,18 @@ export class ApiClient {
     this.json<AccessLists>(`${this.feedPath(slug)}/access/${kind}`, 'PUT', entries);
 
   // ---- Videos ----
-  listVideos = (slug: string) => this.json<VideoInfo[]>(`${this.feedPath(slug)}/videos`);
+  /** All of a feed's videos, however many pages that takes. */
+  async listVideos(slug: string): Promise<VideoInfo[]> {
+    const videos: VideoInfo[] = [];
+    let after: string | null = null;
+    do {
+      const query: string = after ? `?after=${encodeURIComponent(after)}` : '';
+      const page: { videos: VideoInfo[]; next: string | null } = await this.json(`${this.feedPath(slug)}/videos${query}`);
+      videos.push(...page.videos);
+      after = page.next;
+    } while (after);
+    return videos;
+  }
   /** Starts an upload. See src/host/parts.ts for sending it. */
   startUpload = (slug: string, meta: VideoMetadata, size: number) => this.json<UploadSession>(`${this.feedPath(slug)}/uploads`, 'POST', { meta, size });
   uploadSession = (id: string) => this.json<UploadSession>(this.uploadUrl(id));

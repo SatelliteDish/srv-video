@@ -1,7 +1,7 @@
 //! Video management. Types in `srv_core::api::videos`, and uploading is in [`super::uploads`].
 use actix_web::{HttpResponse, web};
 use srv_core::{
-    api::videos::{VideoInfo, VideoMetadata},
+    api::videos::{MAX_PAGE, VideoInfo, VideoMetadata, VideoPage},
     host::{Host, feed_store, video},
 };
 
@@ -17,13 +17,19 @@ fn owned_video(host: &Host, id: &str, authed: &Authed) -> srv_core::Result<Video
     Ok(video)
 }
 
-pub async fn list(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>) -> Json<Vec<VideoInfo>> {
-    let videos = with_host(&state, move |host| {
+#[derive(serde::Deserialize)]
+pub struct PageQuery {
+    limit: Option<usize>,
+    after: Option<String>,
+}
+
+pub async fn list(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>, query: web::Query<PageQuery>) -> Json<VideoPage> {
+    let page = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
-        video::list(host, &slug)
+        video::page(host, &slug, query.limit.unwrap_or(MAX_PAGE), query.after.as_deref())
     })
     .await?;
-    Ok(web::Json(videos))
+    Ok(web::Json(page))
 }
 
 pub async fn update(
