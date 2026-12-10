@@ -45,6 +45,11 @@ async function untilReady(client: ApiClient, feed: string, id: string) {
 }
 
 suite('against a real daemon', () => {
+  // Jest runs the body of a skipped suite too, and setting up needs a real host and key.
+  if (!(HOST && PEM && CLIP)) {
+    test.skip('needs SRV_TEST_HOST, SRV_TEST_ADMIN_PEM and SRV_TEST_CLIP', () => {});
+    return;
+  }
   const admin = nodeAccount(fs.existsSync(PEM ?? '') ? fs.readFileSync(PEM!, 'utf8') : '', 'Admin');
   const client = new ApiClient(HOST!, admin, options());
   const stranger = newAccount('Stranger');
