@@ -1,0 +1,150 @@
+name: Release
+
+# On a version tag, builds everything for each platform, on that platform, checks that it runs, and
+# prepares a draft release, which isn't public until someone publishes it. The Docker image is the
+# exception: pushing the tag publishes it, as `latest` too unless the version has a `-` in it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          inCargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "$version" = "$inCargo" ] || { echo "The tag says $version, and Cargo.toml says $inCargo"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Static, so they run on any Linux. Built in Alpine because musl needs to be what it's built on.
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src rust:1-alpine sh -c '
+            apk add --no-cache musl-dev gcc g++ make perl cmake linux-headers &&
+            cargo build --release --locked -p srv-daemon -p srv-host &&
+            chown -R '"$(id -u):$(id -g)"' target'
+      - name: Check that it's really static
+        run: |
+          file target/release/srv-daemon target/release/srv-host
+          ! file target/release/srv-daemon target/release/srv-host | awk '/dynamically linked/ && !/static-pie/' | grep .
+      - run: deploy/packages/smoke-test.sh target/release
+      - run: deploy/packages/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} tar.gz target/release srv-daemon srv-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  native:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, target: x86_64-apple-darwin, archive: tar.gz, exe: "" }
+          - { os: macos-latest, target: aarch64-apple-darwin, archive: tar.gz, exe: "" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, archive: zip, exe: .exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p srv-daemon -p srv-host
+      - run: deploy/packages/smoke-test.sh target/release
+      - run: deploy/packages/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} ${{ matrix.archive }} target/release srv-daemon${{ matrix.exe }} srv-host${{ matrix.exe }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  # The desktop app. These need GStreamer installed, which they don't bring with them yet, and it
+  # has never been run on macOS or Windows, so a failure here doesn't hold up the rest.
+  desktop:
+    needs: version
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
+      - run: cargo build --release --locked -p srv-gui -p srv-watch
+      - run: deploy/packages/archive.sh srv-desktop-${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu tar.gz target/release srv-gui srv-watch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-x86_64-unknown-linux-gnu
+          path: dist/*
+
+  image:
+    needs: [version, linux]
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: |
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/srv"
+          docker build -f deploy/docker/Dockerfile -t "$image:${{ needs.version.outputs.version }}-${{ matrix.arch }}" .
+          docker push "$image:${{ needs.version.outputs.version }}-${{ matrix.arch }}"
+
+  image-manifest:
+    needs: [version, image]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: |
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/srv"
+          version="${{ needs.version.outputs.version }}"
+          tags=(-t "$image:$version")
+          [[ "$version" == *-* ]] || tags+=(-t "$image:latest")
+          docker buildx imagetools create "${tags[@]}" "$image:$version-amd64" "$image:$version-arm64"
+
+  draft:
+    needs: [version, linux, native, desktop, image-manifest]
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.native.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums and package manifests
+        working-directory: artifacts
+        run: |
+          sha256sum * > SHA256SUMS
+          python3 ../deploy/packages/manifests.py "${{ needs.version.outputs.version }}" "$GITHUB_REPOSITORY" SHA256SUMS packages
+          tar czf package-manifests.tar.gz packages && rm -rf packages
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* --draft --verify-tag --title "srv ${{ needs.version.outputs.version }}" --notes-file CHANGELOG.md

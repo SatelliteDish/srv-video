@@ -58,7 +58,10 @@ async fn stream_address(post: &VideoPost, quality: Option<&str>) -> Result<Strin
 
 /// Opens a video in the default player, and counts the view.
 pub async fn open_in_player(video: &VideoPost, quality: Option<&str>) -> Result<()> {
-    open::that_detached(stream_address(video, quality).await?)?;
+    let address = stream_address(video, quality).await?;
+    // Feeds are untrusted, and this hands it to whatever's registered for that kind of address.
+    anyhow::ensure!(srv_core::feed::reference::is_web_url(&address), "this video's address isn't a web address: {address}");
+    open::that_detached(address)?;
     if let Some(url) = &video.views_url {
         // A view that doesn't get counted is no reason to stop anyone watching.
         let _ = social::record_view(url).await;

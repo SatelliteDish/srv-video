@@ -24,7 +24,7 @@ pub struct Daemon {
 
 impl Daemon {
     /// Starts the daemon at `path`, or without one, the one built next to this program.
-    pub async fn start(path: Option<&Path>, under: &str, admin: &Account, transcoding: bool, http: &Client) -> Result<Self> {
+    pub async fn start(path: Option<&Path>, under: &str, https: bool, admin: &Account, transcoding: bool, http: &Client) -> Result<Self> {
         let path = match path {
             Some(path) => path.to_path_buf(),
             None => {
@@ -34,7 +34,9 @@ impl Daemon {
         };
         let dir = tempfile::tempdir()?;
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
-        let base = Url::parse(&format!("http://127.0.0.1:{port}{under}"))?;
+        let scheme = if https { "https" } else { "http" };
+        let base = Url::parse(&format!("{scheme}://127.0.0.1:{port}{under}"))?;
+        let local_port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
         let log = std::fs::File::create(dir.path().join("daemon.log"))?;
 
         // HOME and friends too, so nothing here reads or writes this machine's real srv setup.
@@ -46,6 +48,7 @@ impl Daemon {
             .env("SRV_PUBLIC_URL", base.as_str().trim_end_matches('/'))
             .env("SRV_SERVER__BIND", "127.0.0.1")
             .env("SRV_SERVER__PORT", port.to_string())
+            .env("SRV_SERVER__LOCAL_PORT", local_port.to_string())
             .env("SRV_ADMINS", format!("[\"{}\"]", admin.fingerprint()))
             .env("SRV_TRANSCODE__ENABLED", transcoding.to_string())
             .stdout(log.try_clone()?)

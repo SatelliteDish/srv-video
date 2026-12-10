@@ -19,7 +19,7 @@ Handlers ask for one of three actions through `access::require`:
 `is_allowed` holds the core rule: the owner and admins always pass, and anonymous viewers pass only on public feeds. Watching can't be blocked on a public feed, since anyone can watch without an account.
 
 ## Identifying the viewer
-`Viewer` in `srv-server/src/api/auth.rs` takes a bearer login or a `?access=` token, as described in [[Api#Access tokens]]. Lists are re-checked on every request, so tokens can't outlive a removal.
+`Viewer` in `srv-server/src/api/auth.rs` takes a bearer login or a `?access=` token, as described in [[Api#Access tokens]]. Lists are re-checked on every request, so tokens can't outlive a removal. Video in object storage is different: once the host has given out a signed link it isn't asked again, so someone removed from a list can keep using one until it expires. That's at least 6 hours, or twice the video's length if longer.
 
 Members get a personalised feed: `render_for` adds access tokens to their URLs. `load_feed` in `srv-core/src/watch/load.rs` uses that to tell whether a teaser was served to a member.
 

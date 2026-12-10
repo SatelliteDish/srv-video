@@ -1,0 +1,27 @@
+# A host with its own HTTPS certificate from Let's Encrypt. Point your domain at this machine, make
+# sure port 443 is open to the internet, and then:
+#
+#   SRV_DOMAIN=video.example.com SRV_EMAIL=you@example.com docker compose up -d
+#   docker compose exec srv srv-host admin add <your account's fingerprint>
+#   docker compose restart srv
+services:
+  srv:
+    image: ghcr.io/satellitedish/srv:latest
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    # So that ffmpeg's finished processes get cleaned up.
+    init: true
+    ports:
+      - "443:8443"
+    environment:
+      SRV_PUBLIC_URL: https://${SRV_DOMAIN:?set SRV_DOMAIN to this host's domain}
+      SRV_SERVER__PORT: 8443
+      SRV_SERVER__TLS__ACME_DOMAINS: '["${SRV_DOMAIN}"]'
+      SRV_SERVER__TLS__ACME_EMAIL: ${SRV_EMAIL:?set SRV_EMAIL to where Let's Encrypt can reach you}
+    volumes:
+      - srv-data:/data
+
+volumes:
+  srv-data:

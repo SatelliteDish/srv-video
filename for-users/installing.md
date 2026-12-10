@@ -1,14 +1,28 @@
 # Installing
 
-There are no ready-made downloads yet, so for now you build srv from source. This needs [Rust](https://rustup.rs) and Git, and the desktop app needs GStreamer as well.
+Download the file for your system from the [releases page](https://github.com/SatelliteDish/srv-video/releases), and unpack it somewhere on your `PATH`. Keep `srv-daemon` in the same folder as `srv-host`.
+
+| File | For |
+|---|---|
+| `srv-…-x86_64-unknown-linux-musl.tar.gz` | Linux on most PCs and servers |
+| `srv-…-aarch64-unknown-linux-musl.tar.gz` | Linux on ARM, such as a Raspberry Pi 4 or newer |
+| `srv-…-aarch64-apple-darwin.tar.gz` | Macs with Apple silicon |
+| `srv-…-x86_64-apple-darwin.tar.gz` | Macs with Intel |
+| `srv-…-x86_64-pc-windows-msvc.zip` | Windows |
+| `srv-desktop-…-x86_64-unknown-linux-gnu.tar.gz` | The desktop app and `srv-watch`, Linux only for now |
+
+Hosting on a server? [[docker|Docker]] has everything in one image, and [[choosing-a-setup|Choosing a setup]] compares the options.
+
+## Building from source
+The desktop app on macOS and Windows, and the very latest changes, need building from source. This needs [Rust](https://rustup.rs) and Git, and GStreamer's development files for the app:
 
 ```bash
-git clone <this repository's address>
-cd srv
+git clone https://github.com/SatelliteDish/srv-video
+cd srv-video
 cargo build --release --workspace
 ```
 
-The tools end up in `target/release/`: `srv-gui`, `srv-watch`, `srv-host` and `srv-daemon`. Keep `srv-daemon` in the same folder as `srv-gui` and `srv-host`, or on your `PATH`, so they can start it.
+The tools end up in `target/release/`.
 
 ## For watching in the desktop app
 Install GStreamer with its plugins, which is what plays the video. On Arch Linux:

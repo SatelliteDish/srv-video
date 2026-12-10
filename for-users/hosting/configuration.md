@@ -23,6 +23,10 @@ Settings are saved in a file called `host.json`, which you can also edit by hand
 | `public_url` | `http://127.0.0.1:8080` | The address viewers reach this host at. Every link in your feeds is built from it |
 | `server.bind` | `127.0.0.1` | Where to listen. Use `0.0.0.0` to accept connections from other machines |
 | `server.port` | `8080` | The port to listen on |
+| `server.tls.domains` | empty | The domains to get an [[https|HTTPS]] certificate for, separated by commas |
+| `server.tls.email` | empty | Where Let's Encrypt can reach you about your certificates |
+| `server.tls.cert_file`, `server.tls.key_file` | empty | Your own HTTPS certificate and its key, instead of getting one |
+| `server.local_port` | `8081` | With HTTPS on, the port `srv-host` and the app use, only from this machine |
 | `admins` | empty | Fingerprints of admin accounts |
 | `max_upload_bytes` | 10 GiB | The largest video file accepted |
 | `data_dir` | see below | Where videos and the database are kept |

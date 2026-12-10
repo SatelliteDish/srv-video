@@ -68,6 +68,16 @@ pub struct TranscodeConfig {
     /// Conversions happen somewhere else, so new videos wait for that even without ffmpeg here.
     #[serde(default)]
     pub elsewhere: bool,
+    /// How long converting one video can take before it's given up on, in seconds.
+    #[serde(default = "default_conversion_secs")]
+    pub max_conversion_secs: u64,
+    /// How long encoding one segment can take before it's given up on, in seconds.
+    #[serde(default = "default_segment_secs")]
+    pub max_segment_secs: u64,
+    /// How much memory one run of ffmpeg can use, in MiB, on systems that can enforce it. ffmpeg
+    /// reads files anyone with an upload could have made, so this limits what one of those can do.
+    #[serde(default = "default_ffmpeg_memory_mib")]
+    pub max_ffmpeg_memory_mib: u64,
 }
 
 /// Object storage for a host. Videos go straight to and from it, rather than through the host.
@@ -112,6 +122,44 @@ pub struct CdnConfig {
 pub struct ServerConfig {
     pub bind: String,
     pub port: u16,
+    /// Speak HTTPS on `port`. Without this, it's plain HTTP, for behind something that does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<TlsConfig>,
+    /// With `tls`, a port for tools on this machine, on plain HTTP and only reachable from here.
+    #[serde(default = "default_local_port")]
+    pub local_port: u16,
+}
+
+fn default_local_port() -> u16 {
+    8081
+}
+
+/// Where a host gets its HTTPS certificate: files you keep up to date, or Let's Encrypt, which needs
+/// the server reachable on port 443 at `acme_domains`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TlsConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acme_domains: Vec<String>,
+    /// Where Let's Encrypt can say if something's wrong with your certificates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_email: Option<String>,
+    /// For a certificate authority other than Let's Encrypt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_directory: Option<String>,
+    /// The certificate authority that `acme_directory` itself uses, if it isn't a public one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_directory_ca_file: Option<PathBuf>,
+}
+
+impl ServerConfig {
+    /// The port tools on this machine use, which isn't `port` if that's speaking HTTPS.
+    pub fn loopback_port(&self) -> u16 {
+        if self.tls.is_some() { self.local_port } else { self.port }
+    }
 }
 
 impl Default for HostConfig {
@@ -132,6 +180,18 @@ impl Default for HostConfig {
     }
 }
 
+fn default_conversion_secs() -> u64 {
+    24 * 60 * 60
+}
+
+fn default_segment_secs() -> u64 {
+    5 * 60
+}
+
+fn default_ffmpeg_memory_mib() -> u64 {
+    8 * 1024
+}
+
 impl Default for TranscodeConfig {
     fn default() -> Self {
         Self {
@@ -141,6 +201,9 @@ impl Default for TranscodeConfig {
             max_concurrent_segments: 2,
             cache_max_bytes: 20 * 1024 * 1024 * 1024,
             elsewhere: false,
+            max_conversion_secs: default_conversion_secs(),
+            max_segment_secs: default_segment_secs(),
+            max_ffmpeg_memory_mib: default_ffmpeg_memory_mib(),
         }
     }
 }
@@ -157,7 +220,7 @@ impl TranscodeConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { bind: "127.0.0.1".into(), port: 8080 }
+        Self { bind: "127.0.0.1".into(), port: 8080, tls: None, local_port: default_local_port() }
     }
 }
 

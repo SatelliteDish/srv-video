@@ -22,6 +22,9 @@ fn http() -> &'static reqwest::Client {
 
 /// Fetches and parses the feed at `url`, updating the cache on success. A members-only feed
 /// fails with `Unauthorized` (sign in and fetch it with `ApiClient::fetch_feed`).
+/// Far more than a feed needs. Hosts aren't trusted, so one can't use up this machine's memory.
+const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
+
 pub async fn fetch_feed(url: &str) -> Result<Feed> {
     if !crate::feed::reference::is_web_url(url) {
         return Err(Error::Invalid(format!("not a web URL: {url}")));
@@ -32,7 +35,7 @@ pub async fn fetch_feed(url: &str) -> Result<Feed> {
         403 => return Err(Error::Forbidden("this feed isn't available to you".into())),
         _ => {}
     }
-    let bytes = response.error_for_status()?.bytes().await?;
+    let bytes = read_limited(response.error_for_status()?, MAX_FEED_BYTES).await?;
     let feed = Feed::from_xml(&bytes)?;
     // The cache is an optimisation: failing to write it shouldn't fail the fetch.
     let _ = store(url, &feed);
@@ -56,7 +59,10 @@ async fn fetch_limited(url: &str, max: usize) -> Result<Vec<u8>> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(Error::Invalid(format!("not a web URL: {url}")));
     }
-    let mut response = http().get(url).send().await?.error_for_status()?;
+    read_limited(http().get(url).send().await?.error_for_status()?, max).await
+}
+
+async fn read_limited(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if bytes.len() + chunk.len() > max {

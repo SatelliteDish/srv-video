@@ -7,8 +7,8 @@
 //! 3. `POST TOKEN { public_key, nonce, audience, signature }` → `{ token, expires_at, .. }`
 //! 4. Send `Authorization: Bearer <token>` on every other request.
 //!
-//! The server only accepts an audience naming itself: its public URL, or
-//! loopback on its own port (for clients on the same machine). So a host you log in to can't
+//! The server only accepts an audience naming itself, which is its public URL, even from clients on
+//! the same machine. So a host you log in to can't
 //! relay your signature to log in elsewhere as you. `Host` headers are never trusted for
 //! this, since whoever sends the request controls them.
 use serde::{Deserialize, Serialize};
@@ -79,7 +79,7 @@ impl super::ApiClient {
         )
         .await?;
 
-        let audience = super::audience_of(self.base_url());
+        let audience = self.audience().to_string();
         let signature = self.account().sign(signed_message(&audience, &challenge.nonce).as_bytes());
         let token: TokenResponse = super::client::parse(
             self.http()

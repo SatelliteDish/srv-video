@@ -11,7 +11,9 @@ Add `--help` to any command for its options.
 | `srv-host server start` | Starts the server in the background, and makes your account an admin |
 | `srv-host server stop` | Stops it |
 | `srv-host server restart` | Stops it if it's running, then starts it. Do this after changing settings |
-| `srv-host server status` | Shows whether it's running |
+| `srv-host server status` | Shows whether it's running. With `--quiet` it shows nothing, and exits with 3 if it isn't |
+| `srv-host server install` | [[running-as-a-service|Has this system keep it running]], including after restarts |
+| `srv-host server uninstall` | Stops having this system run it |
 | `srv-host server log` | Shows the end of its log |
 
 ## Feeds

@@ -67,6 +67,9 @@ mod client {
 
     /// Seconds before expiry at which a token is refreshed, so requests never race it.
     const REFRESH_MARGIN: u64 = 60;
+    const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+    /// More than any answer should need, the largest being a full access list.
+    const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
     /// A logged-in session with a host.
     #[derive(Debug, Clone)]
@@ -87,6 +90,8 @@ mod client {
         http: reqwest::Client,
         base: Url,
         account: Account,
+        /// What logins and signatures name, as the host knows itself.
+        audience: String,
         session: Mutex<Option<Session>>,
     }
 
@@ -106,19 +111,26 @@ mod client {
                 "http" if is_loopback(&base) => {}
                 "http" => {
                     return Err(Error::Invalid(
-                        "remote hosts must use https:// (put the daemon behind a TLS proxy)".into(),
+                        "remote hosts must use https://".into(),
                     ));
                 }
                 other => return Err(Error::Invalid(format!("unsupported URL scheme \"{other}\""))),
             }
-            Ok(Self {
-                inner: Arc::new(Inner {
-                    http: reqwest::Client::new(),
-                    base,
-                    account,
-                    session: Mutex::new(None),
-                }),
-            })
+            let audience = super::audience_of(base.as_str());
+            let http = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).build()?;
+            Ok(Self { inner: Arc::new(Inner { http, base, account, audience, session: Mutex::new(None) }) })
+        }
+
+        /// A client for the server on this machine, at `local_url`. It signs for `public_url`, as
+        /// that's all a host accepts, wherever a login arrives from.
+        pub fn local(local_url: &str, account: Account, public_url: &str) -> Result<Self> {
+            let mut client = Self::new(local_url, account)?;
+            Arc::get_mut(&mut client.inner).expect("nothing else has it yet").audience = super::audience_of(public_url);
+            Ok(client)
+        }
+
+        pub(super) fn audience(&self) -> &str {
+            &self.inner.audience
         }
 
         pub fn base_url(&self) -> &str {
@@ -207,9 +219,17 @@ mod client {
     /// The body of a successful response, or the matching [`Error`].
     pub(super) async fn check(response: Response) -> Result<Vec<u8>> {
         let status = response.status();
-        let body = response.bytes().await?;
+        let mut response = response;
+        // Hosts aren't trusted, so one can't use up this machine's memory with an endless response.
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                return Err(Error::Invalid(format!("this host's response is larger than {} MiB", MAX_RESPONSE_BYTES / 1024 / 1024)));
+            }
+            body.extend_from_slice(&chunk);
+        }
         if status.is_success() {
-            return Ok(body.to_vec());
+            return Ok(body);
         }
         let message = serde_json::from_slice::<ErrorBody>(&body)
             .map(|b| b.error)
@@ -228,6 +248,14 @@ mod client {
     mod tests {
         use super::*;
         use crate::account::tests::sample;
+
+        #[test]
+        fn local_clients_sign_for_the_public_url() {
+            let client = ApiClient::local("http://127.0.0.1:8081", sample(), "https://Videos.Example/video").unwrap();
+            assert_eq!(client.base_url(), "http://127.0.0.1:8081");
+            assert_eq!(client.audience(), "videos.example/video");
+            assert_eq!(ApiClient::new("http://127.0.0.1:8081", sample()).unwrap().audience(), "127.0.0.1:8081");
+        }
 
         #[test]
         fn tokens_stay_on_this_host() {
