@@ -4,7 +4,7 @@ import type { Account } from '../crypto/account';
 import { authMessage, commentMessage, ratingMessage, signingName, type Rated } from '../protocol/messages';
 import type {
   AccessEntry, AccessLists, Access, ChallengeResponse, Comment, CreateFeed, FeedFields, FeedInfo, Health,
-  ListKind, NewComment, RateRequest, RatingSummary, ServerStatus, TokenResponse, VideoInfo, VideoMetadata, Vote,
+  ListKind, NewComment, PartUrls, RateRequest, RatingSummary, ServerStatus, TokenResponse, UploadSession, UploadedPart, VideoInfo, VideoMetadata, Vote,
 } from '../protocol/types';
 import { audienceOf, baseOf, isOnHost, signInPolicy } from '../protocol/url';
 import { ApiError, checked, parseJson, type Fetch } from './http';
@@ -131,7 +131,27 @@ export class ApiClient {
 
   // ---- Videos ----
   listVideos = (slug: string) => this.json<VideoInfo[]>(`${this.feedPath(slug)}/videos`);
-  feedVideosUrl = (slug: string) => `${this.feedPath(slug)}/videos`;
+  /** Starts an upload. See src/host/parts.ts for sending it. */
+  startUpload = (slug: string, meta: VideoMetadata, size: number) => this.json<UploadSession>(`${this.feedPath(slug)}/uploads`, 'POST', { meta, size });
+  uploadSession = (id: string) => this.json<UploadSession>(this.uploadUrl(id));
+  abortUpload = (id: string) => this.json<void>(this.uploadUrl(id), 'DELETE');
+  partUrls = (id: string, numbers: number[]) => this.json<PartUrls>(`${this.uploadUrl(id)}/parts`, 'POST', { numbers });
+  completeUpload = (id: string, parts: UploadedPart[]) =>
+    this.json<VideoInfo>(`${this.uploadUrl(id)}/complete`, 'POST', { parts: [...parts].sort((a, b) => a.number - b.number) });
+  private uploadUrl = (id: string) => this.url(`/api/v1/uploads/${encodeURIComponent(id)}`);
+  /**
+   * Sends one part, returning its etag. No login goes with it: the URL is the permission, and it
+   * can be on another service that shouldn't see this host's tokens.
+   */
+  async putPart(url: string, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
+    const target = url.startsWith('/') ? this.url(url) : url;
+    if (!/^https?:\/\//i.test(target)) throw new ApiError(400, `This host gave an odd place to upload to: ${target}`);
+    const response = await this.fetch(target, { method: 'PUT', body: bytes as unknown as BodyInit, signal });
+    await checked(response);
+    const etag = response.headers.get('etag');
+    if (!etag) throw new ApiError(400, "This host didn't say it received a part.");
+    return etag;
+  }
   /** Replaces all of a video's metadata. */
   updateVideo = (id: string, meta: VideoMetadata) => this.json<VideoInfo>(this.url(`/api/v1/videos/${encodeURIComponent(id)}`), 'PUT', meta);
   /** Sets or replaces a thumbnail. Separate from the upload: see src/host/upload.ts. */

@@ -105,6 +105,14 @@ function Form() {
       {outcome?.ok ? <Notice kind="ok" message={`Published "${outcome.title}". It stays hidden until the host finishes converting it.`} action={<Button kind="text" label="View" onPress={() => { clearOutcome(); router.navigate('/host/videos'); }} />} /> : null}
       {outcome?.ok && outcome.warning ? <Notice kind="warning" message={outcome.warning} /> : null}
       {outcome && !outcome.ok ? <Notice message={outcome.message} /> : null}
+      {outcome && !outcome.ok && outcome.canCarryOn ? (
+        <Button
+          label="Carry on uploading"
+          onPress={() => void useUpload.getState().carryOn().then((info) => {
+            if (info && selected) void queryClient.invalidateQueries({ queryKey: ['host-videos', selected.slug] });
+          })}
+        />
+      ) : null}
       {problem ? <Notice message={problem} /> : null}
 
       <Card style={{ gap: t.spacing.md }}>

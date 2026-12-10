@@ -8,6 +8,7 @@ import { ApiError, errorMessage } from '../src/api/http';
 import { hasAccessTokens } from '../src/protocol/feed';
 import { qualities } from '../src/protocol/qualities';
 import { spkiDer } from '../src/protocol/ownerKey';
+import { sendMissingParts } from '../src/host/parts';
 import { fetchResolutions, type FeedCache, type WatchDeps } from '../src/watch/fetch';
 import { loadFeed, LoadError } from '../src/watch/loadFeed';
 import { newAccount, nodeAccount } from './nodeAccount';
@@ -29,10 +30,9 @@ const fields = (title: string) => ({ title, link: '', description: '', image: nu
 const meta = (title: string, tags: string[] = []) => ({ title, thumbnail: null, description: '', tags, references: {}, related: [] });
 
 async function upload(client: ApiClient, feed: string, title: string, tags: string[] = []) {
-  const form = new FormData();
-  form.append('meta', JSON.stringify(meta(title, tags)));
-  form.append('video', new Blob([fs.readFileSync(CLIP!)], { type: 'video/mp4' }), 'clip.mp4');
-  return JSON.parse(await client.authed(client.feedVideosUrl(feed), { method: 'POST', body: form }));
+  const clip = fs.readFileSync(CLIP!);
+  const session = await client.startUpload(feed, meta(title, tags), clip.length);
+  return sendMissingParts(client, session, { read: async (at, length) => clip.subarray(at, at + length), onProgress: () => undefined });
 }
 async function untilReady(client: ApiClient, feed: string, id: string) {
   for (let i = 0; i < 120; i++) {
@@ -260,6 +260,31 @@ suite('against a real daemon', () => {
     expect((await client.listVideos(s)).find((x) => x.id === v.id)).toBeUndefined();
     await client.deleteFeed(s);
     await expect(client.getFeed(s)).rejects.toMatchObject({ kind: 'not-found' });
+  }, 120_000);
+
+  test('an interrupted upload carries on', async () => {
+    const s = slug('resume');
+    await client.createFeed(s, fields('Resume'));
+    const clip = fs.readFileSync(CLIP!);
+    const session = await client.startUpload(s, meta('Resumed'), clip.length);
+    const read = async (at: number, length: number) => clip.subarray(at, at + length);
+    await client.abortUpload((await client.startUpload(s, meta('Given up'), 10)).id);
+
+    // A connection that fails over and over gives up, keeping the session.
+    const failing = new ApiClient(HOST!, admin, { ...options(), fetch: async (url, init) => {
+      if (init?.method === 'PUT') throw new TypeError('Network request failed');
+      return globalThis.fetch(url, init);
+    } });
+    const waits: number[] = [];
+    await expect(sendMissingParts(failing, session, { read, onProgress: () => undefined, wait: async (ms) => { waits.push(ms); } })).rejects.toThrow(/Network request failed/);
+    expect(waits).toEqual([2000, 4000, 8000, 16000]);
+
+    const seen: number[] = [];
+    const info = await sendMissingParts(client, await client.uploadSession(session.id), { read, onProgress: (sent) => seen.push(sent) });
+    expect(info.id).toBe(session.id);
+    expect(seen.at(-1)).toBe(clip.length);
+    await client.deleteVideo(info.id);
+    await client.deleteFeed(s);
   }, 120_000);
 
   test('non-admins see their limits, not a crash', async () => {

@@ -66,8 +66,8 @@ These are from Expo Go's development JavaScript on an Android emulator. Random b
 
 ## Decisions
 
-- **Uploads use Expo's uploader, not `FormData`.** React Native's `FormData` breaks at 2 GiB on Android, where part lengths come from `InputStream.available()`, and on iOS it holds the whole body in memory. Expo's streams from disk, but sends one file per request, so a thumbnail follows through `PUT /api/v1/videos/{id}/thumbnail`. On iOS it builds a temporary copy of the body first, so a video needs its own size in free space.
-- **Uploads don't survive leaving the app.** The server can't resume, so they run in the foreground with the screen kept awake.
+- **Uploads are read from disk a part at a time, not through `FormData`.** React Native's `FormData` breaks at 2 GiB on Android, and on iOS holds the whole body in memory. A part is small enough to hold while it's sent, so a video of any size works.
+- **Uploads can carry on, but don't run in the background.** Parts are retried by themselves, and after that the person can choose to carry on, so an interruption doesn't lose what was sent. They run in the foreground with the screen kept awake.
 - **Private keys live in the Keychain or Keystore,** and aren't included in device backups. Moving an account is an explicit export.
 - **Anything fetched signed in stays in memory.** It holds access tokens, so only anonymous copies of feeds reach the cache.
 - **Feed pictures are downloaded through a size cap** into files named by hash, rather than handing feed URLs to the image library.
