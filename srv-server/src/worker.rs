@@ -49,6 +49,7 @@ pub struct FfmpegLimits {
 /// Runs ffmpeg to completion, stopping it if this future is dropped or it goes past `limits`.
 pub async fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>, limits: FfmpegLimits) -> Result<(), String> {
     let mut command = Command::new(ffmpeg);
+    command.env_clear().envs(std::env::vars_os().filter(|(name, _)| !srv_core::host::transcode::is_secret_name(name)));
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(unix)]
     {

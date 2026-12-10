@@ -201,8 +201,10 @@ async fn login_and_admin_checks() {
     let admin = login_for(&app, &f.admin, "videos.example").await.unwrap();
     assert!(admin.is_admin);
     assert_eq!(admin.fingerprint, f.admin.fingerprint());
-    // Loopback on the configured port also works, for clients on the same machine.
-    assert!(login_for(&app, &f.admin, "127.0.0.1:8080").await.is_ok());
+    // Not for loopback, which any other host could be sent a signature for.
+    for loopback in ["127.0.0.1:8080", "localhost:8080", "[::1]:8080"] {
+        assert_eq!(login_for(&app, &f.admin, loopback).await.unwrap_err(), StatusCode::UNAUTHORIZED);
+    }
 
     let res = test::call_service(&app, authed(test::TestRequest::get().uri(spec::server::STATUS), &admin.token)).await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -225,8 +227,6 @@ async fn bad_logins_are_rejected() {
     let app = app!(f);
     // Signed for another host: a relayed login.
     assert_eq!(login_for(&app, &f.admin, "evil.example").await.unwrap_err(), StatusCode::UNAUTHORIZED);
-    // Loopback on a different port is a different host.
-    assert_eq!(login_for(&app, &f.admin, "127.0.0.1:9999").await.unwrap_err(), StatusCode::UNAUTHORIZED);
 
     // A nonce can't be reused, and must be signed by the key it was issued to.
     let public_key = account::public_key_to_pem(&f.admin.public_key());
@@ -885,8 +885,13 @@ async fn converts_uploads_before_showing_them() {
     let segment = test::read_body(res).await;
     let segment_file = f.data_dir.join("segment-check.ts");
     std::fs::write(&segment_file, &segment).unwrap();
-    let probed = transcode::probe(&TranscodeConfig::default(), &segment_file).unwrap();
-    assert_eq!((probed.width, probed.height, probed.video_codec.as_str()), (854, 480, "h264"));
+    // Not with `probe`, which is only for uploads, and a segment isn't a format they can be in.
+    let probed = std::process::Command::new(TranscodeConfig::default().ffprobe())
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name", "-of", "csv=p=0"])
+        .arg(&segment_file)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probed.stdout).trim(), "h264,854,480");
 
     let cached = transcode::segment_path(&f.data_dir, &id, 480, 1);
     let written = std::fs::metadata(&cached).unwrap().modified().unwrap();

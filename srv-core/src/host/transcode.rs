@@ -9,6 +9,7 @@
 //! invocation only allows reading local files.
 use serde::Deserialize;
 use std::{
+    env,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -98,10 +99,24 @@ pub fn available(config: &TranscodeConfig) -> bool {
     })
 }
 
+/// What's accepted as a video, whatever a file then claims to be: what the upload check lets in. Files
+/// are checked before this, but it's ffmpeg's choice of format that decides what it will go and read,
+/// and a playlist can point at other files.
+const INPUT_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm";
+
+/// Whether ffmpeg should be kept from seeing an environment variable, as it reads untrusted files.
+/// These hold the likes of database and storage passwords.
+pub fn is_secret_name(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_uppercase();
+    ["SRV_", "AWS_", "PG", "DATABASE_"].iter().any(|prefix| name.starts_with(prefix))
+}
+
 /// Inspects a file. A file ffprobe can't read, or that has no video, is [`Error::Invalid`].
 pub fn probe(config: &TranscodeConfig, path: &Path) -> Result<MediaInfo> {
     let output = Command::new(config.ffprobe())
-        .args(["-v", "error", "-protocol_whitelist", "file", "-print_format", "json", "-show_format", "-show_streams", "-i"])
+        .env_clear()
+        .envs(env::vars_os().filter(|(name, _)| !is_secret_name(name)))
+        .args(["-v", "error", "-protocol_whitelist", "file", "-format_whitelist", INPUT_FORMATS, "-print_format", "json", "-show_format", "-show_streams", "-i"])
         .arg(path)
         .stdin(Stdio::null())
         .output()?;
@@ -162,7 +177,7 @@ fn args(items: &[&str]) -> Vec<OsString> {
 }
 
 fn input_args(seek_s: Option<u64>, input: &Path) -> Vec<OsString> {
-    let mut out = args(&["-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file"]);
+    let mut out = args(&["-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", INPUT_FORMATS]);
     if let Some(seek) = seek_s {
         out.extend(args(&["-ss", &seek.to_string()]));
     }
@@ -353,6 +368,46 @@ pub fn evict_cache(data_dir: &Path, max_bytes: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ffmpeg_doesnt_get_secrets() {
+        for secret in ["SRV_SECRET", "SRV_DATABASE_URL", "AWS_SECRET_ACCESS_KEY", "PGPASSWORD", "DATABASE_URL", "aws_session_token"] {
+            assert!(is_secret_name(std::ffi::OsStr::new(secret)), "{secret}");
+        }
+        for fine in ["PATH", "HOME", "LD_LIBRARY_PATH", "SystemRoot"] {
+            assert!(!is_secret_name(std::ffi::OsStr::new(fine)), "{fine}");
+        }
+    }
+
+    /// A playlist is how a file gets ffmpeg to read other files, whatever else it's limited to.
+    #[test]
+    fn only_video_formats_are_read() {
+        let config = TranscodeConfig::default();
+        if !available(&config) {
+            eprintln!("skipping: no ffmpeg");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for (name, extra) in [("a.mp4", &[][..]), ("a.mov", &[][..]), ("a.mkv", &[][..]), ("a.webm", &["-c:v", "libvpx"][..])] {
+            let path = dir.path().join(name);
+            let status = Command::new(config.ffmpeg())
+                .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5"])
+                .args(extra)
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "couldn't make {name}");
+            assert!(probe(&config, &path).is_ok(), "{name} should be accepted");
+        }
+        // ffmpeg finds the format from what's in the file. A concat list is read without the limit,
+        // and newer versions refuse this playlist anyway, but older ones don't.
+        let concat = dir.path().join("evil.mkv");
+        fs::write(&concat, "ffconcat version 1.0\nfile 'a.mp4'\n").unwrap();
+        assert!(probe(&config, &concat).is_err(), "a concat list was read");
+        let playlist = dir.path().join("evil.mp4");
+        fs::write(&playlist, "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\na.mp4\n#EXT-X-ENDLIST\n").unwrap();
+        assert!(probe(&config, &playlist).is_err(), "a playlist was read");
+    }
+
     use super::*;
 
     fn info(video: &str, pixels: &str, audio: Option<&str>, container: &str) -> MediaInfo {

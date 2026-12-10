@@ -240,11 +240,13 @@ impl HostMode {
         if let Ok(config) = HostConfig::load(None) {
             self.shared.config = config;
         }
-        let url = match &self.shared.connection {
-            Connection::Local => daemon::local_url(&self.shared.config),
-            Connection::Remote(url) => url.clone(),
-        };
-        self.shared.client = match self.shared.account.clone().map(|a| ApiClient::new(&url, a)) {
+        let config = &self.shared.config;
+        let connection = &self.shared.connection;
+        let client = self.shared.account.clone().map(|account| match connection {
+            Connection::Local => ApiClient::local(&daemon::local_url(config), account, &config.public_url),
+            Connection::Remote(url) => ApiClient::new(url, account),
+        });
+        self.shared.client = match client {
             Some(Ok(client)) => Some(client),
             Some(Err(e)) => {
                 self.error = Some(e.to_string());

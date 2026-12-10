@@ -5,7 +5,7 @@ const DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443' };
 /** An `http://` or `https://` URL with something after the scheme and no spaces. */
 export function isWebUrl(url: string): boolean {
   const rest = url.startsWith('https://') ? url.slice(8) : url.startsWith('http://') ? url.slice(7) : null;
-  return rest !== null && rest !== '' && !rest.startsWith('/') && !/\s/.test(rest);
+  return rest !== null && rest !== '' && !rest.startsWith('/') && !/[\s\\]/.test(rest);
 }
 
 /** The `host[:port]` part of a URL, lowercased. Logins are bound to it. */
@@ -65,6 +65,11 @@ export function parseOrigin(url: string): Origin | null {
   const match = /^(https?):\/\//i.exec(url.trim());
   if (!match) return null;
   const scheme = match[1].toLowerCase() as Origin['scheme'];
+  // Bearer tokens depend on this agreeing with whatever really makes the request, and other parsers
+  // end the host at a backslash, or drop control characters. Nothing legitimate has any of these,
+  // or a login in the URL.
+  const rest = url.trim().slice(match[0].length);
+  if (/[\s\\\u0000-\u001f\u007f]/.test(rest) || /^[^/?#]*@/.test(rest)) return null;
   const authority = authorityOf(url.trim());
   const parts = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(?::(\d+))?$/.exec(authority);
   if (!parts) return null;

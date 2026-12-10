@@ -222,7 +222,7 @@ pub struct Views {
 #[cfg(feature = "client")]
 mod client {
     use super::*;
-    use crate::{Error, Result, account::Account, api::{ApiClient, audience_of, client::parse}};
+    use crate::{Error, Result, account::Account, api::{ApiClient, client::parse}};
     use std::sync::OnceLock;
 
     /// For the calls that need no account.
@@ -284,9 +284,6 @@ mod client {
             }
         }
 
-        fn audience(&self) -> String {
-            audience_of(self.base_url())
-        }
 
         /// Posts `body` under this account's current name, as a reply to the top-level comment
         /// `parent` if given. `video` is the post's guid.

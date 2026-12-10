@@ -134,17 +134,12 @@ impl AuthState {
     }
 }
 
-/// Audiences this host answers to, one of which logins, comments and ratings must name: its public
-/// URL, and if it's a program of its own, loopback on its port. A public URL can have a path if a
-/// proxy adds it, so loopback doesn't need it. A host inside another program doesn't know what port
-/// it's on, and shouldn't accept what was signed for some other server on this machine.
+/// Audiences this host answers to, one of which logins, comments and ratings must name. It's only
+/// ever its public URL. Accepting loopback addresses too would let whatever's listening on one of
+/// them, which every host would accept, pass on a signature for it to log in to any host as you.
+/// Tools on this machine connect over loopback, and sign for the public URL.
 pub(crate) fn audiences(state: &Engine) -> Vec<String> {
-    let public = audience_of(&state.config.public_url);
-    if state.shutdown.is_none() {
-        return vec![public];
-    }
-    let port = state.config.server.loopback_port();
-    vec![public, format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")]
+    vec![audience_of(&state.config.public_url)]
 }
 
 pub async fn challenge(

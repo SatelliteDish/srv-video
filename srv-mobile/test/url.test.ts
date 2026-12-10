@@ -1,4 +1,4 @@
-import { audienceOf, authorityOf, baseOf, hostBaseOf, isOnHost, isPrivateHost, isWebUrl, originOf, signInPolicy, withScheme } from '../src/protocol/url';
+import { audienceOf, authorityOf, baseOf, hostBaseOf, isOnHost, isPrivateHost, isWebUrl, originOf, parseOrigin, signInPolicy, withScheme } from '../src/protocol/url';
 import { feedUrlOf, formatVideoRef, parseVideoRef } from '../src/protocol/links';
 
 describe('authorityOf matches srv-core', () => {
@@ -100,4 +100,22 @@ describe('video links', () => {
     expect(feedUrlOf(' https://host/feeds/cats.xml ')).toBe('https://host/feeds/cats.xml');
   });
   test.each(['https://youtube.com/watch?v=x', 'ftp://host/feed.xml#a', 'https://host/feed.xml#', '#abc', 'https://#abc', 'https://host/feed.xml#a b'])('rejects %s', (bad) => expect(parseVideoRef(bad)).toBeNull());
+});
+
+describe('URLs another parser could read differently', () => {
+  const tricks = [
+    'https://evil.test\\@good.example/api/v1/videos/x/comments',
+    'https://evil.test\\.good.example/api/v1/videos/x/comments',
+    'https://good.example\\api/v1/videos/x/comments',
+    'https://evil.test\t@good.example/api/v1/videos/x/comments',
+    'https://evil.test@good.example/api/v1/videos/x/comments',
+    'https://user:pass@good.example/api/v1/videos/x/comments',
+  ];
+  it.each(tricks)('%s is not on the host', (url) => {
+    expect(isOnHost(url, 'https://good.example')).toBe(false);
+    expect(parseOrigin(url)).toBeNull();
+  });
+  it('still accepts ordinary URLs', () => {
+    expect(isOnHost('https://good.example/api/v1/videos/x/comments?a=b@c', 'https://good.example')).toBe(true);
+  });
 });

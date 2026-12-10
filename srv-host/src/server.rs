@@ -117,7 +117,7 @@ async fn stop(config: &HostConfig) -> Result<()> {
         }
         LocalStatus::Running { .. } => {}
     }
-    let client = ApiClient::new(&daemon::local_url(config), Account::load_or_create()?)?;
+    let client = ApiClient::local(&daemon::local_url(config), Account::load_or_create()?, &config.public_url)?;
     client.shutdown().await?;
     daemon::wait_stopped(config).await?;
     println!("Server stopped");
@@ -145,7 +145,7 @@ async fn status(config: &HostConfig, quiet: bool) -> Result<()> {
             let pid = control.map_or("?".into(), |c| c.pid.to_string());
             println!("Running at {} (pid {pid}, version {}, up {}s)", daemon::local_url(config), health.version, health.uptime_secs);
             // Details need an admin login; show them when we can.
-            if let Ok(client) = ApiClient::new(&daemon::local_url(config), Account::load_or_create()?)
+            if let Ok(client) = ApiClient::local(&daemon::local_url(config), Account::load_or_create()?, &config.public_url)
                 && let Ok(status) = client.status().await
             {
                 println!("Public URL {}, {} feeds, {} videos", status.public_url, status.feeds, status.videos);
