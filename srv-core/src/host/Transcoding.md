@@ -21,7 +21,7 @@ flowchart LR
   F --> X[fail_job: Failed]
 ```
 
-- **Jobs live in the database**, because `srv-host` adds videos without the daemon knowing, and so unfinished work survives a restart. `reset_interrupted_jobs` puts `processing` rows back at startup. It must only be called with no other daemon running.
+- **Jobs live in the database**, because `srv-host` adds videos without the daemon knowing, and so unfinished work survives a restart. Any number of processes can claim from it. A claim is a lease that's renewed while converting, so if a converter stops, another takes over its video within two minutes, including the same one after restarting.
 - **Missing ffmpeg isn't a failure of the video.** Availability is re-checked while jobs wait, and they stay pending, so a temporarily missing binary can't mark everything failed.
 - **`finish_job` handles deletion races:** if the video was removed during conversion, the output is discarded.
 - **Startup order matters.** The reset runs to completion before cache trimming starts, because opening a host can migrate its database, and two connections can't do that at once.

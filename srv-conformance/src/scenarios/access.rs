@@ -126,9 +126,12 @@ pub async fn scaled_video_follows_the_feeds_access_rules(ctx: Arc<Ctx>) -> Resul
     let segment = playlist_links(&media, &ctx.get(&media).send().await?.ok()?.text())?.pop().context("the playlist has no segments")?;
     ctx.get(&segment).send().await?.ok()?;
 
-    // Removed members lose access at once, even to what's already been encoded.
+    // Removed members lose access at once, even to what's already been encoded, unless the host
+    // signs links to it. They can't get new ones, though.
     ctx.set_list(&owner, &slug, "allow", &[]).await?.ok()?;
     ctx.get(&hls).send().await?.expect(StatusCode::FORBIDDEN)?;
-    ctx.get(&segment).send().await?.expect(StatusCode::FORBIDDEN)?;
+    if !ctx.host.signed_media {
+        ctx.get(&segment).send().await?.expect(StatusCode::FORBIDDEN)?;
+    }
     Ok(())
 }

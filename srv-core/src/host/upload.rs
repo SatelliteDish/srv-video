@@ -4,11 +4,11 @@
 //! arrive in any order and be retried. Nothing is visible to viewers until [`complete`] turns the
 //! finished file into a video. Sessions left unfinished are removed by [`sweep`].
 use nanoid::nanoid;
-use rusqlite::{OptionalExtension as _, params};
+use super::sql::{self, Optional as _, params};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Read as _, path::PathBuf};
 
-use super::{Host, feed_store, video};
+use super::{Host, blob::Blobs, feed_store, video};
 use crate::{Error, Result, dirs, feed::VideoMetadata, unix_now};
 
 pub(super) const SCHEMA_V1: &str = "
@@ -29,6 +29,12 @@ pub(super) const SCHEMA_V1: &str = "
     );
 ";
 
+/// What identifies this upload to object storage, for a host using it. Once it's been put together
+/// there, but found not to be a video, this is cleared, and all that's left is to give up.
+pub(super) const SCHEMA_V2: &str = "
+    ALTER TABLE uploads ADD COLUMN store_id TEXT;
+";
+
 /// How big parts usually are. Large enough that object stores accept it, which want at least
 /// 5 MiB, and small enough for a phone to hold one in memory while sending it.
 const PART_BYTES: u64 = 16 * 1024 * 1024;
@@ -36,6 +42,9 @@ const PART_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_PARTS: u64 = 10_000;
 /// How long an unfinished upload is kept.
 const LIFETIME_SECS: u64 = 7 * 24 * 60 * 60;
+/// How long a link to send a part to lasts, on object storage. Clients ask again as they need them.
+#[cfg(feature = "s3")]
+const PART_URL_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 const STAGING_DIR: &str = "videos/.staging";
 const FILE_EXTENSION: &str = "upload";
 
@@ -60,12 +69,57 @@ pub struct UploadedPart {
     pub etag: String,
 }
 
+/// Where to send a part. See [`part_urls`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartUrl {
+    pub number: u64,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartUrls {
+    pub parts: Vec<PartUrl>,
+    /// Unix seconds. Ask again for any not sent by then.
+    pub expires_at: u64,
+}
+
 /// Where a part goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartTarget {
     pub path: PathBuf,
     pub offset: u64,
     pub size: u64,
+}
+
+/// Removes what's kept for an upload that's been given up on, wherever that is.
+fn discard_files(host: &Host, id: &str) -> Result<()> {
+    #[cfg(feature = "s3")]
+    if let Blobs::S3(store) = &host.blobs {
+        let store_id: Option<String> = host.db.query_row("SELECT store_id FROM uploads WHERE id = ?1", [id], |row| row.get(0)).optional()?.flatten();
+        let key = remote_key(id);
+        match store_id {
+            Some(store_id) => {
+                let _ = store.abort_parts(&key, &store_id);
+            }
+            None => store.delete(&key)?,
+        }
+        return Ok(());
+    }
+    let _ = fs::remove_file(file_for(host, id));
+    Ok(())
+}
+
+/// Where an upload's kept in object storage. Its type isn't known yet, and renaming means copying.
+#[cfg(feature = "s3")]
+fn remote_key(id: &str) -> String {
+    format!("videos/{id}.upload")
+}
+
+/// Removes an upload's rows, once it's finished or given up on.
+fn forget(host: &Host, id: &str) -> Result<()> {
+    host.db.execute("DELETE FROM upload_parts WHERE upload = ?1", [id])?;
+    host.db.execute("DELETE FROM uploads WHERE id = ?1", [id])?;
+    Ok(())
 }
 
 fn file_for(host: &Host, id: &str) -> PathBuf {
@@ -94,9 +148,18 @@ pub fn create(host: &Host, feed: &str, meta: &VideoMetadata, size: u64) -> Resul
         "INSERT INTO uploads (id, feed, meta, size, part_size, part_key, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![id, feed, serde_json::to_string(meta)?, size, part_size, nanoid!(32), expires_at],
     )?;
-    let path = file_for(host, &id);
-    dirs::ensure_dir(host.data_dir().join(STAGING_DIR))?;
-    fs::File::create(&path)?.set_len(size)?;
+    match &host.blobs {
+        Blobs::Local(_) => {
+            let path = file_for(host, &id);
+            dirs::ensure_dir(host.data_dir().join(STAGING_DIR))?;
+            fs::File::create(&path)?.set_len(size)?;
+        }
+        #[cfg(feature = "s3")]
+        Blobs::S3(store) => {
+            let store_id = store.start_parts(&remote_key(&id), None)?;
+            host.db.execute("UPDATE uploads SET store_id = ?2 WHERE id = ?1", [&id, &store_id])?;
+        }
+    }
     Ok(UploadSession {
         id,
         feed: feed.to_string(),
@@ -123,11 +186,55 @@ fn find(host: &Host, id: &str) -> Result<Option<UploadSession>> {
         )
         .optional()?;
     let Some((feed, size, part_size, expires_at)) = session else { return Ok(None) };
+    let parts = received_parts(host, id)?;
+    Ok(Some(UploadSession { id: id.to_string(), feed, size, part_size, part_count: part_count(size, part_size), expires_at, parts }))
+}
+
+/// The parts that have arrived, in order, wherever they were sent.
+fn received_parts(host: &Host, id: &str) -> Result<Vec<UploadedPart>> {
+    #[cfg(feature = "s3")]
+    if let Blobs::S3(store) = &host.blobs {
+        let store_id: Option<String> = host.db.query_row("SELECT store_id FROM uploads WHERE id = ?1", [id], |row| row.get(0))?;
+        let Some(store_id) = store_id else { return Ok(Vec::new()) };
+        let mut parts: Vec<_> = store.parts(&remote_key(id), &store_id)?;
+        parts.sort_by_key(|part| part.number);
+        return Ok(parts.into_iter().map(|part| UploadedPart { number: part.number, etag: part.etag }).collect());
+    }
     let mut query = host.db.prepare("SELECT number, etag FROM upload_parts WHERE upload = ?1 ORDER BY number")?;
     let parts = query
         .query_map([id], |row| Ok(UploadedPart { number: row.get(0)?, etag: row.get(1)? }))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(Some(UploadSession { id: id.to_string(), feed, size, part_size, part_count: part_count(size, part_size), expires_at, parts }))
+        .collect::<sql::Result<_>>()?;
+    Ok(parts)
+}
+
+/// Where to send some of an upload's parts. Needs no login, and can be on another service.
+pub fn part_urls(host: &Host, id: &str, numbers: &[u64]) -> Result<PartUrls> {
+    let session = require(host, id)?;
+    let in_range = |number: u64| {
+        if number == 0 || number > session.part_count {
+            return Err(Error::Invalid(format!("this upload has parts 1 to {}", session.part_count)));
+        }
+        Ok(number)
+    };
+    #[cfg(feature = "s3")]
+    if let Blobs::S3(store) = &host.blobs {
+        let store_id: Option<String> = host.db.query_row("SELECT store_id FROM uploads WHERE id = ?1", [id], |row| row.get(0))?;
+        let store_id = store_id.ok_or_else(|| Error::Invalid("this upload isn't taking any more parts".into()))?;
+        let parts = numbers
+            .iter()
+            .map(|&number| Ok(PartUrl { number: in_range(number)?, url: store.part_url(&remote_key(id), &store_id, number, PART_URL_LIFETIME) }))
+            .collect::<Result<_>>()?;
+        return Ok(PartUrls { parts, expires_at: unix_now() + PART_URL_LIFETIME.as_secs() });
+    }
+    let key = part_key(host, id)?;
+    let parts = numbers
+        .iter()
+        .map(|&number| {
+            // Relative, so it works however the client reached this host.
+            Ok(PartUrl { number: in_range(number)?, url: format!("/api/v1/uploads/{id}/parts/{number}?key={key}") })
+        })
+        .collect::<Result<_>>()?;
+    Ok(PartUrls { parts, expires_at: session.expires_at })
 }
 
 /// The key that lets someone send this upload's parts.
@@ -173,7 +280,10 @@ pub fn complete(host: &Host, id: &str, parts: &[UploadedPart]) -> Result<video::
     };
     let mut sent = parts.to_vec();
     sent.sort_by_key(|part| part.number);
-    if sent != session.parts || sent.len() as u64 != session.part_count {
+    // Quotes around etags aren't part of what they say, and only some services keep them.
+    let same = |a: &UploadedPart, b: &UploadedPart| a.number == b.number && a.etag.trim_matches('"') == b.etag.trim_matches('"');
+    let matches = sent.len() == session.parts.len() && sent.iter().zip(&session.parts).all(|(a, b)| same(a, b));
+    if !matches || sent.len() as u64 != session.part_count {
         let missing = (1..=session.part_count).filter(|n| !session.parts.iter().any(|p| p.number == *n)).count();
         return Err(Error::Invalid(if missing > 0 {
             format!("{missing} of {} parts haven't arrived yet", session.part_count)
@@ -184,28 +294,74 @@ pub fn complete(host: &Host, id: &str, parts: &[UploadedPart]) -> Result<video::
     let meta = host.db.query_row("SELECT meta FROM uploads WHERE id = ?1", [id], |row| row.get::<_, String>(0))?;
     let meta: VideoMetadata = serde_json::from_str(&meta)?;
 
-    let path = file_for(host, id);
-    let mut head = [0; video::SNIFF_LEN];
-    let read = fs::File::open(&path)?.read(&mut head)?;
-    let info = video::store_finished_file(host, id, &session.feed, &path, &head[..read], meta, session.size)?;
-    host.db.execute("DELETE FROM uploads WHERE id = ?1", [id])?;
+    let info = match &host.blobs {
+        Blobs::Local(_) => {
+            let path = file_for(host, id);
+            let mut head = [0; video::SNIFF_LEN];
+            let read = fs::File::open(&path)?.read(&mut head)?;
+            let key = video::upload_key(id, &head[..read])?;
+            host.blobs.put_file(&key, &path, "application/octet-stream")?;
+            let stored = video::store_finished_file(host, id, &session.feed, &key, &head[..read], meta, session.size);
+            if stored.is_err() {
+                let _ = fs::rename(host.data_dir().join(&key), &path);
+            }
+            stored?
+        }
+        #[cfg(feature = "s3")]
+        Blobs::S3(store) => {
+            let key = remote_key(id);
+            let store_id: Option<String> = host.db.query_row("SELECT store_id FROM uploads WHERE id = ?1", [id], |row| row.get(0))?;
+            let store_id = store_id.ok_or_else(|| Error::Invalid("this upload wasn't a video, so all that's left is to give up on it".into()))?;
+            let sizes = store.parts(&key, &store_id)?;
+            for part in &sizes {
+                let expected = session.part_size.min(session.size - (part.number - 1) * session.part_size);
+                if part.size != expected {
+                    return Err(Error::Invalid(format!("part {} should be {expected} bytes", part.number)));
+                }
+            }
+            let etags: Vec<String> = session.parts.iter().map(|part| part.etag.clone()).collect();
+            store.finish_parts(&key, &store_id, &etags)?;
+            host.db.execute("UPDATE uploads SET store_id = NULL WHERE id = ?1", [id])?;
+            let head = store.head(&key, video::SNIFF_LEN)?;
+            video::store_finished_file(host, id, &session.feed, &key, &head, meta, session.size)?
+        }
+    };
+    forget(host, id)?;
     Ok(info)
 }
 
 /// Gives up on an upload, discarding what it received.
 pub fn abort(host: &Host, id: &str) -> Result<()> {
     require(host, id)?;
-    host.db.execute("DELETE FROM uploads WHERE id = ?1", [id])?;
-    let _ = fs::remove_file(file_for(host, id));
+    discard_files(host, id)?;
+    forget(host, id)
+}
+
+/// Removes the rows of a feed's unfinished uploads, before the feed goes. Their files follow in the
+/// next [`sweep`].
+pub(super) fn forget_for_feed(host: &Host, feed: &str) -> Result<()> {
+    let ids: Vec<String> = host.db.prepare("SELECT id FROM uploads WHERE feed = ?1")?.query_map([feed], |row| row.get(0))?.collect::<sql::Result<_>>()?;
+    for id in &ids {
+        let _ = discard_files(host, id);
+        forget(host, id)?;
+    }
     Ok(())
 }
+
 
 /// Removes uploads past their expiry, and any file no upload claims any more, as when its feed was
 /// deleted. Returns how many files went.
 pub fn sweep(host: &Host) -> Result<u64> {
-    host.db.execute("DELETE FROM uploads WHERE expires_at <= ?1", [unix_now()])?;
-    let Ok(entries) = fs::read_dir(host.data_dir().join(STAGING_DIR)) else { return Ok(0) };
+    let expired: Vec<String> =
+        host.db.prepare("SELECT id FROM uploads WHERE expires_at <= ?1")?.query_map([unix_now()], |row| row.get(0))?.collect::<sql::Result<_>>()?;
     let mut removed = 0;
+    for id in expired {
+        if discard_files(host, &id).is_ok() {
+            removed += 1;
+        }
+        forget(host, &id)?;
+    }
+    let Ok(entries) = fs::read_dir(host.data_dir().join(STAGING_DIR)) else { return Ok(removed) };
     for path in entries.flatten().map(|entry| entry.path()) {
         if path.extension().is_none_or(|ext| ext != FILE_EXTENSION) {
             continue;
@@ -292,7 +448,7 @@ mod tests {
 
         let info = complete(&host, &session.id, &part("a")).unwrap();
         assert_eq!((info.id.as_str(), info.size), (session.id.as_str(), 1000));
-        assert_eq!(video::video_file(&host, &info.id).unwrap().map(|f| fs::read(f.path).unwrap()), Some(bytes));
+        assert_eq!(video::video_file(&host, &info.id).unwrap().map(|f| fs::read(host.blobs.local_path(&f.key).unwrap()).unwrap()), Some(bytes));
         // Asking again, if the answer got lost.
         assert_eq!(complete(&host, &session.id, &part("a")).unwrap().id, info.id);
         assert!(!file_for(&host, &session.id).exists());
@@ -353,6 +509,6 @@ mod tests {
         let session = create(&host, "cats", &meta(), 10).unwrap();
         feed_store::remove(&host, "cats").unwrap();
         assert!(matches!(require(&host, &session.id), Err(Error::NotFound(_))));
-        assert_eq!(sweep(&host).unwrap(), 1);
+        assert!(!file_for(&host, &session.id).exists());
     }
 }

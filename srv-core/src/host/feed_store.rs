@@ -3,9 +3,8 @@
 //! Feed XML isn't stored: [`render`] builds it from the database on request, so it's always
 //! consistent with the videos table and picks up `public_url` changes immediately.
 use rsa::RsaPublicKey;
-use rusqlite::{OptionalExtension as _, Row, params};
+use super::sql::{self, Optional as _, Row, params};
 use serde::{Deserialize, Serialize};
-use std::fs;
 
 use super::{Host, StoredFile, image, video};
 use crate::{
@@ -141,7 +140,7 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
 const COLUMNS: &str =
     "slug, owner, title, link, description, image, created_at, image_file IS NOT NULL, access, related";
 
-fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
+fn from_row(row: &Row) -> sql::Result<FeedInfo> {
     Ok(FeedInfo {
         slug: row.get(0)?,
         owner: row.get(1)?,
@@ -151,12 +150,12 @@ fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
             description: row.get(4)?,
             image: row.get(5)?,
             related: serde_json::from_str(&row.get::<_, String>(9)?)
-                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
+                .map_err(|e| sql::Error::Decode(e.to_string()))?,
         },
         created_at: row.get(6)?,
         has_image_file: row.get(7)?,
         access: row.get::<_, String>(8)?.parse().map_err(|e: String| {
-            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, e.into())
+            sql::Error::Decode(e.to_string())
         })?,
     })
 }
@@ -171,18 +170,18 @@ pub fn require(host: &Host, slug: &str) -> Result<FeedInfo> {
 }
 
 pub fn list(host: &Host) -> Result<Vec<FeedInfo>> {
-    query(host, &format!("SELECT {COLUMNS} FROM feeds ORDER BY slug"), [])
+    query(host, &format!("SELECT {COLUMNS} FROM feeds ORDER BY slug"), params![])
 }
 
 pub fn list_owned(host: &Host, owner_fingerprint: &str) -> Result<Vec<FeedInfo>> {
     query(host, &format!("SELECT {COLUMNS} FROM feeds WHERE owner = ?1 ORDER BY slug"), [owner_fingerprint])
 }
 
-fn query(host: &Host, sql: &str, params: impl rusqlite::Params) -> Result<Vec<FeedInfo>> {
+fn query(host: &Host, sql: &str, params: impl sql::Params) -> Result<Vec<FeedInfo>> {
     host.db
         .prepare(sql)?
         .query_map(params, from_row)?
-        .collect::<rusqlite::Result<_>>()
+        .collect::<sql::Result<_>>()
         .map_err(Into::into)
 }
 
@@ -204,16 +203,16 @@ pub fn set_image(host: &Host, slug: &str, bytes: &[u8]) -> Result<FeedInfo> {
     let old = image_file(host, slug)?;
     require(host, slug)?;
     let kind = image::validate(bytes, "feed image")?;
-    let rel = image::store(host.data_dir(), IMAGE_DIR, slug, bytes, kind)?;
+    let rel = image::store(&host.blobs, IMAGE_DIR, slug, bytes, kind)?;
     host.db.execute(
         "UPDATE feeds SET image_file = ?2, image_mime = ?3 WHERE slug = ?1",
         params![slug, rel, kind.mime],
     )?;
     // A new format means a new file name; the old one is now unused.
     if let Some(old) = old
-        && old.path != host.data_dir().join(&rel)
+        && old.key != rel
     {
-        let _ = fs::remove_file(old.path);
+        host.blobs.delete(&old.key);
     }
     require(host, slug)
 }
@@ -224,7 +223,7 @@ pub fn remove_image(host: &Host, slug: &str) -> Result<FeedInfo> {
     require(host, slug)?;
     host.db.execute("UPDATE feeds SET image_file = NULL, image_mime = NULL WHERE slug = ?1", [slug])?;
     if let Some(old) = old {
-        let _ = fs::remove_file(old.path);
+        host.blobs.delete(&old.key);
     }
     require(host, slug)
 }
@@ -238,7 +237,7 @@ pub fn image_file(host: &Host, slug: &str) -> Result<Option<StoredFile>> {
         })
         .optional()?;
     Ok(match row {
-        Some((Some(rel), Some(mime))) => Some(StoredFile { path: host.data_dir().join(rel), mime }),
+        Some((Some(key), Some(mime))) => Some(StoredFile { key, mime }),
         _ => None,
     })
 }
@@ -247,16 +246,23 @@ pub fn image_file(host: &Host, slug: &str) -> Result<Option<StoredFile>> {
 pub fn remove(host: &Host, slug: &str) -> Result<()> {
     let mut files = video::files_in_feed(host, slug)?;
     let caches = video::caches_in_feed(host, slug)?;
-    files.extend(image_file(host, slug)?.map(|f| f.path));
+    files.extend(image_file(host, slug)?.map(|f| f.key));
+    // The feed goes last, so if this stops partway the rest can still be removed by trying again.
+    for video in super::video::list(host, slug)? {
+        super::social::remove_for_video(host, &video.id)?;
+        host.db.execute("DELETE FROM videos WHERE id = ?1", [&video.id])?;
+    }
+    super::access::remove_for_feed(host, slug)?;
+    super::upload::forget_for_feed(host, slug)?;
     if host.db.execute("DELETE FROM feeds WHERE slug = ?1", [slug])? == 0 {
         return Err(Error::NotFound(format!("feed \"{slug}\"")));
     }
-    // Rows are gone (ON DELETE CASCADE), so a file that fails to delete is only wasted space.
+    // The rows are gone, so a file that fails to delete is only wasted space.
     for file in files {
-        let _ = fs::remove_file(file);
+        host.blobs.delete(&file);
     }
     for cache in caches {
-        let _ = fs::remove_dir_all(cache);
+        host.blobs.delete_folder(&cache);
     }
     Ok(())
 }
@@ -311,6 +317,7 @@ pub fn render_for(host: &Host, slug: &str, access_token: Option<&str>) -> Result
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::fs;
     use crate::account::tests::sample as sample_account;
 
     pub fn fields(title: &str) -> FeedFields {
@@ -372,11 +379,11 @@ pub(crate) mod tests {
         assert!(set_image(&host, "a", PNG).unwrap().has_image_file);
         assert_eq!(render(&host, "a").unwrap().image.as_deref(), Some("https://host.example/feeds/a/image"));
         let stored = image_file(&host, "a").unwrap().unwrap();
-        assert_eq!((stored.mime.as_str(), fs::read(&stored.path).unwrap().as_slice()), ("image/png", PNG));
+        assert_eq!((stored.mime.as_str(), fs::read(host.blobs.local_path(&stored.key).unwrap()).unwrap().as_slice()), ("image/png", PNG));
 
         // ...replacing it in another format removes the old file...
         set_image(&host, "a", JPEG).unwrap();
-        assert!(!stored.path.exists());
+        assert!(!host.blobs.local_path(&stored.key).unwrap().exists());
         assert_eq!(image_file(&host, "a").unwrap().unwrap().mime, "image/jpeg");
 
         // ...and removing it brings the URL back.
@@ -392,7 +399,7 @@ pub(crate) mod tests {
         let (host, _dir) = Host::for_test();
         create(&host, "a", &sample_account().public_key(), fields("A")).unwrap();
         set_image(&host, "a", PNG).unwrap();
-        let path = image_file(&host, "a").unwrap().unwrap().path;
+        let path = host.blobs.local_path(&image_file(&host, "a").unwrap().unwrap().key).unwrap();
         remove(&host, "a").unwrap();
         assert!(!path.exists());
     }

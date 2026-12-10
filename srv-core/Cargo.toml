@@ -15,6 +15,10 @@ sqlite = ["dep:rusqlite"]
 host = ["sqlite", "dep:figment", "dep:nanoid"]
 # Everything a viewer needs: fetching feeds, the follow DB, and the feed cache.
 watch = ["sqlite", "dep:reqwest", "dep:blake3", "dep:futures-util"]
+# Hosts keeping their database in Postgres, or something that speaks like it.
+postgres = ["host", "dep:postgres", "dep:rustls", "dep:tokio-postgres-rustls", "dep:webpki-roots"]
+# Hosts keeping their video in S3 or something that speaks like it.
+s3 = ["host", "dep:rusty-s3", "dep:reqwest", "reqwest/blocking"]
 # Managing a host over its API (local or remote), and starting/stopping a local daemon.
 client = [
   "host",
@@ -44,6 +48,15 @@ thiserror = "2.0.18"
 # host
 figment = { version = "0.10", features = ["json", "env"], optional = true }
 nanoid = { version = "0.5.0", optional = true }
+
+# s3
+rusty-s3 = { version = "0.12", optional = true }
+
+# postgres
+postgres = { version = "0.19", optional = true }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+tokio-postgres-rustls = { version = "0.13", optional = true }
+webpki-roots = { version = "1", optional = true }
 
 # watch
 blake3 = { version = "1.8.5", optional = true }

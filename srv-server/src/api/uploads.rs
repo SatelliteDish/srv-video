@@ -14,8 +14,7 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use srv_core::{
     api::{
-        self as spec,
-        uploads::{CompleteUpload, CreateUpload, MAX_PART_URLS, PartUrl, PartUrls, PartsRequest, UploadSession},
+        uploads::{CompleteUpload, CreateUpload, MAX_PART_URLS, PartUrls, PartsRequest, UploadSession},
         videos::VideoInfo,
     },
     host::{Host, feed_store, upload},
@@ -62,19 +61,8 @@ pub async fn part_urls(State(state): State<Engine>, authed: Authed, Path(id): Pa
         return Err(HttpError::bad_request(format!("ask for at most {MAX_PART_URLS} parts at once")));
     }
     let urls = with_host(&state, move |host| {
-        let session = owned_upload(host, &id, &authed)?;
-        let key = upload::part_key(host, &id)?;
-        let parts = req
-            .numbers
-            .iter()
-            .map(|&number| {
-                upload::part_target(host, &id, number, &key)?;
-                // Relative, so it works however the client reached this host.
-                let url = format!("{}/{number}?key={key}", spec::path(spec::uploads::PARTS, "{id}", &id));
-                Ok(PartUrl { number, url })
-            })
-            .collect::<srv_core::Result<_>>()?;
-        Ok(PartUrls { parts, expires_at: session.expires_at })
+        owned_upload(host, &id, &authed)?;
+        upload::part_urls(host, &id, &req.numbers)
     })
     .await?;
     Ok(Json(urls))

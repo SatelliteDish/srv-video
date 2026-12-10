@@ -28,6 +28,9 @@ pub enum Error {
     #[cfg(feature = "sqlite")]
     #[error("Database error: {0}")]
     Db(#[from] rusqlite::Error),
+    #[cfg(feature = "host")]
+    #[error("Database error: {0}")]
+    Sql(#[from] crate::host::sql::Error),
     #[error("Serialization error: {0}")]
     Json(#[from] serde_json::Error),
     #[error("Key error: {0}")]

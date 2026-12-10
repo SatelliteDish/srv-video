@@ -256,6 +256,14 @@ pub fn multivariant_playlist(dimensions: (u64, u64), token: Option<&str>) -> Str
 
 /// The playlist of one resolution's segments. URIs are relative to `/stream/{id}/hls`.
 pub fn media_playlist(rung: u64, duration_ms: u64, token: Option<&str>) -> String {
+    media_playlist_with(duration_ms, |n| match safe_token(token) {
+        Some(token) => format!("hls/{rung}/{n}.ts?access={token}"),
+        None => format!("hls/{rung}/{n}.ts"),
+    })
+}
+
+/// The playlist of one resolution's segments, linked to as `link` says.
+pub fn media_playlist_with(duration_ms: u64, link: impl Fn(u64) -> String) -> String {
     let count = segment_count(duration_ms);
     let mut out = format!(
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n",
@@ -263,11 +271,7 @@ pub fn media_playlist(rung: u64, duration_ms: u64, token: Option<&str>) -> Strin
     );
     for n in 0..count {
         let length = if n + 1 == count { duration_ms - n * SEGMENT_MS } else { SEGMENT_MS };
-        out.push_str(&format!("#EXTINF:{:.3},\nhls/{rung}/{n}.ts", length as f64 / 1000.0));
-        if let Some(token) = safe_token(token) {
-            out.push_str(&format!("?access={token}"));
-        }
-        out.push('\n');
+        out.push_str(&format!("#EXTINF:{:.3},\n{}\n", length as f64 / 1000.0, link(n)));
     }
     out.push_str("#EXT-X-ENDLIST\n");
     out
@@ -296,6 +300,16 @@ pub fn segment_args(master: &Path, dimensions: (u64, u64), rung: u64, n: u64, co
 }
 
 // ---- The segment cache ----
+
+/// Where a video's segments are kept: the key of the folder, in a host's files.
+pub fn cache_folder(id: &str) -> String {
+    format!("{CACHE_DIR}/{id}")
+}
+
+/// The key of a segment, for a host that makes them all in advance.
+pub fn segment_key(id: &str, rung: u64, n: u64) -> String {
+    format!("{}/{rung}/{n}.ts", cache_folder(id))
+}
 
 /// Where a video's cached segments live.
 pub fn cache_dir(data_dir: &Path, id: &str) -> PathBuf {

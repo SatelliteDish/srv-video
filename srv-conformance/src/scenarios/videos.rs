@@ -188,11 +188,18 @@ pub async fn bad_uploads_in_parts_are_refused(ctx: Arc<Ctx>) -> Result<()> {
     for number in [0, 2] {
         ctx.post(&parts).token(&admin).json(&json!({ "numbers": [number] })).send().await?.expect(StatusCode::BAD_REQUEST)?;
     }
-    // The wrong size: a part is exactly what the session says, so a file can't change partway.
-    let url = ctx.part_url(&admin, &session, 1).await?;
-    ctx.put(&url).bytes(vec![1; 499]).send().await?.expect(StatusCode::BAD_REQUEST)?;
-    ctx.put(&url).bytes(vec![1; 501]).refused(StatusCode::BAD_REQUEST).await?;
-    check_eq!(ctx.get(&format!("/api/v1/uploads/{id}")).token(&admin).send().await?.ok()?.json()?["parts"], json!([]), "what arrived");
+    // The wrong size: a part is exactly what the session says, so a file can't change partway. A
+    // host may only be able to tell when it's finished, if parts go somewhere else.
+    let complete = format!("/api/v1/uploads/{id}/complete");
+    for size in [499, 501] {
+        let url = ctx.part_url(&admin, &session, 1).await?;
+        if let Ok(res) = ctx.put(&url).bytes(vec![1; size]).send().await
+            && let Some(etag) = res.status.is_success().then(|| res.header("etag").map(str::to_string)).flatten()
+        {
+            let finish = json!({ "parts": [{ "number": 1, "etag": etag }] });
+            ctx.post(&complete).token(&admin).json(&finish).send().await?.expect(StatusCode::BAD_REQUEST)?;
+        }
+    }
 
     // Not a video, however it's sent. A host doesn't lose the upload over it, so it can be fixed.
     let etag = ctx.send_part(&admin, &session, &[b'x'; 500], 1).await?;

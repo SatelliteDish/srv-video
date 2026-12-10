@@ -3,7 +3,7 @@
 use axum::{
     body::Body,
     extract::{Path as UrlPath, Query, State},
-    http::{HeaderMap, StatusCode, header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER}},
+    http::{HeaderMap, Method, StatusCode, header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE, RETRY_AFTER}},
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
@@ -13,6 +13,7 @@ use srv_core::{
     Error,
     host::{
         StoredFile,
+        blob::Place,
         access::{self, Action},
         feed_store, transcode, video,
     },
@@ -43,6 +44,9 @@ use crate::{
     worker::{RemoveOnDrop, run_ffmpeg},
 };
 
+/// The least a link to a file in object storage lasts for.
+const MIN_LINK_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// HTTP-date, as `Last-Modified` and `If-Range` use it.
 const HTTP_DATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
@@ -53,14 +57,17 @@ fn check(host: &srv_core::host::Host, state: &Engine, viewer: &Viewer, feed: &st
     access::require(host, &feed, viewer.fingerprint(&state.auth, &feed.slug).as_deref(), action)
 }
 
-pub async fn stream(State(state): State<Engine>, viewer: Viewer, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
+pub async fn stream(State(state): State<Engine>, viewer: Viewer, method: Method, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
     let st = state.clone();
     let file = with_host(&state, move |host| {
-        check(host, &st, &viewer, &video::require(host, &id)?.feed, Action::Watch)?;
-        video::video_file(host, &id)
+        let video = video::require(host, &id)?;
+        check(host, &st, &viewer, &video.feed, Action::Watch)?;
+        let lifetime = link_lifetime(video.duration_ms);
+        Ok(video::video_file(host, &id)?.map(|file| located(host, &method, file, lifetime)))
     })
     .await?;
-    serve(file.ok_or_else(|| HttpError::not_found("No such video"))?, &headers).await
+    let (place, mime) = file.ok_or_else(|| HttpError::not_found("No such video"))?;
+    deliver(place, mime, &headers).await
 }
 
 #[derive(Deserialize)]
@@ -98,13 +105,22 @@ pub async fn hls_playlist(
                 let requested = transcode::parse_dimensions(&d)
                     .ok_or_else(|| Error::Invalid("\"d\" should look like 1280x720".into()))?;
                 let rung = transcode::snap(requested, &ladder).expect("the ladder isn't empty");
-                transcode::media_playlist(rung, duration_ms, token.as_deref())
+                if host.blobs.is_remote() {
+                    // Straight to where segments are kept, so playing a video needs nothing from here.
+                    let lifetime = link_lifetime(Some(duration_ms));
+                    transcode::media_playlist_with(duration_ms, |n| match host.blobs.locate(&transcode::segment_key(&id, rung, n), transcode::SEGMENT_MIME, lifetime) {
+                        Place::Url(url) => url,
+                        Place::File(_) => unreachable!("remote files have links"),
+                    })
+                } else {
+                    transcode::media_playlist(rung, duration_ms, token.as_deref())
+                }
             }
         })
     })
     .await?;
     let mut response = ([(CONTENT_TYPE, HLS_MIME)], playlist).into_response();
-    if access.is_some() {
+    if access.is_some() || state.config.s3.is_some() {
         // Holds someone's access token: never cache it in between.
         response.headers_mut().insert(CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
     }
@@ -114,6 +130,7 @@ pub async fn hls_playlist(
 pub async fn hls_segment(
     State(state): State<Engine>,
     viewer: Viewer,
+    method: Method,
     UrlPath((id, rung, file)): UrlPath<(String, String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
@@ -123,7 +140,7 @@ pub async fn hls_segment(
     let (rung, n) = (number(&rung)?, number(file.strip_suffix(".ts").unwrap_or_default())?);
     let route = format!("/stream/{id}/hls/{rung}/{n}.ts");
     let st = state.clone();
-    let (output, ffmpeg_args) = with_host(&state, move |host| {
+    let plan = with_host(&state, move |host| {
         let video = video::require(host, &id)?;
         check(host, &st, &viewer, &video.feed, Action::Watch)?;
         let missing = || Error::NotFound(format!("segment {n} at {rung} of video \"{id}\""));
@@ -134,12 +151,21 @@ pub async fn hls_segment(
         if !video.scalable_to().contains(&rung) || n >= count {
             return Err(missing());
         }
-        let master = video::video_file(host, &id)?.ok_or_else(missing)?.path;
+        let file = video::video_file(host, &id)?.ok_or_else(missing)?;
+        let Some(master) = host.blobs.local_path(&file.key) else {
+            // All made in advance, so it's only a matter of finding it.
+            let segment = StoredFile { key: transcode::segment_key(&id, rung, n), mime: transcode::SEGMENT_MIME.into() };
+            return Ok(Err(located(host, &method, segment, link_lifetime(Some(duration_ms))).0));
+        };
         let output = transcode::segment_path(host.data_dir(), &id, rung, n);
         let partial = partial_path(&output);
-        Ok((output, transcode::segment_args(&master, dimensions, rung, n, count, &partial)))
+        Ok(Ok((output, transcode::segment_args(&master, dimensions, rung, n, count, &partial))))
     })
     .await?;
+    let (output, ffmpeg_args) = match plan {
+        Ok(plan) => plan,
+        Err(place) => return deliver(place, transcode::SEGMENT_MIME.into(), &headers).await,
+    };
 
     if let Err(e) = state.segments.ensure(&state.config.transcode.ffmpeg(), &output, ffmpeg_args).await {
         if !matches!(e, SegmentError::Busy) {
@@ -147,7 +173,7 @@ pub async fn hls_segment(
         }
         return Ok(e.into_response());
     }
-    serve(StoredFile { path: output, mime: transcode::SEGMENT_MIME.into() }, &headers).await
+    serve(output, transcode::SEGMENT_MIME.into(), &headers).await
 }
 
 /// Where a segment is written until it's complete.
@@ -247,28 +273,55 @@ impl SegmentEncoder {
     }
 }
 
-pub async fn thumbnail(State(state): State<Engine>, viewer: Viewer, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
+pub async fn thumbnail(State(state): State<Engine>, viewer: Viewer, method: Method, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
     let st = state.clone();
     let file = with_host(&state, move |host| {
         check(host, &st, &viewer, &video::require(host, &id)?.feed, Action::See)?;
-        video::thumbnail_file(host, &id)
+        Ok(video::thumbnail_file(host, &id)?.map(|file| located(host, &method, file, MIN_LINK_LIFETIME)))
     })
     .await?;
-    serve(file.ok_or_else(|| HttpError::not_found("No such thumbnail"))?, &headers).await
+    let (place, mime) = file.ok_or_else(|| HttpError::not_found("No such thumbnail"))?;
+    deliver(place, mime, &headers).await
 }
 
-pub async fn feed_image(State(state): State<Engine>, viewer: Viewer, UrlPath(slug): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
+pub async fn feed_image(State(state): State<Engine>, viewer: Viewer, method: Method, UrlPath(slug): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
     let st = state.clone();
     let file = with_host(&state, move |host| {
         check(host, &st, &viewer, &slug, Action::See)?;
-        feed_store::image_file(host, &slug)
+        Ok(feed_store::image_file(host, &slug)?.map(|file| located(host, &method, file, MIN_LINK_LIFETIME)))
     })
     .await?;
-    serve(file.ok_or_else(|| HttpError::not_found("No uploaded image"))?, &headers).await
+    let (place, mime) = file.ok_or_else(|| HttpError::not_found("No uploaded image"))?;
+    deliver(place, mime, &headers).await
 }
 
-async fn serve(stored: StoredFile, headers: &HeaderMap) -> Result<Response, HttpError> {
-    let StoredFile { path, mime } = stored;
+/// How long a link to a file should last, as a player only fetches a playlist once. A video has
+/// to be able to finish, even if it's paused along the way.
+fn link_lifetime(duration_ms: Option<u64>) -> Duration {
+    Duration::from_millis(duration_ms.unwrap_or(0) * 2).max(MIN_LINK_LIFETIME)
+}
+
+/// Where a file is, and what type it is.
+fn located(host: &srv_core::host::Host, method: &Method, file: StoredFile, lifetime: Duration) -> (Place, String) {
+    let place = if *method == Method::HEAD {
+        host.blobs.locate_for_head(&file.key, &file.mime, lifetime)
+    } else {
+        host.blobs.locate(&file.key, &file.mime, lifetime)
+    };
+    (place, file.mime)
+}
+
+/// Sends a file, or the client to wherever it is.
+async fn deliver(place: Place, mime: String, headers: &HeaderMap) -> Result<Response, HttpError> {
+    match place {
+        Place::File(path) => serve(path, mime, headers).await,
+        // Goes on being asked for by players as they seek, and each one is checked against the
+        // feed's rules, so nothing in between can keep this.
+        Place::Url(url) => Ok((StatusCode::FOUND, [(LOCATION, url), (CACHE_CONTROL, "private, no-store".to_string())]).into_response()),
+    }
+}
+
+async fn serve(path: PathBuf, mime: String, headers: &HeaderMap) -> Result<Response, HttpError> {
     let mut file = File::open(&path).await.map_err(|e| {
         error!("File registered but can't be opened at {}: {e}", path.display());
         HttpError::not_found("That file is missing")

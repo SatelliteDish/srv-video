@@ -51,6 +51,9 @@ pub struct Inner {
     /// Set if this is a program of its own. Cancelled to ask it to stop.
     shutdown: Option<CancellationToken>,
     segments: stream::SegmentEncoder,
+    /// Connections to the database, if it's somewhere else.
+    #[cfg(feature = "postgres")]
+    database: Option<Arc<srv_core::host::sql::Pool>>,
 }
 
 impl Deref for Engine {
@@ -75,7 +78,11 @@ impl Engine {
     }
 
     fn build(config: HostConfig, shutdown: Option<CancellationToken>) -> srv_core::Result<Self> {
+        #[cfg(feature = "postgres")]
+        let database = config.database_url.as_deref().map(|url| srv_core::host::sql::Pool::connect(url, Default::default())).transpose()?;
         Ok(Self(Arc::new(Inner {
+            #[cfg(feature = "postgres")]
+            database,
             auth: api::AuthState::load_or_create(&config)?,
             segments: stream::SegmentEncoder::new(config.transcode.max_concurrent_segments),
             config,
@@ -86,6 +93,14 @@ impl Engine {
 
     pub fn config(&self) -> &HostConfig {
         &self.config
+    }
+
+    fn open_host(&self) -> srv_core::Result<Host> {
+        #[cfg(feature = "postgres")]
+        if let Some(pool) = &self.database {
+            return Host::open_in(self.config.clone(), pool);
+        }
+        Host::open(self.config.clone())
     }
 
     /// Every route: the public ones viewers use, plus the management API.
@@ -119,8 +134,8 @@ where
     T: Send + 'static,
     F: FnOnce(&Host) -> srv_core::Result<T> + Send + 'static,
 {
-    let config = state.config.clone();
-    let result = spawn_blocking(move || f(&Host::open(config)?)).await.map_err(|_| HttpError::unavailable("Server is overloaded"))?;
+    let engine = state.clone();
+    let result = spawn_blocking(move || f(&engine.open_host()?)).await.map_err(|_| HttpError::unavailable("Server is overloaded"))?;
     Ok(result?)
 }
 

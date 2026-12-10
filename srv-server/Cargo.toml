@@ -7,6 +7,13 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["postgres", "s3"]
+# Hosts keeping their database in Postgres, or something that speaks like it.
+postgres = ["srv-core/postgres"]
+# Hosts keeping their video in S3, or something that speaks like it.
+s3 = ["srv-core/s3"]
+
 [dependencies]
 srv-core = { workspace = true, features = ["host"] }
 

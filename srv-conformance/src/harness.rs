@@ -41,6 +41,7 @@ pub struct Host {
     pub clip: Vec<u8>,
     pub http: Client,
     pub large_upload_mib: Option<u64>,
+    pub signed_media: bool,
 }
 
 /// A response, read in full.

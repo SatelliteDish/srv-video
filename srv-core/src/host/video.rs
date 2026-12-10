@@ -8,7 +8,7 @@
 //! A stored video is converted before viewers can see it (see [`VideoStatus`]). The daemon
 //! does this in the background, picking up uploads from any source with [`claim_next_job`].
 use nanoid::nanoid;
-use rusqlite::{OptionalExtension as _, Row, params};
+use super::sql::{self, Optional as _, Row, params};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -44,6 +44,11 @@ pub(super) const SCHEMA_V1: &str = "
     );
     CREATE INDEX videos_by_status ON videos (status, created_at);
     CREATE INDEX videos_by_feed ON videos (feed, created_at);
+";
+
+/// When whoever's converting a video has to have checked in by, or someone else can take over.
+pub(super) const SCHEMA_V2: &str = "
+    ALTER TABLE videos ADD COLUMN lease_until INTEGER;
 ";
 
 const VIDEO_DIR: &str = "videos";
@@ -164,25 +169,10 @@ fn unsupported_video() -> Error {
 
 // ---- Uploading ----
 
-/// Turns a finished file into a video, moving it out of `staging`. `head` is its first bytes, up to
-/// [`SNIFF_LEN`]. Files that aren't videos are refused here, as ffmpeg must never be pointed at
-/// anything else, and left where they are.
-pub(super) fn store_finished_file(
-    host: &Host,
-    id: &str,
-    feed: &str,
-    staging: &Path,
-    head: &[u8],
-    meta: VideoMetadata,
-    size: u64,
-) -> Result<VideoInfo> {
+/// Turns a finished file into a video, under `key`. `head` is its first bytes, up to [`SNIFF_LEN`].
+/// Files that aren't videos are refused here, as ffmpeg must never be pointed at anything else.
+pub(super) fn store_finished_file(host: &Host, id: &str, feed: &str, key: &str, head: &[u8], meta: VideoMetadata, size: u64) -> Result<VideoInfo> {
     let media = sniff_video(head).ok_or_else(unsupported_video)?;
-    let config = &host.config.transcode;
-    let converting = config.enabled && transcode::available(config);
-
-    let rel = format!("{VIDEO_DIR}/{id}.{}", media.ext);
-    let path = host.data_dir().join(&rel);
-    fs::rename(staging, &path)?;
     let info = VideoInfo {
         id: id.to_string(),
         feed: feed.to_string(),
@@ -192,20 +182,28 @@ pub(super) fn store_finished_file(
         has_thumbnail: false,
         created_at: unix_now(),
         views: 0,
-        status: if converting { VideoStatus::Pending } else { VideoStatus::Ready },
+        status: if will_be_converted(host) { VideoStatus::Pending } else { VideoStatus::Ready },
         status_error: None,
         dimensions: None,
         duration_ms: None,
     };
-    let inserted = host.db.execute(
+    host.db.execute(
         "INSERT INTO videos (id, feed, meta, file, mime, size, created_at, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![info.id, info.feed, serde_json::to_string(&info.meta)?, rel, info.mime, info.size, info.created_at, info.status.as_str()],
-    );
-    if let Err(e) = inserted {
-        let _ = fs::rename(&path, staging);
-        return Err(e.into());
-    }
+        params![info.id, info.feed, serde_json::to_string(&info.meta)?, key, info.mime, info.size, info.created_at, info.status.as_str()],
+    )?;
     Ok(info)
+}
+
+/// The key a finished upload should be kept under on this machine, now its type is known.
+pub(super) fn upload_key(id: &str, head: &[u8]) -> Result<String> {
+    Ok(format!("{VIDEO_DIR}/{id}.{}", sniff_video(head).ok_or_else(unsupported_video)?.ext))
+}
+
+/// Whether a new video waits to be converted. Without ffmpeg, it's published as it is. Conversions
+/// can also be somewhere other than this process.
+fn will_be_converted(host: &Host) -> bool {
+    let config = &host.config.transcode;
+    config.enabled && (config.elsewhere || transcode::available(config))
 }
 
 /// An upload in progress. See the module docs.
@@ -292,18 +290,16 @@ impl StagedUpload {
 
         // Without ffmpeg, the upload is published as it is. With it, the conversion finds out
         // whether it's readable, as that can take a while for a large file.
-        let config = &host.config.transcode;
-        let converting = config.enabled && transcode::available(config);
+        let converting = will_be_converted(host);
 
         let video_rel = format!("{VIDEO_DIR}/{}.{}", self.id, media.ext);
-        let video_path = self.data_dir.join(&video_rel);
-        fs::rename(&self.staging, &video_path)?;
-        self.placed.push(video_path);
+        host.blobs.put_file(&video_rel, &self.staging, media.mime)?;
+        self.placed.extend(host.blobs.local_path(&video_rel));
 
         let thumbnail_rel = match thumbnail {
             Some((bytes, kind)) => {
-                let rel = image::store(&self.data_dir, THUMBNAIL_DIR, &self.id, bytes, kind)?;
-                self.placed.push(self.data_dir.join(&rel));
+                let rel = image::store(&host.blobs, THUMBNAIL_DIR, &self.id, bytes, kind)?;
+                self.placed.extend(host.blobs.local_path(&rel));
                 meta.thumbnail = None; // rendered from the stored file instead
                 Some((rel, kind.mime))
             }
@@ -391,13 +387,13 @@ pub fn publish_file(
 
 const SELECT: &str = "SELECT id, feed, meta, mime, size, thumbnail IS NOT NULL, created_at, views, status, status_error, width, height, duration_ms FROM videos";
 
-fn from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
+fn from_row(row: &Row) -> sql::Result<VideoInfo> {
     let meta: String = row.get(2)?;
     Ok(VideoInfo {
         id: row.get(0)?,
         feed: row.get(1)?,
         meta: serde_json::from_str(&meta)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, e.into()))?,
+            .map_err(|e| sql::Error::Decode(e.to_string()))?,
         mime: row.get(3)?,
         size: row.get(4)?,
         has_thumbnail: row.get(5)?,
@@ -420,7 +416,7 @@ pub fn require(host: &Host, id: &str) -> Result<VideoInfo> {
 }
 
 pub fn count(host: &Host) -> Result<u64> {
-    Ok(host.db.query_row("SELECT COUNT(*) FROM videos", [], |row| row.get(0))?)
+    Ok(host.db.query_row("SELECT COUNT(*) FROM videos", params![], |row| row.get(0))?)
 }
 
 /// Newest first.
@@ -428,7 +424,7 @@ pub fn list(host: &Host, feed: &str) -> Result<Vec<VideoInfo>> {
     host.db
         .prepare(&format!("{SELECT} WHERE feed = ?1 ORDER BY created_at DESC, id"))?
         .query_map([feed], from_row)?
-        .collect::<rusqlite::Result<_>>()
+        .collect::<sql::Result<_>>()
         .map_err(Into::into)
 }
 
@@ -444,14 +440,14 @@ pub fn page(host: &Host, feed: &str, limit: usize, after: Option<&str>) -> Resul
         })
         .transpose()?;
     let sql = format!(
-        "{SELECT} WHERE feed = ?1 AND (?2 IS NULL OR created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4"
+        "{SELECT} WHERE feed = ?1 AND (CAST(?2 AS BIGINT) IS NULL OR created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4"
     );
     let mut statement = host.db.prepare(&sql)?;
     let (created_at, id) = after.map_or((None, None), |(created_at, id)| (Some(created_at), Some(id)));
     // One extra, to see if there's a next page without another query.
     let mut videos = statement
         .query_map(params![feed, created_at, id, limit + 1], from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<sql::Result<Vec<_>>>()?;
     let next = (videos.len() > limit).then(|| {
         videos.truncate(limit);
         let last = videos.last().expect("limit is at least 1");
@@ -494,7 +490,7 @@ pub fn set_thumbnail(host: &Host, id: &str, bytes: &[u8]) -> Result<VideoInfo> {
     let mut meta = require(host, id)?.meta;
     let kind = image::validate(bytes, "thumbnail")?;
     let old = thumbnail_file(host, id)?;
-    let rel = image::store(host.data_dir(), THUMBNAIL_DIR, id, bytes, kind)?;
+    let rel = image::store(&host.blobs, THUMBNAIL_DIR, id, bytes, kind)?;
     meta.thumbnail = None;
     host.db.execute(
         "UPDATE videos SET thumbnail = ?2, thumbnail_mime = ?3, meta = ?4 WHERE id = ?1",
@@ -502,22 +498,23 @@ pub fn set_thumbnail(host: &Host, id: &str, bytes: &[u8]) -> Result<VideoInfo> {
     )?;
     // A new format means a new file name; the old one is now unused.
     if let Some(old) = old
-        && old.path != host.data_dir().join(&rel)
+        && old.key != rel
     {
-        let _ = fs::remove_file(old.path);
+        host.blobs.delete(&old.key);
     }
     require(host, id)
 }
 
 pub fn remove(host: &Host, id: &str) -> Result<()> {
     let files = stored_files(host, "WHERE id = ?1", id)?;
+    super::social::remove_for_video(host, id)?;
     if host.db.execute("DELETE FROM videos WHERE id = ?1", [id])? == 0 {
         return Err(Error::NotFound(format!("video \"{id}\"")));
     }
     for file in files {
-        let _ = fs::remove_file(file);
+        host.blobs.delete(&file);
     }
-    let _ = fs::remove_dir_all(transcode::cache_dir(host.data_dir(), id));
+    host.blobs.delete_folder(&transcode::cache_folder(id));
     Ok(())
 }
 
@@ -535,32 +532,43 @@ pub fn video_file(host: &Host, id: &str) -> Result<Option<StoredFile>> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConversionJob {
     pub id: String,
+    /// The upload, as it's kept.
+    pub input_key: String,
+    /// The upload on this machine, as ffmpeg only reads local files. See [`fetch_job_input`].
     pub input: PathBuf,
     /// Where to write the converted file. Scratch space: [`finish_job`] moves it into place.
     pub output: PathBuf,
 }
 
-/// Puts back videos a previous run was converting when it stopped. Only call this with no
-/// other daemon running, which holds as each host runs one.
-pub fn reset_interrupted_jobs(host: &Host) -> Result<()> {
-    host.db.execute("UPDATE videos SET status = 'pending' WHERE status = 'processing'", [])?;
-    Ok(())
-}
+/// How long a claim on a video lasts without being renewed. If a converter stops, this is how long
+/// until another takes over.
+pub const LEASE_SECS: u64 = 120;
+/// How often whoever's converting should renew their claim.
+pub const LEASE_RENEW_SECS: u64 = 30;
 
-/// Whether any video is waiting to be converted.
+/// Videos waiting for someone to convert them, or whose converter seems to have stopped.
+const CLAIMABLE: &str = "(status = 'pending' OR (status = 'processing' AND COALESCE(lease_until, 0) < ?1))";
+
+/// Whether any video can be claimed.
 pub fn has_pending_jobs(host: &Host) -> Result<bool> {
-    Ok(host.db.query_row("SELECT EXISTS (SELECT 1 FROM videos WHERE status = 'pending')", [], |row| row.get(0))?)
+    Ok(host.db.query_row(&format!("SELECT EXISTS (SELECT 1 FROM videos WHERE {CLAIMABLE})"), [unix_now()], |row| row.get(0))?)
 }
 
-/// Claims the oldest video waiting to be converted.
+/// Takes the oldest video that needs converting, for this caller alone. Any number of processes can
+/// do this at once, and they need to keep calling [`renew_job`] until they're done.
 pub fn claim_next_job(host: &Host) -> Result<Option<ConversionJob>> {
+    // The condition is repeated as this can wait for another process claiming the same row, and
+    // then the subquery isn't run again, but the outer condition is checked again.
+    let now = unix_now();
     let claimed: Option<(String, String)> = host
         .db
         .query_row(
-            "UPDATE videos SET status = 'processing'
-             WHERE id = (SELECT id FROM videos WHERE status = 'pending' ORDER BY created_at, id LIMIT 1)
-             RETURNING id, file",
-            [],
+            &format!(
+                "UPDATE videos SET status = 'processing', lease_until = ?2
+                 WHERE id = (SELECT id FROM videos WHERE {CLAIMABLE} ORDER BY created_at, id LIMIT 1) AND {CLAIMABLE}
+                 RETURNING id, file"
+            ),
+            params![now, now + LEASE_SECS],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -568,27 +576,45 @@ pub fn claim_next_job(host: &Host) -> Result<Option<ConversionJob>> {
     let staging = dirs::ensure_dir(host.data_dir().join(STAGING_DIR))?;
     Ok(Some(ConversionJob {
         output: staging.join(format!("{id}.master.mp4")),
-        input: host.data_dir().join(file),
+        input: host.blobs.local_path(&file).unwrap_or_else(|| staging.join(format!("{id}.input"))),
+        input_key: file,
         id,
     }))
+}
+
+/// Puts the upload where ffmpeg can read it, if it isn't there already.
+pub fn fetch_job_input(host: &Host, job: &ConversionJob) -> Result<()> {
+    if host.blobs.is_remote() {
+        host.blobs.fetch_to(&job.input_key, &job.input)?;
+    }
+    Ok(())
+}
+
+/// Keeps a claim going. A conversion can take hours, and should only be taken over if it's stopped.
+pub fn renew_job(host: &Host, job: &ConversionJob) -> Result<()> {
+    host.db.execute(
+        "UPDATE videos SET lease_until = ?2 WHERE id = ?1 AND status = 'processing'",
+        params![job.id, unix_now() + LEASE_SECS],
+    )?;
+    Ok(())
 }
 
 /// Moves a converted file into place and releases the video to viewers. If the video was
 /// removed in the meantime, the file is discarded instead.
 pub fn finish_job(host: &Host, job: &ConversionJob, info: &transcode::MediaInfo) -> Result<()> {
-    let rel = format!("{VIDEO_DIR}/{}.mp4", job.id);
-    let path = host.data_dir().join(&rel);
-    fs::rename(&job.output, &path)?;
+    let key = format!("{VIDEO_DIR}/{}.mp4", job.id);
+    let size = fs::metadata(&job.output)?.len();
+    host.blobs.put_file(&key, &job.output, "video/mp4")?;
     let updated = host.db.execute(
         "UPDATE videos SET status = 'ready', status_error = NULL, file = ?2, mime = 'video/mp4', size = ?3,
              width = ?4, height = ?5, duration_ms = ?6
          WHERE id = ?1",
-        params![job.id, rel, fs::metadata(&path)?.len(), info.width, info.height, info.duration_ms],
+        params![job.id, key, size, info.width, info.height, info.duration_ms],
     )?;
     if updated == 0 {
-        let _ = fs::remove_file(&path);
-    } else if job.input != path {
-        let _ = fs::remove_file(&job.input);
+        host.blobs.delete(&key);
+    } else if job.input_key != key {
+        host.blobs.delete(&job.input_key);
     }
     Ok(())
 }
@@ -613,31 +639,31 @@ fn stored_file(host: &Host, columns: &str, id: &str) -> Result<Option<StoredFile
         })
         .optional()?;
     Ok(match row {
-        Some((Some(rel), Some(mime))) => Some(StoredFile { path: host.data_dir().join(rel), mime }),
+        Some((Some(key), Some(mime))) => Some(StoredFile { key, mime }),
         _ => None,
     })
 }
 
 /// Every file belonging to videos matching `filter`, for deleting them.
-fn stored_files(host: &Host, filter: &str, param: &str) -> Result<Vec<PathBuf>> {
+fn stored_files(host: &Host, filter: &str, param: &str) -> Result<Vec<String>> {
     let mut stmt = host.db.prepare(&format!("SELECT file, thumbnail FROM videos {filter}"))?;
     let rows = stmt.query_map([param], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?;
     let mut files = Vec::new();
     for row in rows {
         let (file, thumbnail) = row?;
-        files.push(host.data_dir().join(file));
-        files.extend(thumbnail.map(|t| host.data_dir().join(t)));
+        files.push(file);
+        files.extend(thumbnail);
     }
     Ok(files)
 }
 
-pub(super) fn files_in_feed(host: &Host, feed: &str) -> Result<Vec<PathBuf>> {
+pub(super) fn files_in_feed(host: &Host, feed: &str) -> Result<Vec<String>> {
     stored_files(host, "WHERE feed = ?1", feed)
 }
 
 /// The segment cache directory of each of a feed's videos.
-pub(super) fn caches_in_feed(host: &Host, feed: &str) -> Result<Vec<PathBuf>> {
-    Ok(list(host, feed)?.iter().map(|video| transcode::cache_dir(host.data_dir(), &video.id)).collect())
+pub(super) fn caches_in_feed(host: &Host, feed: &str) -> Result<Vec<String>> {
+    Ok(list(host, feed)?.iter().map(|video| transcode::cache_folder(&video.id)).collect())
 }
 
 /// A feed's videos as RSS posts, with URLs built from the current `public_url`. `token` is
@@ -782,7 +808,7 @@ mod tests {
             [format!("thumbnails/{}.png", video.id), format!("videos/{}.mp4", video.id)]
         );
         let served = video_file(&host, &video.id).unwrap().unwrap();
-        assert_eq!(fs::read(served.path).unwrap(), mp4(1000));
+        assert_eq!(fs::read(host.blobs.local_path(&served.key).unwrap()).unwrap(), mp4(1000));
         assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/png");
 
         let feed = feed_store::render(&host, "cats").unwrap();
@@ -809,7 +835,7 @@ mod tests {
         assert_eq!(job.id, video.id);
         assert_eq!(claim_next_job(&host).unwrap(), None);
         assert_eq!(get(&host, &video.id).unwrap().unwrap().status, VideoStatus::Processing);
-        reset_interrupted_jobs(&host).unwrap();
+        host.db.execute("UPDATE videos SET lease_until = 1", params![]).unwrap(); // its converter stopped
         assert_eq!(claim_next_job(&host).unwrap(), Some(job.clone()));
 
         fail_job(&host, &job, "no good").unwrap();
@@ -931,6 +957,47 @@ mod tests {
         assert!(up.commit(&host, meta("V"), Some(PNG)).is_err());
 
         assert_eq!(files(&host), Vec::<String>::new());
+    }
+
+    /// Aurora DSQL refuses a transaction changing over 3,000 rows, so nothing here can need one.
+    /// Each statement stands alone, so this checks none of them reach that many.
+    #[test]
+    fn removing_a_feed_stays_within_transaction_limits() {
+        let (host, _dir) = host_with_feeds(&["cats"]);
+        let mut staged = StagedUpload::new(&host, "cats").unwrap();
+        staged.write(&mp4(100)).unwrap();
+        let video = staged.commit(&host, meta("Popular"), None).unwrap();
+        let mut places = Vec::new();
+        for i in 0..7000 {
+            places.push(format!("('r{i}', '{id}', 'rater', NULL, 1, 'a', 'k', 's{i}')", id = video.id));
+        }
+        let many = |table: &str, rows: &[String]| {
+            for chunk in rows.chunks(500) {
+                host.db.execute(&format!("INSERT INTO {table} VALUES {}", chunk.join(", ")), params![]).unwrap();
+            }
+        };
+        host.db
+            .execute("INSERT INTO commenters (fingerprint, public_key, name, name_at) VALUES ('author', 'k', 'n', 1)", params![])
+            .unwrap();
+        let comments: Vec<String> = (0..3500)
+            .map(|i| format!("('c{i}', '{id}', 'author', 'n', 'b', 'a', 1, 's{i}')", id = video.id))
+            .collect();
+        for chunk in comments.chunks(500) {
+            host.db
+                .execute(&format!("INSERT INTO comments (id, video, author, signed_name, body, audience, created_at, signature) VALUES {}", chunk.join(", ")), params![])
+                .unwrap();
+        }
+        let ratings: Vec<String> = (0..3500).map(|i| format!("('{id}', 'r{i}', 1, 1, 'a', 'k', 's')", id = video.id)).collect();
+        many("ratings", &ratings);
+        let comment_ratings: Vec<String> = (0..3500).map(|i| format!("('c{i}', 'r{i}', 1, 1, 'a', 'k', 's')")).collect();
+        many("comment_ratings", &comment_ratings);
+
+        feed_store::remove(&host, "cats").unwrap();
+        for table in ["comments", "ratings", "comment_ratings", "videos", "feeds"] {
+            let left: i64 = host.db.query_row(&format!("SELECT COUNT(*) FROM {table}"), params![], |r| r.get(0)).unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
+        assert!(super::sql::BATCH_ROWS < 3000);
     }
 
     #[test]

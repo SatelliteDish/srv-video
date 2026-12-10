@@ -49,6 +49,10 @@ struct Args {
     /// to accept it, and need --no-transcoding, as the video isn't a real one.
     #[arg(long, requires = "no_transcoding")]
     large_upload_mib: Option<u64>,
+    /// The host sends clients straight to where its video is kept, with signed links. Those last
+    /// a while, so removing someone from a list can't stop what they've already been given.
+    #[arg(long)]
+    signed_media: bool,
     /// Only run scenarios with this in their name.
     #[arg(long)]
     filter: Option<String>,
@@ -81,7 +85,7 @@ async fn main() -> Result<()> {
         None if transcoding => clips::h264()?,
         None => fake_mp4(),
     };
-    let host = Arc::new(Host { base, admin, transcoding, clip, http, large_upload_mib: args.large_upload_mib });
+    let host = Arc::new(Host { base, admin, transcoding, clip, http, large_upload_mib: args.large_upload_mib, signed_media: args.signed_media });
     let failed = run_all(&host, &args).await?;
 
     if let Some(daemon) = &mut spawned {
