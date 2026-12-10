@@ -1,0 +1,32 @@
+[package]
+name = "srv-node"
+description = "The srv video host, as a native addon for Node.js"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# Needs Node to provide what it links to, so there's nothing that could run tests by itself.
+test = false
+doctest = false
+
+[dependencies]
+srv-core = { workspace = true, features = ["host", "s3", "postgres"] }
+srv-server = { workspace = true, features = ["s3", "postgres"] }
+
+axum = "0.8"
+bytes = "1"
+futures = "0.3"
+http-body-util = "0.1"
+napi = { version = "3.17", default-features = false, features = ["napi9", "tokio_rt", "async"] }
+napi-derive = "3.8"
+tokio.workspace = true
+tokio-util = { version = "0.7.18", default-features = false }
+tower = { version = "0.5", features = ["util"] }
+
+[build-dependencies]
+napi-build = "2.7"
