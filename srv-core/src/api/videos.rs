@@ -29,8 +29,9 @@ impl super::ApiClient {
         self.authed(|http| http.get(&url)).await
     }
 
-    /// Uploads `file` to `feed`, calling `progress(bytes_sent, total)` as it goes. Dropping
-    /// the future cancels the upload, and the server discards what it received.
+    /// Uploads `file` to `feed`, calling `progress(bytes_sent, total)` as it goes, and trying again
+    /// if the connection fails partway. Dropping the future cancels the upload, and the host
+    /// discards what it received.
     pub async fn upload(
         &self,
         feed: &str,
@@ -39,43 +40,29 @@ impl super::ApiClient {
         thumbnail: Option<&std::path::Path>,
         progress: impl Fn(u64, u64) + Send + Sync + 'static,
     ) -> crate::Result<VideoInfo> {
-        use futures_util::TryStreamExt as _;
-        use reqwest::multipart::{Form, Part};
-        use std::sync::{
-            Arc,
-            atomic::{AtomicU64, Ordering},
+        // Checked first, as the video can take hours and shouldn't fail afterwards.
+        let image = match thumbnail {
+            Some(path) => {
+                let bytes = tokio::fs::read(path).await?;
+                crate::host::image::validate(&bytes, "thumbnail")?;
+                Some(path)
+            }
+            None => None,
         };
+        let size = tokio::fs::metadata(file).await?.len();
+        let session = self.start_upload(feed, meta, size).await?;
 
-        // The server rejects a bad feed before reading the body, which would show up here as a
-        // reset connection mid-send. Checking first turns that into a clear error.
-        self.get_feed(feed).await?;
+        let mut abandon = AbortOnDrop { client: self.clone(), id: Some(session.id.clone()) };
+        let video = self.resume_upload(&session.id, file, progress).await?;
+        abandon.id = None;
 
-        let source = tokio::fs::File::open(file).await?;
-        let total = source.metadata().await?.len();
-        let sent = Arc::new(AtomicU64::new(0));
-        let stream = tokio_util::io::ReaderStream::new(source).inspect_ok(move |chunk| {
-            let done = sent.fetch_add(chunk.len() as u64, Ordering::Relaxed) + chunk.len() as u64;
-            progress(done, total);
-        });
-        let file_name = file.file_name().map_or("video".into(), |n| n.to_string_lossy().into_owned());
-
-        let mut form = Form::new().part(
-            META_PART,
-            Part::text(serde_json::to_string(meta)?).mime_str("application/json").expect("valid mime"),
-        );
-        if let Some(path) = thumbnail {
-            form = form.part(THUMBNAIL_PART, Part::bytes(tokio::fs::read(path).await?).file_name("thumbnail"));
+        match image {
+            Some(path) => self
+                .set_video_thumbnail(&video.id, path)
+                .await
+                .map_err(|e| crate::Error::Invalid(format!("the video was uploaded, but its thumbnail wasn't: {e}"))),
+            None => Ok(video),
         }
-        form = form.part(
-            VIDEO_PART,
-            Part::stream_with_length(reqwest::Body::wrap_stream(stream), total).file_name(file_name),
-        );
-
-        // A streamed body can't be replayed, so make sure the token is fresh before sending.
-        let token = self.session().await?.token;
-        let url = self.url(&super::path(FEED_VIDEOS, "{slug}", feed));
-        let response = self.http().post(url).bearer_auth(token).multipart(form).send().await?;
-        super::client::parse(response).await
     }
 
     pub async fn update_video(&self, id: &str, meta: &VideoMetadata) -> crate::Result<VideoInfo> {
@@ -96,5 +83,22 @@ impl super::ApiClient {
     pub async fn delete_video(&self, id: &str) -> crate::Result<()> {
         let url = self.url(&super::path(VIDEO, "{id}", id));
         self.authed(|http| http.delete(&url)).await
+    }
+}
+
+/// Tells the host to discard an upload that stopped before finishing.
+#[cfg(feature = "client")]
+struct AbortOnDrop {
+    client: super::ApiClient,
+    id: Option<String>,
+}
+
+#[cfg(feature = "client")]
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let (Some(id), Ok(runtime)) = (self.id.take(), tokio::runtime::Handle::try_current()) {
+            let client = self.client.clone();
+            runtime.spawn(async move { let _ = client.abort_upload(&id).await; });
+        }
     }
 }

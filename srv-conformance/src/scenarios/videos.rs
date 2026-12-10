@@ -231,6 +231,58 @@ pub async fn bad_uploads_in_parts_are_refused(ctx: Arc<Ctx>) -> Result<()> {
     Ok(())
 }
 
+/// srv's own client, as the desktop app and tools use it.
+pub async fn the_client_uploads_and_resumes(ctx: Arc<Ctx>) -> Result<()> {
+    use srv_core::api::ApiClient;
+    use std::sync::{Arc as StdArc, Mutex};
+    let token = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&token, ctx.admin()).await?;
+    let client = ApiClient::new(ctx.host.base.as_str(), ctx.admin().clone())?;
+    let probe = ctx.start_upload(&token, &slug, 1).await?;
+    let part_size = probe["part_size"].as_u64().context("no part size")?;
+    client.abort_upload(probe["id"].as_str().context("no id")?).await?;
+
+    let video = three_parts(part_size);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("video.mp4");
+    std::fs::write(&path, &video)?;
+    let thumbnail = dir.path().join("thumbnail.png");
+    std::fs::write(&thumbnail, PNG)?;
+    let meta: srv_core::feed::VideoMetadata = serde_json::from_slice(&meta("Clip"))?;
+
+    let seen = StdArc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let info = client.upload(&slug, &path, &meta, Some(&thumbnail), move |done, total| log.lock().unwrap().push((done, total))).await?;
+    check_eq!(info.size, video.len() as u64, "the size uploaded");
+    check_eq!(info.has_thumbnail, true, "the thumbnail sent with it");
+    let seen = seen.lock().unwrap().clone();
+    check_eq!(seen.last(), Some(&(video.len() as u64, video.len() as u64)), "the last progress reported");
+    ensure!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "progress went backwards");
+    ensure!(seen.len() > 10, "only {} progress reports", seen.len());
+
+    // Carrying on: only what's missing goes, and the wrong file is refused.
+    let session = client.start_upload(&slug, &meta, video.len() as u64).await?;
+    let raw = serde_json::to_value(&session)?;
+    ctx.send_part(&token, &raw, &video, 2).await?;
+    let short = dir.path().join("short.mp4");
+    std::fs::write(&short, &video[..100])?;
+    ensure!(client.resume_upload(&session.id, &short, |_, _| {}).await.is_err(), "resumed with the wrong file");
+
+    let first = StdArc::new(Mutex::new(None));
+    let log = first.clone();
+    let resumed = client.resume_upload(&session.id, &path, move |done, _| { log.lock().unwrap().get_or_insert(done); }).await?;
+    check_eq!(*first.lock().unwrap(), Some(part_size), "where it carried on from");
+    check_eq!(resumed.id, session.id, "the video's id");
+
+    if !ctx.host.transcoding {
+        let feed = ctx.feed(&slug, None).await?;
+        for post in &feed.videos {
+            ensure!(ctx.get(&post.src_set[0].url).send().await?.ok()?.body == video, "a video came back different");
+        }
+    }
+    Ok(())
+}
+
 /// Without transcoding, uploads are published as they are, at one resolution.
 pub async fn without_transcoding_uploads_publish_as_they_are(ctx: Arc<Ctx>) -> Result<()> {
     let admin = ctx.admin_token().await?;

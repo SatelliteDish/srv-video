@@ -56,6 +56,7 @@ pub fn all() -> Vec<Scenario> {
         Anything videos::interrupted_uploads_carry_on,
         Anything videos::uploads_in_parts_are_for_the_feeds_owner,
         Anything videos::bad_uploads_in_parts_are_refused,
+        Anything videos::the_client_uploads_and_resumes,
         NoTranscoding videos::without_transcoding_uploads_publish_as_they_are,
         Anything social::comments_are_signed_and_follow_renames,
         Anything social::replies_go_one_level_deep,

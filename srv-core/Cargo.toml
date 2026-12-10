@@ -18,6 +18,7 @@ client = [
   "reqwest/stream",
   "dep:tokio",
   "dep:tokio-util",
+  "dep:bytes",
   "dep:futures-util",
 ]
 
@@ -44,6 +45,7 @@ blake3 = { version = "1.8.5", optional = true }
 reqwest = { workspace = true, optional = true }
 
 # client
+bytes = { version = "1", optional = true }
 futures-util = { version = "0.3", optional = true }
 tokio = { workspace = true, optional = true }
 tokio-util = { version = "0.7", features = ["io"], optional = true }
