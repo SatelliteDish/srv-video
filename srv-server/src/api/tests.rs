@@ -891,7 +891,8 @@ async fn converts_uploads_before_showing_them() {
         .arg(&segment_file)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&probed.stdout).trim(), "h264,854,480");
+    // Some versions list a stream again under its program, so it can appear more than once.
+    assert_eq!(String::from_utf8_lossy(&probed.stdout).lines().next(), Some("h264,854,480"));
 
     let cached = transcode::segment_path(&f.data_dir, &id, 480, 1);
     let written = std::fs::metadata(&cached).unwrap().modified().unwrap();

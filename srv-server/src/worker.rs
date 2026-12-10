@@ -222,6 +222,8 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
+    // macOS accepts the limit without applying it, as ARCHITECTURE.md's known gaps say.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn memory_is_limited() {
         let result = run_ffmpeg(Path::new("/bin/sh"), shell("ulimit -v"), limits(5)).await;
