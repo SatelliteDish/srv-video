@@ -2,15 +2,16 @@
 //! environment variables are never written into it.
 use anyhow::{Context as _, Result, bail};
 use clap::Subcommand;
-use srv_core::host::HostConfig;
+use srv_core::host::{HostConfig, config::TlsConfig};
 use std::path::PathBuf;
 
 #[derive(Debug, Subcommand)]
 pub enum ConfigCommand {
     /// Show the saved settings
     Show,
-    /// Change a setting: public_url, server.bind, server.port, data_dir, daemon_bin,
-    /// max_upload_bytes, transcode.enabled, transcode.ffmpeg_bin, transcode.ffprobe_bin,
+    /// Change a setting: public_url, server.bind, server.port, server.local_port,
+    /// server.tls.domains (comma separated), server.tls.email, server.tls.cert_file,
+    /// server.tls.key_file, data_dir, daemon_bin, max_upload_bytes, transcode.enabled, transcode.ffmpeg_bin, transcode.ffprobe_bin,
     /// transcode.max_concurrent_segments or transcode.cache_max_bytes. For a path, empty text
     /// goes back to the default
     Set { key: String, value: String },
@@ -40,6 +41,20 @@ fn set(config: &mut HostConfig, key: &str, value: &str) -> Result<()> {
         }
         "server.port" => {
             config.server.port = value.trim().parse().ok().filter(|port| *port > 0).context("server.port must be a number from 1 to 65535")?;
+        }
+        "server.local_port" => {
+            config.server.local_port = value.trim().parse().ok().filter(|port| *port > 0).context("server.local_port must be a number from 1 to 65535")?;
+        }
+        "server.tls.domains" | "server.tls.email" | "server.tls.cert_file" | "server.tls.key_file" => {
+            let mut tls = config.server.tls.take().unwrap_or_default();
+            match key {
+                "server.tls.domains" => tls.acme_domains = value.split(',').map(str::trim).filter(|d| !d.is_empty()).map(String::from).collect(),
+                "server.tls.email" => tls.acme_email = Some(value.trim()).filter(|v| !v.is_empty()).map(String::from),
+                "server.tls.cert_file" => tls.cert_file = path(value),
+                _ => tls.key_file = path(value),
+            }
+            // With nothing left in it, HTTPS is off again.
+            config.server.tls = Some(tls).filter(|tls| *tls != TlsConfig::default());
         }
         "data_dir" => config.data_dir = path(value),
         "daemon_bin" => config.daemon_bin = path(value),
@@ -109,6 +124,19 @@ mod tests {
     }
 
     #[test]
+    fn https_goes_on_and_off_with_its_settings() {
+        let mut config = HostConfig::default();
+        set(&mut config, "server.tls.domains", "a.example, b.example").unwrap();
+        set(&mut config, "server.tls.email", "me@a.example").unwrap();
+        let tls = config.server.tls.clone().unwrap();
+        assert_eq!(tls.acme_domains, ["a.example", "b.example"]);
+        assert_eq!(tls.acme_email.as_deref(), Some("me@a.example"));
+        set(&mut config, "server.tls.domains", "").unwrap();
+        set(&mut config, "server.tls.email", "").unwrap();
+        assert_eq!(config.server.tls, None);
+    }
+
+    #[test]
     fn refuses_bad_values_and_unknown_keys() {
         for (key, value) in [
             ("public_url", "videos.example"),
@@ -116,6 +144,7 @@ mod tests {
             ("server.port", "0"),
             ("server.port", "70000"),
             ("server.port", "abc"),
+            ("server.local_port", "0"),
             ("max_upload_bytes", "lots"),
             ("transcode.enabled", "maybe"),
             ("transcode.max_concurrent_segments", "0"),

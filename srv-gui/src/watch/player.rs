@@ -144,7 +144,7 @@ impl Player {
     }
 
     fn open(url: &url::Url, audio: Audio) -> Result<Self, String> {
-        let mut video = Video::new(url).map_err(|e| format!("This video can't be played here ({e})"))?;
+        let mut video = Video::new(url).map_err(|e| format!("This video can't be played here, which can mean GStreamer or its plugins aren't installed ({e})"))?;
         audio.apply(&mut video);
         Ok(Self { video, position: 0.0, dragging: false, ended: false, error: None, audio, qualities: Vec::new(), quality: None, switching: None })
     }

@@ -41,8 +41,8 @@ use crate::{icon, ui};
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Shown when the local server binary is out of date with this app.
-pub const OTHER_BUILD: &str = "The running server was built from different code than this app, so newer features may \
-    fail. Rebuild it (`cargo build -p srv-daemon`) and restart it.";
+pub const OTHER_BUILD: &str = "The running server is a different version from this app, so some features may fail. \
+    Install the same version of both, then restart the server.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {

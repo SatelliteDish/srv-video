@@ -56,6 +56,7 @@ pub fn run(config: &HostConfig, cmd: ServerCommand) -> Result<()> {
                     stop(config).await?;
                 }
                 make_admin()?;
+                warn_without_ffmpeg(config);
                 service::install(config).await
             }
             ServerCommand::Uninstall => service::uninstall(),
@@ -69,6 +70,23 @@ pub fn run(config: &HostConfig, cmd: ServerCommand) -> Result<()> {
     })
 }
 
+/// Without ffmpeg the server runs fine, so nothing else would say why videos aren't converted.
+fn warn_without_ffmpeg(config: &HostConfig) {
+    if !config.transcode.enabled {
+        return;
+    }
+    let ffmpeg = config.transcode.ffmpeg_bin.clone().unwrap_or_else(|| "ffmpeg".into());
+    let found = std::process::Command::new(&ffmpeg)
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !found {
+        println!("ffmpeg wasn't found, so videos can't be converted until it's installed: https://ffmpeg.org/download.html");
+    }
+}
+
 fn make_admin() -> Result<()> {
     let account = Account::load_or_create()?;
     if daemon::ensure_admin(&account.fingerprint())? {
@@ -79,6 +97,7 @@ fn make_admin() -> Result<()> {
 
 async fn start(config: &HostConfig) -> Result<()> {
     make_admin()?;
+    warn_without_ffmpeg(config);
     if service::installed() {
         service::start(config).await?;
     } else {
