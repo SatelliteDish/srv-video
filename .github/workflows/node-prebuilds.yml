@@ -1,0 +1,59 @@
+name: Node prebuilds
+
+# Builds the addon for every platform, on that platform, and checks each one really loads there. A
+# binary built for musl on a glibc machine can look right and then refuse to load, so nothing's
+# cross-built. Keeps them as artifacts. Publishing to npm is a separate step, done by hand for now.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported, so that the glibc it needs isn't newer than people have.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: srv-node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: srv-node/*.node
+
+  build-musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test inside Alpine
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src/srv-node -e RUSTFLAGS="-C target-feature=-crt-static" node:22-alpine sh -c '
+            apk add --no-cache rust cargo musl-dev gcc g++ make perl cmake linux-headers &&
+            npm ci && npm run build && npm test'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: srv-node/*.node

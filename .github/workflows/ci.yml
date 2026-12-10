@@ -125,6 +125,47 @@ jobs:
           sleep 5
           target/debug/srv-conformance --host http://127.0.0.1:18600 --admin-key admin.pem --signed-media --jobs 4
 
+  node:
+    runs-on: ubuntu-latest
+    services:
+      s3:
+        image: rustfs/rustfs:latest
+        env:
+          RUSTFS_ACCESS_KEY: srvtest
+          RUSTFS_SECRET_KEY: srvtestsecret
+        ports: ["9000:9000"]
+    defaults:
+      run:
+        working-directory: srv-node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci
+      - run: npm run build:debug
+      - run: npm test
+      - name: Conformance, inside an Express app
+        run: |
+          cargo build -p srv-conformance --locked
+          ../target/debug/srv-conformance --daemon --daemon-bin "$PWD/examples/express.js" --under /video
+      - name: Conformance, inside a Next.js app
+        working-directory: srv-node/examples/next
+        env:
+          SRV_S3__BUCKET: srv
+          SRV_S3__REGION: us-east-1
+          SRV_S3__ENDPOINT: http://127.0.0.1:9000
+          SRV_S3__ACCESS_KEY: srvtest
+          SRV_S3__SECRET_KEY: srvtestsecret
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user srvtest:srvtestsecret -X PUT http://127.0.0.1:9000/srv && break; sleep 3; done
+          ../../../target/debug/srv-conformance --daemon --daemon-bin "$PWD/start.sh" --under /video --signed-media
+
   host:
     strategy:
       fail-fast: false
@@ -135,7 +176,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --exclude srv-gui --exclude srv-lambda --exclude srv-convert --locked
+      - run: cargo test --workspace --exclude srv-gui --exclude srv-lambda --exclude srv-convert --exclude srv-node --locked
       - name: Conformance, without transcoding
         run: |
           cargo build -p srv-daemon -p srv-conformance --locked

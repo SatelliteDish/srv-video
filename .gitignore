@@ -1,2 +1,8 @@
 /target
 /dokt-out
+/srv-node/node_modules
+/srv-node/native.js
+/srv-node/native.d.ts
+/srv-node/*.node
+/srv-node/examples/next/node_modules
+/srv-node/examples/next/.next
