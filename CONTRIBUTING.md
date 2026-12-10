@@ -54,7 +54,7 @@ Then use `xdotool` for input and ImageMagick's `import` for screenshots. Things 
 - **The UI thread doesn't block.** Run slow work through `ui::blocking` or a `Task`. Opening the first `Video` of a page is a known exception, marked with a TODO.
 
 ## Keeping the tools in step
-Anything a person can do in the GUI should also be possible from a CLI, except managing a remote host. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
+Anything a person can do in the GUI should also be possible from a CLI. `srv-host remote` manages a host somewhere else, and covers the basics rather than everything. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
 
 [[srv-mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too.
 
