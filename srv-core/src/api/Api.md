@@ -21,10 +21,15 @@ sequenceDiagram
   S-->>C: { token, expires_at } (1 hour)
 ```
 
-`audience` is the `host[:port]` the client connected to. The server only accepts an audience naming itself: its public URL's authority, or loopback on its own port. So a host you log in to can't relay your signature to log in elsewhere as you. `Host` headers are never trusted for this, since the sender controls them.
+`audience` is the `host[:port]` the client connected to, plus the path the host is under if it has one (`videos.example/video`), lowercased. The server only accepts an audience naming itself: its public URL, or loopback on its own port. Including the path means two hosts on one origin can't replay each other's signatures. So a host you log in to can't relay your signature to log in elsewhere as you. `Host` headers are never trusted for this, since the sender controls them.
 
 ### Access tokens
 Separate from bearer tokens, these are HS256 JWTs scoped to one feed, lasting 6 hours and added to members' URLs as `?access=`, because players can't send headers. They use a key derived from the JWT secret. The allow list is still re-checked on every use, so removing someone takes effect immediately. The secret lives in `jwt_secret` in the data dir.
+
+## Finding a host's API
+Everything a host serves sits under its base URL, which is usually just its origin but can have a path (`https://example.com/video`), so it can be mounted inside another site. Management routes are `{base}/api/v1/...` and feeds are `{base}/feeds/{slug}.xml`.
+
+Clients only have a feed link or a URL from a feed, so they find the base from what comes before `/api/v1/` or `/feeds/` in its path (`mount_path`). That can't come from the feed itself: signing in to a private feed has to happen before it can be read. Bearer tokens only go to URLs under that base.
 
 ## Routes
 

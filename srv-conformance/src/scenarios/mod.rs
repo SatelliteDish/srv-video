@@ -43,6 +43,7 @@ pub fn all() -> Vec<Scenario> {
         Anything auth::logins_report_who_you_are,
         Anything auth::server_routes_are_for_admins,
         Anything auth::logins_for_another_host_are_refused,
+        Anything auth::logins_for_another_path_are_refused,
         Anything auth::nonces_are_single_use_and_bound_to_a_key,
         Anything feeds::only_admins_create_feeds_for_themselves,
         Anything feeds::owners_edit_and_remove_feeds,

@@ -222,7 +222,7 @@ pub struct Views {
 #[cfg(feature = "client")]
 mod client {
     use super::*;
-    use crate::{Error, Result, account::Account, api::{ApiClient, authority_of, client::parse}};
+    use crate::{Error, Result, account::Account, api::{ApiClient, audience_of, client::parse}};
     use std::sync::OnceLock;
 
     /// For the calls that need no account.
@@ -266,20 +266,26 @@ mod client {
         /// A client for the host serving `url` (e.g. a comment URL from a feed).
         pub fn for_url(url: &str, account: Account) -> Result<Self> {
             let parsed = reqwest::Url::parse(url).map_err(|e| Error::Invalid(format!("invalid URL: {e}")))?;
-            Self::new(&parsed.origin().ascii_serialization(), account)
+            let base = format!("{}{}", parsed.origin().ascii_serialization(), crate::api::mount_path(parsed.path()));
+            Self::new(&base, account)
         }
 
         /// Authed calls only go to this client's host, so a feed can't send your token elsewhere.
-        fn check_same_host(&self, url: &str) -> Result<()> {
+        pub(crate) fn check_same_host(&self, url: &str) -> Result<()> {
             let base = self.base_url();
-            match url.strip_prefix(base) {
+            let refused = || Error::Invalid(format!("{url} isn't on {base}"));
+            // Compared once parsed, as that's where the request would really go: `..` is gone, and
+            // a lookalike such as `https://host@evil.test` has shown its real host.
+            let parsed = reqwest::Url::parse(url).map_err(|_| refused())?;
+            let target = format!("{}{}", parsed.origin().ascii_serialization(), parsed.path());
+            match target.strip_prefix(base) {
                 Some(rest) if rest.is_empty() || rest.starts_with('/') => Ok(()),
-                _ => Err(Error::Invalid(format!("{url} isn't on {base}"))),
+                _ => Err(refused()),
             }
         }
 
         fn audience(&self) -> String {
-            authority_of(self.base_url())
+            audience_of(self.base_url())
         }
 
         /// Posts `body` under this account's current name, as a reply to the top-level comment

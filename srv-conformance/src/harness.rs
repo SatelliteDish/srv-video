@@ -12,7 +12,6 @@ use rsa::RsaPrivateKey;
 use serde_json::{Value, json};
 use srv_core::{
     account::{self, Account},
-    api::authority_of,
     feed::Feed,
     unix_now, unix_now_ms,
 };
@@ -139,8 +138,11 @@ impl Ctx {
         Self { host, feeds: Mutex::default() }
     }
 
+    /// What logins and signatures name: the host's `host[:port]`, plus any path it's under.
     pub fn audience(&self) -> String {
-        authority_of(self.host.base.as_str())
+        let base = &self.host.base;
+        let port = base.port().map_or(String::new(), |port| format!(":{port}"));
+        format!("{}{port}{}", base.host_str().unwrap_or_default(), base.path().trim_end_matches('/')).to_lowercase()
     }
 
     pub fn admin(&self) -> &Account {

@@ -17,6 +17,47 @@ export function authorityOf(url: string): string {
   return authority.slice(authority.lastIndexOf('@') + 1).toLowerCase();
 }
 
+/** What logins and signatures are bound to: `authorityOf` plus any path the host is under. */
+export function audienceOf(baseUrl: string): string {
+  const scheme = baseUrl.indexOf('://');
+  const rest = (scheme === -1 ? baseUrl : baseUrl.slice(scheme + 3)).split(/[?#]/)[0];
+  const slash = rest.indexOf('/');
+  const path = slash === -1 ? '' : rest.slice(slash).replace(/\/+$/, '');
+  return authorityOf(baseUrl) + path.toLowerCase();
+}
+
+/** The path of a web URL, without its query or fragment. */
+function pathOf(url: string): string {
+  const rest = url.trim().replace(/^https?:\/\//i, '').split(/[?#]/)[0];
+  const slash = rest.indexOf('/');
+  return slash === -1 ? '' : rest.slice(slash);
+}
+
+/** Whether a path has anything a URL parser would resolve, so it isn't what it looks like. */
+const hasDotSegments = (path: string): boolean => /\\|(^|\/)(\.|%2e){1,2}(\/|$)/i.test(path);
+
+/** The base URL a host's own settings name: its origin plus any path, with no trailing slash. */
+export function baseOf(url: string): string | null {
+  const origin = originOf(url);
+  const path = pathOf(url);
+  return origin && (hasDotSegments(path) ? origin : origin + path.replace(/\/+$/, ''));
+}
+
+/**
+ * The base URL of the host serving a feed or API URL, found from the routes every host serves
+ * under its base. Comes from the URL alone, as signing in to a private feed has to happen before
+ * the feed can be read.
+ */
+export function hostBaseOf(url: string): string | null {
+  const origin = originOf(url);
+  if (!origin) return null;
+  const path = pathOf(url);
+  if (hasDotSegments(path)) return origin;
+  const api = path.lastIndexOf('/api/v1/');
+  const end = api !== -1 ? api : path.lastIndexOf('/feeds/');
+  return origin + (end === -1 ? '' : path.slice(0, end));
+}
+
 export interface Origin { scheme: 'http' | 'https'; host: string; port: string | null }
 
 /** Splits a web URL's origin, or null if it isn't one. The host keeps any IPv6 brackets. */
@@ -45,8 +86,12 @@ export function withScheme(input: string): string {
 
 /** Whether `url` is at `base`: the same origin and on a path boundary. Guards bearer tokens. */
 export function isOnHost(url: string, base: string): boolean {
-  if (!url.startsWith(base)) return false;
-  const rest = url.slice(base.length);
+  const origin = originOf(url);
+  const path = pathOf(url);
+  if (!origin || hasDotSegments(path)) return false;
+  const target = origin + path;
+  if (!target.startsWith(base)) return false;
+  const rest = target.slice(base.length);
   return rest === '' || rest.startsWith('/');
 }
 

@@ -6,7 +6,7 @@ import type {
   AccessEntry, AccessLists, Access, ChallengeResponse, Comment, CreateFeed, FeedFields, FeedInfo, Health,
   ListKind, NewComment, RateRequest, RatingSummary, ServerStatus, TokenResponse, VideoInfo, VideoMetadata, Vote,
 } from '../protocol/types';
-import { authorityOf, isOnHost, originOf, signInPolicy } from '../protocol/url';
+import { audienceOf, baseOf, isOnHost, signInPolicy } from '../protocol/url';
 import { ApiError, checked, parseJson, type Fetch } from './http';
 
 /** Seconds before expiry at which a token is refreshed, so requests never race it. */
@@ -37,15 +37,15 @@ export class ApiClient {
   private readonly fetch: Fetch;
   private readonly now: () => number;
 
-  /** Throws if this account mustn't sign in here. `url` can be any URL on the host. */
+  /** Throws if this account mustn't sign in here. `url` is the host's base URL. */
   constructor(url: string, readonly account: Account, options: ClientOptions) {
     const policy = signInPolicy(url, options.devBuild);
     if (policy.kind === 'refused') throw new ApiError(0, policy.reason);
     if (policy.kind === 'warn' && !options.trustedHttpHosts.has(policy.authority)) {
       throw new HttpNeedsConfirmation(policy.authority);
     }
-    this.baseUrl = originOf(url)!;
-    this.audience = authorityOf(this.baseUrl);
+    this.baseUrl = baseOf(url)!;
+    this.audience = audienceOf(this.baseUrl);
     this.fetch = options.fetch;
     this.now = options.now ?? (() => Date.now());
   }

@@ -46,6 +46,13 @@ pub async fn logins_for_another_host_are_refused(ctx: Arc<Ctx>) -> Result<()> {
     Ok(())
 }
 
+/// Two hosts can share an origin, so an audience naming another path is another host.
+pub async fn logins_for_another_path_are_refused(ctx: Arc<Ctx>) -> Result<()> {
+    let other = format!("{}/another-host", ctx.audience());
+    ctx.login_for(ctx.admin(), &other).await?.expect(StatusCode::UNAUTHORIZED)?;
+    Ok(())
+}
+
 pub async fn nonces_are_single_use_and_bound_to_a_key(ctx: Arc<Ctx>) -> Result<()> {
     let bob = account("Bob").await?;
     let mut body: Value = ctx.signed_challenge(ctx.admin(), &ctx.audience()).await?;

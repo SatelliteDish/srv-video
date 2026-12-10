@@ -33,6 +33,24 @@ pub fn authority_of(url: &str) -> String {
     rest[..end].rsplit('@').next().unwrap_or_default().to_ascii_lowercase()
 }
 
+/// What logins and signatures are bound to: the authority of a host's base URL, plus its path if
+/// it's mounted under one, lowercased. With the path, two hosts sharing an origin can't replay
+/// each other's signatures.
+pub fn audience_of(base_url: &str) -> String {
+    let rest = base_url.split_once("://").map_or(base_url, |(_, rest)| rest);
+    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let path = rest.find('/').map_or("", |slash| rest[slash..].trim_end_matches('/'));
+    format!("{}{}", authority_of(base_url), path.to_ascii_lowercase())
+}
+
+/// The part of a URL's path a host is mounted under, found from the routes every host serves
+/// under its base: `/video/feeds/cats.xml` gives `/video`. Comes from the URL alone, as signing in
+/// to a private feed has to happen before the feed can be read.
+pub fn mount_path(path: &str) -> &str {
+    let end = path.rfind("/api/v1/").or_else(|| path.rfind("/feeds/")).unwrap_or(0);
+    &path[..end]
+}
+
 #[cfg(feature = "client")]
 pub use client::{ApiClient, Session};
 
@@ -159,9 +177,7 @@ mod client {
         /// Fetches a feed signed in, for members-only feeds: the host includes the access
         /// tokens this account needs in the video URLs.
         pub async fn fetch_feed(&self, url: &str) -> Result<crate::feed::Feed> {
-            if !url.starts_with(self.base_url()) {
-                return Err(Error::Invalid(format!("{url} isn't on {}", self.base_url())));
-            }
+            self.check_same_host(url)?;
             Ok(crate::feed::Feed::from_xml(&self.authed_bytes(|http| http.get(url)).await?)?)
         }
     }
@@ -213,6 +229,42 @@ mod client {
         use crate::account::tests::sample;
 
         #[test]
+        fn tokens_stay_on_this_host() {
+            let client = ApiClient::new("https://a.example/video", sample()).unwrap();
+            for ok in ["https://a.example/video", "https://a.example/video/feeds/x.xml", "https://A.example/video/x?y=1"] {
+                assert!(client.check_same_host(ok).is_ok(), "{ok}");
+            }
+            for bad in [
+                "https://a.example",
+                "https://a.example/other/feeds/x.xml",
+                "https://a.example/videos/feeds/x.xml",
+                "https://a.example/video/../other/x",
+                "https://a.example.evil.test/video/x",
+                "https://a.example:8443/video/x",
+                "http://a.example/video/x",
+                "https://a.example/video@evil.test/x",
+            ] {
+                assert!(client.check_same_host(bad).is_err(), "{bad}");
+            }
+            let root = ApiClient::new("https://a.example", sample()).unwrap();
+            assert!(root.check_same_host("https://a.example.evil.test/x").is_err());
+            assert!(root.check_same_host("https://a.example/x").is_ok());
+        }
+
+        #[test]
+        fn clients_find_their_host_from_any_url_on_it() {
+            for (url, base) in [
+                ("https://a.example/feeds/x.xml", "https://a.example"),
+                ("https://a.example/video/feeds/x.xml?access=1#v", "https://a.example/video"),
+                ("https://a.example/a/b/api/v1/videos/x/comments", "https://a.example/a/b"),
+                ("https://a.example/video/api/v1/feeds/x", "https://a.example/video"),
+                ("https://a.example:8443/somewhere/else.xml", "https://a.example:8443"),
+            ] {
+                assert_eq!(ApiClient::for_url(url, sample()).unwrap().base_url(), base, "{url}");
+            }
+        }
+
+        #[test]
         fn plain_http_only_to_this_machine() {
             for ok in ["https://videos.example", "http://127.0.0.1:8080", "http://localhost:1", "http://[::1]:2"] {
                 assert!(ApiClient::new(ok, sample()).is_ok(), "{ok}");
@@ -234,5 +286,23 @@ mod tests {
         assert_eq!(authority_of("http://127.0.0.1:8080"), "127.0.0.1:8080");
         assert_eq!(authority_of("http://user@host:1/x"), "host:1");
         assert_eq!(authority_of("host.example"), "host.example");
+    }
+
+    #[test]
+    fn audiences() {
+        assert_eq!(audience_of("https://Videos.Example"), "videos.example");
+        assert_eq!(audience_of("https://videos.example/"), "videos.example");
+        assert_eq!(audience_of("http://127.0.0.1:8080/Video/?q#f"), "127.0.0.1:8080/video");
+        assert_eq!(audience_of("https://a.example/x/y/"), "a.example/x/y");
+    }
+
+    #[test]
+    fn mount_paths() {
+        assert_eq!(mount_path("/feeds/x.xml"), "");
+        assert_eq!(mount_path("/video/feeds/x.xml"), "/video");
+        assert_eq!(mount_path("/video/api/v1/feeds/x"), "/video");
+        assert_eq!(mount_path("/feeds/api/v1/health"), "/feeds");
+        assert_eq!(mount_path("/rss/x.xml"), "");
+        assert_eq!(mount_path(""), "");
     }
 }
