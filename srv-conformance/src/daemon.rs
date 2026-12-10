@@ -1,4 +1,5 @@
-//! A real `srv-daemon` to test, on its own port with its own temporary data.
+//! A real host to test, on its own port with its own temporary data: `srv-daemon`, or any program
+//! that's set up from the same environment variables, which can have it under a path.
 use anyhow::{Context as _, Result, bail, ensure};
 use reqwest::{Client, Url};
 use srv_core::account::Account;
@@ -23,7 +24,7 @@ pub struct Daemon {
 
 impl Daemon {
     /// Starts the daemon at `path`, or without one, the one built next to this program.
-    pub async fn start(path: Option<&Path>, admin: &Account, transcoding: bool, http: &Client) -> Result<Self> {
+    pub async fn start(path: Option<&Path>, under: &str, admin: &Account, transcoding: bool, http: &Client) -> Result<Self> {
         let path = match path {
             Some(path) => path.to_path_buf(),
             None => {
@@ -33,7 +34,7 @@ impl Daemon {
         };
         let dir = tempfile::tempdir()?;
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
-        let base = Url::parse(&format!("http://127.0.0.1:{port}"))?;
+        let base = Url::parse(&format!("http://127.0.0.1:{port}{under}"))?;
         let log = std::fs::File::create(dir.path().join("daemon.log"))?;
 
         // HOME and friends too, so nothing here reads or writes this machine's real srv setup.
@@ -59,13 +60,15 @@ impl Daemon {
     }
 
     async fn wait_until_up(&mut self, http: &Client) -> Result<()> {
-        let health = self.base.join("api/v1/health")?;
+        let health = format!("{}/api/v1/health", self.base.as_str().trim_end_matches('/'));
         let start = Instant::now();
         while start.elapsed() < START_TIMEOUT {
             if let Some(status) = self.process.try_wait()? {
                 bail!("the daemon stopped with {status} before starting:\n{}", self.log());
             }
-            if let Ok(response) = http.get(health.clone()).send().await {
+            if let Ok(response) = http.get(&health).send().await
+                && response.status().is_success()
+            {
                 let body: serde_json::Value = response.json().await.context("the daemon's health check isn't JSON")?;
                 // Cargo doesn't rebuild the daemon just because this did.
                 ensure!(
@@ -83,10 +86,16 @@ impl Daemon {
         std::fs::read_to_string(self.dir.path().join("daemon.log")).unwrap_or_default()
     }
 
-    /// Asks the daemon to stop. Only done to one this started, for obvious reasons.
+    /// Asks the daemon to stop, if it says it can. Only done to one this started, for obvious reasons.
     pub async fn check_shuts_down(&mut self, host: &Arc<Host>) -> Result<()> {
         let ctx = Ctx::new(host.clone());
         let token = ctx.admin_token().await?;
+        let health = ctx.get("/api/v1/health").send().await?.ok()?.json()?;
+        if health["features"]["server_control"] != true {
+            ctx.post("/api/v1/server/shutdown").token(&token).send().await?.expect(reqwest::StatusCode::NOT_FOUND)?;
+            println!("ok    a host inside another program can't be stopped over the API");
+            return Ok(());
+        }
         ctx.post("/api/v1/server/shutdown").token(&token).send().await?;
         let start = Instant::now();
         while start.elapsed() < START_TIMEOUT {

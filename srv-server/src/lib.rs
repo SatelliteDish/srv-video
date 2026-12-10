@@ -48,7 +48,7 @@ pub struct Inner {
     config: HostConfig,
     auth: api::AuthState,
     started: Instant,
-    /// Cancelled to ask whatever's running this to stop, if it allows that.
+    /// Set if this is a program of its own. Cancelled to ask it to stop.
     shutdown: Option<CancellationToken>,
     segments: stream::SegmentEncoder,
 }
@@ -67,9 +67,10 @@ impl Engine {
         Self::build(config, None)
     }
 
-    /// Like [`new`](Self::new), for a program that's only this server: admins can then ask it to
-    /// stop over the API, which cancels `shutdown` for the program to act on.
-    pub fn with_shutdown(config: HostConfig, shutdown: CancellationToken) -> srv_core::Result<Self> {
+    /// Like [`new`](Self::new), for a program that's only this server, listening on its configured
+    /// port. Admins can ask it to stop over the API, which cancels `shutdown` for the program to act
+    /// on, and clients on the same machine can log in over loopback.
+    pub fn standalone(config: HostConfig, shutdown: CancellationToken) -> srv_core::Result<Self> {
         Self::build(config, Some(shutdown))
     }
 

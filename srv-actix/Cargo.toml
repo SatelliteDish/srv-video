@@ -1,0 +1,23 @@
+[package]
+name = "srv-actix"
+description = "Mount a srv video host inside an Actix Web app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+srv-server.workspace = true
+
+actix-web = "4.13.0"
+axum = "0.8"
+bytes = "1"
+futures-util = "0.3"
+tokio.workspace = true
+tokio-stream = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+srv-core = { workspace = true, features = ["host"] }

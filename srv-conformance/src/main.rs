@@ -33,15 +33,22 @@ struct Args {
     /// Test a new srv-daemon with temporary data.
     #[arg(long)]
     daemon: bool,
-    /// Which srv-daemon --daemon starts. Defaults to the one built next to this program.
+    /// Which program --daemon starts. Defaults to the srv-daemon built next to this one.
     #[arg(long, requires = "daemon")]
     daemon_bin: Option<PathBuf>,
+    /// The path --daemon's program has the host under, such as /video.
+    #[arg(long, requires = "daemon", default_value = "")]
+    under: String,
     /// The host has transcoding turned off.
     #[arg(long)]
     no_transcoding: bool,
     /// The video to upload: H.264 and AAC, 8 seconds, 720p. Made with ffmpeg by default.
     #[arg(long)]
     clip: Option<PathBuf>,
+    /// Also upload and download a video this size, to check it isn't held in memory. Hosts have
+    /// to accept it, and need --no-transcoding, as the video isn't a real one.
+    #[arg(long, requires = "no_transcoding")]
+    large_upload_mib: Option<u64>,
     /// Only run scenarios with this in their name.
     #[arg(long)]
     filter: Option<String>,
@@ -63,7 +70,7 @@ async fn main() -> Result<()> {
         }
         (None, _) if args.daemon => {
             let admin = account("Conformance").await?;
-            let daemon = daemon::Daemon::start(args.daemon_bin.as_deref(), &admin, transcoding, &http).await?;
+            let daemon = daemon::Daemon::start(args.daemon_bin.as_deref(), &args.under, &admin, transcoding, &http).await?;
             (daemon.base.clone(), admin, Some(daemon))
         }
         _ => bail!("say what to test, with --daemon or --host and --admin-key"),
@@ -74,7 +81,7 @@ async fn main() -> Result<()> {
         None if transcoding => clips::h264()?,
         None => fake_mp4(),
     };
-    let host = Arc::new(Host { base, admin, transcoding, clip, http });
+    let host = Arc::new(Host { base, admin, transcoding, clip, http, large_upload_mib: args.large_upload_mib });
     let failed = run_all(&host, &args).await?;
 
     if let Some(daemon) = &mut spawned {
@@ -90,6 +97,7 @@ async fn run_all(host: &Arc<Host>, args: &Args) -> Result<usize> {
         Needs::Anything => true,
         Needs::Transcoding => host.transcoding,
         Needs::NoTranscoding => !host.transcoding,
+        Needs::LargeUpload => host.large_upload_mib.is_some(),
     };
     let chosen: Vec<_> = scenarios::all()
         .into_iter()

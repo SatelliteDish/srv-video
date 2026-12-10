@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "srv-actix",
   "srv-cli",
   "srv-conformance",
   "srv-daemon",
@@ -14,11 +15,14 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/SatelliteDish/srv-video"
+rust-version = "1.88"
 
 [workspace.dependencies]
 srv-cli = { path = "srv-cli" }
-srv-core = { path = "srv-core" }
-srv-server = { path = "srv-server" }
+srv-core = { path = "srv-core", version = "0.1.0" }
+srv-server = { path = "srv-server", version = "0.1.0" }
 
 anyhow = "1"
 clap = { version = "4.6.1", features = ["derive"] }

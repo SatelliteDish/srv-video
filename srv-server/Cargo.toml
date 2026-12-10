@@ -1,7 +1,11 @@
 [package]
 name = "srv-server"
+description = "The srv video host as a library: an Axum router to run or mount in your own app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 srv-core = { workspace = true, features = ["host"] }

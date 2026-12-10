@@ -143,7 +143,7 @@ fn fixture_with(transcode: TranscodeConfig) -> Fixture {
         transcode,
         ..Default::default()
     };
-    let state = Engine::new(config).unwrap();
+    let state = Engine::standalone(config, Default::default()).unwrap();
     Fixture { data_dir: dir.path().to_path_buf(), _dir: dir, admin, bob, state }
 }
 
@@ -254,6 +254,21 @@ async fn create_feed(app: &App, token: &str, owner: &Account, slug: &str) -> Sta
         "title": slug, "link": "", "description": "",
     });
     test::call_service(app, authed(test::TestRequest::post().uri(spec::feeds::FEEDS).set_json(body), token)).await.status()
+}
+
+#[tokio::test]
+async fn hosts_inside_other_programs_only_answer_to_their_public_url() {
+    let f = fixture();
+    let inside = Engine::new(f.state.config.clone()).unwrap().router();
+    assert!(login_for(&inside, &f.admin, "videos.example").await.is_ok());
+    // What's signed for some other server on this machine isn't for this one.
+    assert_eq!(login_for(&inside, &f.admin, "127.0.0.1:8080").await.unwrap_err(), StatusCode::UNAUTHORIZED);
+    // Nor can it be stopped: it's not its to stop.
+    let admin = login(&inside, &f.admin).await;
+    let res = test::call_service(&inside, authed(test::TestRequest::post().uri(spec::server::SHUTDOWN), &admin)).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let health = json_of(test::call_service(&inside, test::TestRequest::get().uri(spec::server::HEALTH).to_request()).await).await;
+    assert_eq!(health["features"]["server_control"], false);
 }
 
 #[tokio::test]
@@ -976,7 +991,7 @@ async fn without_ffmpeg_uploads_publish_as_they_are() {
 /// Another daemon on the same data, as if the first was restarted with a different config.
 fn restarted_with(f: &Fixture, transcode: TranscodeConfig) -> Engine {
     let config = HostConfig { transcode, ..f.state.config.clone() };
-    Engine::new(config).unwrap()
+    Engine::standalone(config, Default::default()).unwrap()
 }
 
 #[tokio::test]
