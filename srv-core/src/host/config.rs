@@ -41,6 +41,10 @@ pub struct HostConfig {
     /// that speaks like it. Without one, it's a SQLite file in the data dir.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_url: Option<String>,
+    /// Where to keep videos and pictures, for a host using S3 or something that speaks like it.
+    /// Without this, they're kept in the data dir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub s3: Option<S3Config>,
     /// What logins are signed with, for hosts with no data dir of their own to keep it in, or
     /// several processes that need to share one. Without one, it's made once and kept in the data dir.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +65,29 @@ pub struct TranscodeConfig {
     pub max_concurrent_segments: usize,
     /// How much disk scaled video segments may use, in bytes.
     pub cache_max_bytes: u64,
+    /// Conversions happen somewhere else, so new videos wait for that even without ffmpeg here.
+    #[serde(default)]
+    pub elsewhere: bool,
+}
+
+/// Object storage for a host. Videos go straight to and from it, rather than through the host.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct S3Config {
+    pub bucket: String,
+    pub region: String,
+    /// For services other than AWS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// Without these, they come from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+    /// `AWS_SESSION_TOKEN`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_key: Option<String>,
+    /// Whether the bucket goes in the URL's path rather than its host name. By default, it does
+    /// with an endpoint, as other services mostly want it that way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_style: Option<bool>,
 }
 
 /// Where `srv-daemon` listens.
@@ -81,6 +108,7 @@ impl Default for HostConfig {
             daemon_bin: None,
             max_upload_bytes: 10 * 1024 * 1024 * 1024,
             database_url: None,
+            s3: None,
             secret: None,
             transcode: TranscodeConfig::default(),
         }
@@ -95,6 +123,7 @@ impl Default for TranscodeConfig {
             ffprobe_bin: None,
             max_concurrent_segments: 2,
             cache_max_bytes: 20 * 1024 * 1024 * 1024,
+            elsewhere: false,
         }
     }
 }

@@ -14,7 +14,7 @@
 //! All of these are for the feed's owner and admins, except sending the parts.
 use serde::{Deserialize, Serialize};
 
-pub use crate::host::upload::{MAX_PARTS, UploadSession, UploadedPart};
+pub use crate::host::upload::{MAX_PARTS, PartUrl, PartUrls, UploadSession, UploadedPart};
 use crate::feed::VideoMetadata;
 
 /// `POST` [`CreateUpload`].
@@ -40,19 +40,6 @@ pub struct CreateUpload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartsRequest {
     pub numbers: Vec<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PartUrl {
-    pub number: u64,
-    pub url: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PartUrls {
-    pub parts: Vec<PartUrl>,
-    /// Unix seconds. Ask again for any not sent by then.
-    pub expires_at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

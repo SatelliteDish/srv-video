@@ -32,7 +32,7 @@ Everything a host serves sits under its base URL, which is usually just its orig
 Clients only have a feed link or a URL from a feed, so they find the base from what comes before `/api/v1/` or `/feeds/` in its path (`mount_path`). That can't come from the feed itself: signing in to a private feed has to happen before it can be read. Bearer tokens only go to URLs under that base.
 
 ## Delivering files
-Clients take links to video from the feed, and a host can answer them directly or redirect, so video can come from a CDN rather than the host itself. Clients and players have to follow redirects, including for byte ranges, and clients mustn't send a login along to wherever they're redirected. Direct video (`/stream/{id}`) supports `Range`, `If-Range`, `HEAD` and `ETag`, wherever it ends up being served from.
+Clients take links to video from the feed, and a host can answer them directly or redirect, so video can come from a CDN rather than the host itself. Clients and players have to follow redirects, including for byte ranges, and clients mustn't send a login along to wherever they're redirected. Direct video (`/stream/{id}`) supports `Range`, `HEAD` and `ETag`, wherever it ends up being served from. `If-Range` is only honoured by hosts serving files themselves, as S3 doesn't do it, so a client resuming something should compare `ETag`s. Links a host redirects to last a while, so removing someone from a list stops them getting new ones, but not using what they have: at least six hours, or twice the video's length.
 
 ## Routes
 

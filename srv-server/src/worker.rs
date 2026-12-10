@@ -2,6 +2,7 @@
 //!
 //! Jobs live in the database rather than in memory: `srv-host` adds videos directly, without
 //! the daemon knowing, and unfinished work should survive a restart. So this polls for them.
+use futures::{StreamExt as _, stream};
 use tracing::{error, info, warn};
 use srv_core::host::{
     transcode::{self, MasterPlan},
@@ -161,6 +162,11 @@ pub async fn run_next_job(state: &Engine) -> Result<bool, crate::error::HttpErro
 async fn convert(state: &Engine, job: &ConversionJob) -> Result<MasterPlan, String> {
     let config = state.config.transcode.clone();
     let output = RemoveOnDrop(job.output.clone());
+    let remote = state.config.s3.is_some();
+    // A copy for ffmpeg, if the upload's kept elsewhere.
+    let _input = remote.then(|| RemoveOnDrop(job.input.clone()));
+    let fetching = job.clone();
+    with_host(state, move |host| video::fetch_job_input(host, &fetching)).await.map_err(|e| e.to_string())?;
 
     let (probe_config, input) = (config.clone(), job.input.clone());
     let source = spawn_blocking(move || transcode::probe(&probe_config, &input)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
@@ -170,7 +176,36 @@ async fn convert(state: &Engine, job: &ConversionJob) -> Result<MasterPlan, Stri
     // Inspected again, as the result is what's served.
     let (probe_config, converted) = (config, output.0.clone());
     let result = spawn_blocking(move || transcode::probe(&probe_config, &converted)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    if remote {
+        make_all_segments(state, job, &result).await?;
+    }
     let done = job.clone();
     with_host(state, move |host| video::finish_job(host, &done, &result)).await.map_err(|e| e.to_string())?;
     Ok(plan)
+}
+
+/// Makes every resolution of a video and sends them to object storage, for a host that doesn't make
+/// them as they're asked for, as nothing's running when they are.
+async fn make_all_segments(state: &Engine, job: &ConversionJob, master: &transcode::MediaInfo) -> Result<(), String> {
+    let dimensions = (master.width, master.height);
+    let count = transcode::segment_count(master.duration_ms);
+    let segments: Vec<(u64, u64)> = transcode::ladder(dimensions).into_iter().flat_map(|rung| (0..count).map(move |n| (rung, n))).collect();
+    let at_once = state.config.transcode.max_concurrent_segments.max(1);
+    let ffmpeg = state.config.transcode.ffmpeg();
+    let results: Vec<Result<(), String>> = stream::iter(segments)
+        .map(|(rung, n)| {
+            let (job, ffmpeg) = (job.clone(), ffmpeg.clone());
+            async move {
+                let partial = RemoveOnDrop(job.output.with_extension(format!("{rung}.{n}.ts")));
+                let args = transcode::segment_args(&job.output, dimensions, rung, n, count, &partial.0);
+                run_ffmpeg(&ffmpeg, args).await?;
+                let key = transcode::segment_key(&job.id, rung, n);
+                let path = partial.0.clone();
+                with_host(state, move |host| host.blobs.put_file(&key, &path, transcode::SEGMENT_MIME)).await.map_err(|e| e.to_string())
+            }
+        })
+        .buffer_unordered(at_once)
+        .collect()
+        .await;
+    results.into_iter().collect()
 }

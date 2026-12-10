@@ -62,6 +62,32 @@ jobs:
           createdb conformance
           SRV_DATABASE_URL="postgres://postgres@127.0.0.1/conformance?sslmode=disable" target/debug/srv-conformance --daemon
 
+  object-storage:
+    runs-on: ubuntu-latest
+    services:
+      s3:
+        image: rustfs/rustfs:latest
+        env:
+          RUSTFS_ACCESS_KEY: srvtest
+          RUSTFS_SECRET_KEY: srvtestsecret
+        ports: ["9000:9000"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Conformance with video in S3
+        env:
+          SRV_S3__BUCKET: srv
+          SRV_S3__REGION: us-east-1
+          SRV_S3__ENDPOINT: http://127.0.0.1:9000
+          SRV_S3__ACCESS_KEY: srvtest
+          SRV_S3__SECRET_KEY: srvtestsecret
+        run: |
+          cargo build -p srv-daemon -p srv-conformance --locked
+          for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user srvtest:srvtestsecret -X PUT http://127.0.0.1:9000/srv && break; sleep 3; done
+          target/debug/srv-conformance --daemon --signed-media
+
   host:
     strategy:
       fail-fast: false

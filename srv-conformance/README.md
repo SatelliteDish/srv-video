@@ -15,6 +15,8 @@ target/debug/srv-conformance --host https://videos.example --admin-key admin.pem
 target/debug/srv-conformance --daemon --daemon-bin target/debug/examples/axum_mounted --under /video
 ```
 
+Add `--signed-media` for a host sending clients to object storage, as that can't do everything a host serving files itself can.
+
 Add `--no-transcoding --large-upload-mib 2048` to also send a video too large to hold in memory, and watch how much memory the host uses while it does. Put `TMPDIR` on a real disk first.
 
 `--daemon` needs ffmpeg to make its test clips, unless you pass `--no-transcoding` or `--clip`. Use `--filter` to run some of the scenarios, and `--jobs` to change how many run at once.

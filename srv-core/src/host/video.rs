@@ -169,25 +169,10 @@ fn unsupported_video() -> Error {
 
 // ---- Uploading ----
 
-/// Turns a finished file into a video, moving it out of `staging`. `head` is its first bytes, up to
-/// [`SNIFF_LEN`]. Files that aren't videos are refused here, as ffmpeg must never be pointed at
-/// anything else, and left where they are.
-pub(super) fn store_finished_file(
-    host: &Host,
-    id: &str,
-    feed: &str,
-    staging: &Path,
-    head: &[u8],
-    meta: VideoMetadata,
-    size: u64,
-) -> Result<VideoInfo> {
+/// Turns a finished file into a video, under `key`. `head` is its first bytes, up to [`SNIFF_LEN`].
+/// Files that aren't videos are refused here, as ffmpeg must never be pointed at anything else.
+pub(super) fn store_finished_file(host: &Host, id: &str, feed: &str, key: &str, head: &[u8], meta: VideoMetadata, size: u64) -> Result<VideoInfo> {
     let media = sniff_video(head).ok_or_else(unsupported_video)?;
-    let config = &host.config.transcode;
-    let converting = config.enabled && transcode::available(config);
-
-    let rel = format!("{VIDEO_DIR}/{id}.{}", media.ext);
-    let path = host.data_dir().join(&rel);
-    fs::rename(staging, &path)?;
     let info = VideoInfo {
         id: id.to_string(),
         feed: feed.to_string(),
@@ -197,20 +182,28 @@ pub(super) fn store_finished_file(
         has_thumbnail: false,
         created_at: unix_now(),
         views: 0,
-        status: if converting { VideoStatus::Pending } else { VideoStatus::Ready },
+        status: if will_be_converted(host) { VideoStatus::Pending } else { VideoStatus::Ready },
         status_error: None,
         dimensions: None,
         duration_ms: None,
     };
-    let inserted = host.db.execute(
+    host.db.execute(
         "INSERT INTO videos (id, feed, meta, file, mime, size, created_at, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![info.id, info.feed, serde_json::to_string(&info.meta)?, rel, info.mime, info.size, info.created_at, info.status.as_str()],
-    );
-    if let Err(e) = inserted {
-        let _ = fs::rename(&path, staging);
-        return Err(e.into());
-    }
+        params![info.id, info.feed, serde_json::to_string(&info.meta)?, key, info.mime, info.size, info.created_at, info.status.as_str()],
+    )?;
     Ok(info)
+}
+
+/// The key a finished upload should be kept under on this machine, now its type is known.
+pub(super) fn upload_key(id: &str, head: &[u8]) -> Result<String> {
+    Ok(format!("{VIDEO_DIR}/{id}.{}", sniff_video(head).ok_or_else(unsupported_video)?.ext))
+}
+
+/// Whether a new video waits to be converted. Without ffmpeg, it's published as it is. Conversions
+/// can also be somewhere other than this process.
+fn will_be_converted(host: &Host) -> bool {
+    let config = &host.config.transcode;
+    config.enabled && (config.elsewhere || transcode::available(config))
 }
 
 /// An upload in progress. See the module docs.
@@ -297,18 +290,16 @@ impl StagedUpload {
 
         // Without ffmpeg, the upload is published as it is. With it, the conversion finds out
         // whether it's readable, as that can take a while for a large file.
-        let config = &host.config.transcode;
-        let converting = config.enabled && transcode::available(config);
+        let converting = will_be_converted(host);
 
         let video_rel = format!("{VIDEO_DIR}/{}.{}", self.id, media.ext);
-        let video_path = self.data_dir.join(&video_rel);
-        fs::rename(&self.staging, &video_path)?;
-        self.placed.push(video_path);
+        host.blobs.put_file(&video_rel, &self.staging, media.mime)?;
+        self.placed.extend(host.blobs.local_path(&video_rel));
 
         let thumbnail_rel = match thumbnail {
             Some((bytes, kind)) => {
-                let rel = image::store(&self.data_dir, THUMBNAIL_DIR, &self.id, bytes, kind)?;
-                self.placed.push(self.data_dir.join(&rel));
+                let rel = image::store(&host.blobs, THUMBNAIL_DIR, &self.id, bytes, kind)?;
+                self.placed.extend(host.blobs.local_path(&rel));
                 meta.thumbnail = None; // rendered from the stored file instead
                 Some((rel, kind.mime))
             }
@@ -499,7 +490,7 @@ pub fn set_thumbnail(host: &Host, id: &str, bytes: &[u8]) -> Result<VideoInfo> {
     let mut meta = require(host, id)?.meta;
     let kind = image::validate(bytes, "thumbnail")?;
     let old = thumbnail_file(host, id)?;
-    let rel = image::store(host.data_dir(), THUMBNAIL_DIR, id, bytes, kind)?;
+    let rel = image::store(&host.blobs, THUMBNAIL_DIR, id, bytes, kind)?;
     meta.thumbnail = None;
     host.db.execute(
         "UPDATE videos SET thumbnail = ?2, thumbnail_mime = ?3, meta = ?4 WHERE id = ?1",
@@ -507,9 +498,9 @@ pub fn set_thumbnail(host: &Host, id: &str, bytes: &[u8]) -> Result<VideoInfo> {
     )?;
     // A new format means a new file name; the old one is now unused.
     if let Some(old) = old
-        && old.path != host.data_dir().join(&rel)
+        && old.key != rel
     {
-        let _ = fs::remove_file(old.path);
+        host.blobs.delete(&old.key);
     }
     require(host, id)
 }
@@ -521,9 +512,9 @@ pub fn remove(host: &Host, id: &str) -> Result<()> {
         return Err(Error::NotFound(format!("video \"{id}\"")));
     }
     for file in files {
-        let _ = fs::remove_file(file);
+        host.blobs.delete(&file);
     }
-    let _ = fs::remove_dir_all(transcode::cache_dir(host.data_dir(), id));
+    host.blobs.delete_folder(&transcode::cache_folder(id));
     Ok(())
 }
 
@@ -541,6 +532,9 @@ pub fn video_file(host: &Host, id: &str) -> Result<Option<StoredFile>> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConversionJob {
     pub id: String,
+    /// The upload, as it's kept.
+    pub input_key: String,
+    /// The upload on this machine, as ffmpeg only reads local files. See [`fetch_job_input`].
     pub input: PathBuf,
     /// Where to write the converted file. Scratch space: [`finish_job`] moves it into place.
     pub output: PathBuf,
@@ -582,9 +576,18 @@ pub fn claim_next_job(host: &Host) -> Result<Option<ConversionJob>> {
     let staging = dirs::ensure_dir(host.data_dir().join(STAGING_DIR))?;
     Ok(Some(ConversionJob {
         output: staging.join(format!("{id}.master.mp4")),
-        input: host.data_dir().join(file),
+        input: host.blobs.local_path(&file).unwrap_or_else(|| staging.join(format!("{id}.input"))),
+        input_key: file,
         id,
     }))
+}
+
+/// Puts the upload where ffmpeg can read it, if it isn't there already.
+pub fn fetch_job_input(host: &Host, job: &ConversionJob) -> Result<()> {
+    if host.blobs.is_remote() {
+        host.blobs.fetch_to(&job.input_key, &job.input)?;
+    }
+    Ok(())
 }
 
 /// Keeps a claim going. A conversion can take hours, and should only be taken over if it's stopped.
@@ -599,19 +602,19 @@ pub fn renew_job(host: &Host, job: &ConversionJob) -> Result<()> {
 /// Moves a converted file into place and releases the video to viewers. If the video was
 /// removed in the meantime, the file is discarded instead.
 pub fn finish_job(host: &Host, job: &ConversionJob, info: &transcode::MediaInfo) -> Result<()> {
-    let rel = format!("{VIDEO_DIR}/{}.mp4", job.id);
-    let path = host.data_dir().join(&rel);
-    fs::rename(&job.output, &path)?;
+    let key = format!("{VIDEO_DIR}/{}.mp4", job.id);
+    let size = fs::metadata(&job.output)?.len();
+    host.blobs.put_file(&key, &job.output, "video/mp4")?;
     let updated = host.db.execute(
         "UPDATE videos SET status = 'ready', status_error = NULL, file = ?2, mime = 'video/mp4', size = ?3,
              width = ?4, height = ?5, duration_ms = ?6
          WHERE id = ?1",
-        params![job.id, rel, fs::metadata(&path)?.len(), info.width, info.height, info.duration_ms],
+        params![job.id, key, size, info.width, info.height, info.duration_ms],
     )?;
     if updated == 0 {
-        let _ = fs::remove_file(&path);
-    } else if job.input != path {
-        let _ = fs::remove_file(&job.input);
+        host.blobs.delete(&key);
+    } else if job.input_key != key {
+        host.blobs.delete(&job.input_key);
     }
     Ok(())
 }
@@ -636,31 +639,31 @@ fn stored_file(host: &Host, columns: &str, id: &str) -> Result<Option<StoredFile
         })
         .optional()?;
     Ok(match row {
-        Some((Some(rel), Some(mime))) => Some(StoredFile { path: host.data_dir().join(rel), mime }),
+        Some((Some(key), Some(mime))) => Some(StoredFile { key, mime }),
         _ => None,
     })
 }
 
 /// Every file belonging to videos matching `filter`, for deleting them.
-fn stored_files(host: &Host, filter: &str, param: &str) -> Result<Vec<PathBuf>> {
+fn stored_files(host: &Host, filter: &str, param: &str) -> Result<Vec<String>> {
     let mut stmt = host.db.prepare(&format!("SELECT file, thumbnail FROM videos {filter}"))?;
     let rows = stmt.query_map([param], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?;
     let mut files = Vec::new();
     for row in rows {
         let (file, thumbnail) = row?;
-        files.push(host.data_dir().join(file));
-        files.extend(thumbnail.map(|t| host.data_dir().join(t)));
+        files.push(file);
+        files.extend(thumbnail);
     }
     Ok(files)
 }
 
-pub(super) fn files_in_feed(host: &Host, feed: &str) -> Result<Vec<PathBuf>> {
+pub(super) fn files_in_feed(host: &Host, feed: &str) -> Result<Vec<String>> {
     stored_files(host, "WHERE feed = ?1", feed)
 }
 
 /// The segment cache directory of each of a feed's videos.
-pub(super) fn caches_in_feed(host: &Host, feed: &str) -> Result<Vec<PathBuf>> {
-    Ok(list(host, feed)?.iter().map(|video| transcode::cache_dir(host.data_dir(), &video.id)).collect())
+pub(super) fn caches_in_feed(host: &Host, feed: &str) -> Result<Vec<String>> {
+    Ok(list(host, feed)?.iter().map(|video| transcode::cache_folder(&video.id)).collect())
 }
 
 /// A feed's videos as RSS posts, with URLs built from the current `public_url`. `token` is
@@ -805,7 +808,7 @@ mod tests {
             [format!("thumbnails/{}.png", video.id), format!("videos/{}.mp4", video.id)]
         );
         let served = video_file(&host, &video.id).unwrap().unwrap();
-        assert_eq!(fs::read(served.path).unwrap(), mp4(1000));
+        assert_eq!(fs::read(host.blobs.local_path(&served.key).unwrap()).unwrap(), mp4(1000));
         assert_eq!(thumbnail_file(&host, &video.id).unwrap().unwrap().mime, "image/png");
 
         let feed = feed_store::render(&host, "cats").unwrap();

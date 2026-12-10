@@ -9,11 +9,14 @@ use std::path::{Path, PathBuf};
 use crate::{Result, db};
 
 pub mod access;
+pub mod blob;
 pub mod config;
 pub mod daemon;
 pub mod feed_store;
 pub mod image;
 pub mod nonce;
+#[cfg(feature = "s3")]
+pub mod s3;
 pub mod sql;
 pub mod social;
 pub mod transcode;
@@ -25,13 +28,13 @@ pub use config::HostConfig;
 /// A file the host serves, and its type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredFile {
-    pub path: PathBuf,
+    pub key: String,
     pub mime: String,
 }
 
 /// Order matters (videos reference feeds). Append-only: databases in use have already run
 /// the earlier entries, so changes go in a new one.
-const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1, feed_store::SCHEMA_V3, upload::SCHEMA_V1, social::SCHEMA_V3, nonce::SCHEMA_V1, video::SCHEMA_V2];
+const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1, feed_store::SCHEMA_V3, upload::SCHEMA_V1, social::SCHEMA_V3, nonce::SCHEMA_V1, video::SCHEMA_V2, upload::SCHEMA_V2];
 
 /// The same schema for databases that aren't SQLite, in steps that stand alone, as some can only
 /// make one change per transaction. Append-only, like [`MIGRATIONS`]. Rows that depend on others
@@ -83,6 +86,7 @@ pub(crate) const POSTGRES_SCHEMA: &[&str] = &[
     )",
     "CREATE TABLE IF NOT EXISTS used_nonces (id TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)",
     "ALTER TABLE videos ADD COLUMN IF NOT EXISTS lease_until BIGINT",
+    "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS store_id TEXT",
 ];
 
 
@@ -92,6 +96,7 @@ pub(crate) const POSTGRES_SCHEMA: &[&str] = &[
 pub struct Host {
     pub config: HostConfig,
     pub db: sql::Database,
+    pub blobs: blob::Blobs,
     data_dir: PathBuf,
 }
 
@@ -107,7 +112,8 @@ impl Host {
             Some(_) => return Err(crate::Error::Invalid("this program was built without support for a database_url".into())),
             None => sql::Database::sqlite(db::open(&data_dir, MIGRATIONS)?),
         };
-        Ok(Self { config, db, data_dir })
+        let blobs = open_blobs(&config, &data_dir)?;
+        Ok(Self { config, db, blobs, data_dir })
     }
 
     /// Opens the host, with a connection from `pool`.
@@ -115,7 +121,8 @@ impl Host {
     pub fn open_in(config: HostConfig, pool: &std::sync::Arc<sql::Pool>) -> Result<Self> {
         let data_dir = config.data_dir()?;
         let db = pool.database()?;
-        Ok(Self { config, db, data_dir })
+        let blobs = open_blobs(&config, &data_dir)?;
+        Ok(Self { config, db, blobs, data_dir })
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -134,7 +141,18 @@ impl Host {
             ..Default::default()
         };
         let db = test_database();
-        (Self { config, db, data_dir: dir.path().to_path_buf() }, dir)
+        let blobs = blob::Blobs::Local(dir.path().to_path_buf());
+        (Self { config, db, blobs, data_dir: dir.path().to_path_buf() }, dir)
+    }
+}
+
+fn open_blobs(config: &HostConfig, data_dir: &Path) -> Result<blob::Blobs> {
+    match &config.s3 {
+        #[cfg(feature = "s3")]
+        Some(s3) => Ok(blob::Blobs::S3(s3::S3Store::new(s3)?)),
+        #[cfg(not(feature = "s3"))]
+        Some(_) => Err(crate::Error::Invalid("this program was built without support for S3".into())),
+        None => Ok(blob::Blobs::Local(data_dir.to_path_buf())),
     }
 }
 

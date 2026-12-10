@@ -1,7 +1,6 @@
 //! Images a host stores and serves itself: video thumbnails and feed pictures.
-use std::path::Path;
-
-use crate::{Error, Result, dirs, protocol::MAX_IMAGE_BYTES};
+use super::blob::Blobs;
+use crate::{Error, Result, protocol::MAX_IMAGE_BYTES};
 
 /// A supported image format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,13 +30,11 @@ pub fn validate(bytes: &[u8], what: &str) -> Result<Kind> {
     sniff(bytes).ok_or_else(|| Error::Invalid(format!("unsupported {what} type: use PNG, JPEG or WebP")))
 }
 
-/// Writes the image to `<data_dir>/<dir>/<name>.<ext>`, returning that path relative to the
-/// data dir (what the database stores).
-pub fn store(data_dir: &Path, dir: &str, name: &str, bytes: &[u8], kind: Kind) -> Result<String> {
-    dirs::ensure_dir(data_dir.join(dir))?;
-    let rel = format!("{dir}/{name}.{}", kind.ext);
-    dirs::write_atomic(&data_dir.join(&rel), bytes, false)?;
-    Ok(rel)
+/// Keeps the image as `<dir>/<name>.<ext>`, returning that key (what the database stores).
+pub fn store(blobs: &Blobs, dir: &str, name: &str, bytes: &[u8], kind: Kind) -> Result<String> {
+    let key = format!("{dir}/{name}.{}", kind.ext);
+    blobs.put(&key, bytes, kind.mime)?;
+    Ok(key)
 }
 
 #[cfg(test)]

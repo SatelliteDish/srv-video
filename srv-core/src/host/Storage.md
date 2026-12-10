@@ -18,6 +18,17 @@ thumbnails/<id>.*   uploaded thumbnails
 cache/hls/<id>/<rung>/<n>.ts   encoded segments; safe to delete
 ```
 
+## Elsewhere
+All of this can live somewhere other than the data dir, set in the host's config:
+
+- **`database_url`** keeps the database in Postgres, or anything that speaks like it. `sql.rs` runs the same queries on both, so write only the SQL they share, and tests can run on either: set `SRV_TEST_DATABASE_URL` and pass `--features postgres`. `POSTGRES_SCHEMA` has to be kept in step with `MIGRATIONS`, in steps that each do one thing and can run twice.
+- **`s3`** keeps videos and pictures in S3, or anything that speaks like it (`blob.rs`, `s3.rs`). The keys are the same paths. Parts of uploads go straight there, and clients are sent there to watch, so a video's bytes never pass through the host. ffmpeg still only reads local files: the worker downloads an upload, converts it and sends the results back. As nothing's around to make segments as they're asked for, every resolution is made when a video is converted.
+- **`secret`** is what logins are signed with, instead of the `jwt_secret` file, which several processes can then share.
+
+Several processes can serve one host. Nothing they need is kept in memory: a login's nonce is signed, and using it once is enforced by `used_nonces`. Conversions are claimed with a lease. They also have to share files, which `s3` does.
+
+Transactions are limited to 3,000 rows on Aurora DSQL, so no code can rely on one being bigger: rows are removed in batches by `repeat_until_done`, children first, with no cascades on that schema. Replacing an access list writes only what changed.
+
 ## Schema
 Each domain keeps its schema beside its queries: `feed_store.rs`, `video.rs`, `social.rs` and `access.rs`. `MIGRATIONS` in `mod.rs` lists them in order, and `db::migrate` applies whatever is past `PRAGMA user_version`. See the migration rule in [[CONTRIBUTING#Conventions]].
 

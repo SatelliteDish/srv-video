@@ -38,7 +38,9 @@ pub async fn streams_support_seeking(ctx: Arc<Ctx>) -> Result<()> {
     ensure!(end.body == whole.body[len - 10..], "the end came back different");
 
     let past = ctx.get(&url).header("range", &format!("bytes={len}-")).send().await?.expect(StatusCode::RANGE_NOT_SATISFIABLE)?;
-    check_eq!(past.header("content-range"), Some(format!("bytes */{len}").as_str()), "a range past the end");
+    if !ctx.host.signed_media {
+        check_eq!(past.header("content-range"), Some(format!("bytes */{len}").as_str()), "a range past the end");
+    }
     Ok(())
 }
 
@@ -59,7 +61,10 @@ pub async fn files_can_be_checked_without_fetching_them(ctx: Arc<Ctx>) -> Result
     ctx.get(&url).header("if-none-match", "\"something-else\"").send().await?.ok()?;
     // A range is only for the copy it came from.
     ctx.get(&url).header("range", "bytes=0-9").header("if-range", &etag).send().await?.expect(StatusCode::PARTIAL_CONTENT)?;
-    ctx.get(&url).header("range", "bytes=0-9").header("if-range", "\"something-else\"").send().await?.ok()?;
+    // S3 doesn't do this one, so it can't be asked of a host sending clients to something like it.
+    if !ctx.host.signed_media {
+        ctx.get(&url).header("range", "bytes=0-9").header("if-range", "\"something-else\"").send().await?.ok()?;
+    }
     Ok(())
 }
 
