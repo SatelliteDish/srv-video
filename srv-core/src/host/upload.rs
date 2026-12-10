@@ -4,7 +4,7 @@
 //! arrive in any order and be retried. Nothing is visible to viewers until [`complete`] turns the
 //! finished file into a video. Sessions left unfinished are removed by [`sweep`].
 use nanoid::nanoid;
-use rusqlite::{OptionalExtension as _, params};
+use super::sql::{self, Optional as _, params};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Read as _, path::PathBuf};
 
@@ -126,7 +126,7 @@ fn find(host: &Host, id: &str) -> Result<Option<UploadSession>> {
     let mut query = host.db.prepare("SELECT number, etag FROM upload_parts WHERE upload = ?1 ORDER BY number")?;
     let parts = query
         .query_map([id], |row| Ok(UploadedPart { number: row.get(0)?, etag: row.get(1)? }))?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<sql::Result<_>>()?;
     Ok(Some(UploadSession { id: id.to_string(), feed, size, part_size, part_count: part_count(size, part_size), expires_at, parts }))
 }
 

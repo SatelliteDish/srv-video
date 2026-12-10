@@ -14,7 +14,7 @@
 //!
 //! Lists can be imported and exported as CSV (`fingerprint,note`) or JSON, to connect them
 //! with other tools (a membership platform's export, say): see [`parse_entries`].
-use rusqlite::{OptionalExtension as _, params};
+use super::sql::{self, Optional as _, params};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
 
@@ -154,7 +154,7 @@ pub fn list(host: &Host, slug: &str, kind: ListKind) -> Result<Vec<AccessEntry>>
     host.db
         .prepare("SELECT fingerprint, note FROM feed_access WHERE feed = ?1 AND kind = ?2 ORDER BY note, fingerprint")?
         .query_map([slug, kind.as_str()], |row| Ok(AccessEntry { fingerprint: row.get(0)?, note: row.get(1)? }))?
-        .collect::<rusqlite::Result<_>>()
+        .collect::<sql::Result<_>>()
         .map_err(Into::into)
 }
 
@@ -169,16 +169,14 @@ pub fn replace(host: &Host, slug: &str, kind: ListKind, entries: Vec<AccessEntry
     feed_store::require(host, slug)?;
     let cleaned = entries.into_iter().map(clean).collect::<Result<Vec<_>>>()?;
     let (entries, _) = merge(&[], cleaned);
-    let tx = host.db.unchecked_transaction()?;
-    tx.execute("DELETE FROM feed_access WHERE feed = ?1 AND kind = ?2", [slug, kind.as_str()])?;
-    {
+    host.db.transaction(|tx| {
+        tx.execute("DELETE FROM feed_access WHERE feed = ?1 AND kind = ?2", [slug, kind.as_str()])?;
         let mut insert = tx.prepare("INSERT INTO feed_access (feed, kind, fingerprint, note) VALUES (?1, ?2, ?3, ?4)")?;
         for e in &entries {
             insert.execute(params![slug, kind.as_str(), e.fingerprint, e.note])?;
         }
-    }
-    tx.commit()?;
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Adds or updates one entry.
@@ -469,7 +467,7 @@ mod tests {
         assert!(remove(&host, "cats", ListKind::Allow, &fp('a').to_uppercase()).unwrap());
         assert!(!remove(&host, "cats", ListKind::Allow, &fp('a')).unwrap());
         feed_store::remove(&host, "cats").unwrap();
-        let left: i64 = host.db.query_row("SELECT COUNT(*) FROM feed_access", [], |r| r.get(0)).unwrap();
+        let left: i64 = host.db.query_row("SELECT COUNT(*) FROM feed_access", sql::params![], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
     }
 

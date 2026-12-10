@@ -3,7 +3,7 @@
 //! Feed XML isn't stored: [`render`] builds it from the database on request, so it's always
 //! consistent with the videos table and picks up `public_url` changes immediately.
 use rsa::RsaPublicKey;
-use rusqlite::{OptionalExtension as _, Row, params};
+use super::sql::{self, Optional as _, Row, params};
 use serde::{Deserialize, Serialize};
 use std::fs;
 
@@ -141,7 +141,7 @@ pub fn create(host: &Host, slug: &str, owner: &RsaPublicKey, fields: FeedFields)
 const COLUMNS: &str =
     "slug, owner, title, link, description, image, created_at, image_file IS NOT NULL, access, related";
 
-fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
+fn from_row(row: &Row) -> sql::Result<FeedInfo> {
     Ok(FeedInfo {
         slug: row.get(0)?,
         owner: row.get(1)?,
@@ -151,12 +151,12 @@ fn from_row(row: &Row) -> rusqlite::Result<FeedInfo> {
             description: row.get(4)?,
             image: row.get(5)?,
             related: serde_json::from_str(&row.get::<_, String>(9)?)
-                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
+                .map_err(|e| sql::Error::Decode(e.to_string()))?,
         },
         created_at: row.get(6)?,
         has_image_file: row.get(7)?,
         access: row.get::<_, String>(8)?.parse().map_err(|e: String| {
-            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, e.into())
+            sql::Error::Decode(e.to_string())
         })?,
     })
 }
@@ -171,18 +171,18 @@ pub fn require(host: &Host, slug: &str) -> Result<FeedInfo> {
 }
 
 pub fn list(host: &Host) -> Result<Vec<FeedInfo>> {
-    query(host, &format!("SELECT {COLUMNS} FROM feeds ORDER BY slug"), [])
+    query(host, &format!("SELECT {COLUMNS} FROM feeds ORDER BY slug"), params![])
 }
 
 pub fn list_owned(host: &Host, owner_fingerprint: &str) -> Result<Vec<FeedInfo>> {
     query(host, &format!("SELECT {COLUMNS} FROM feeds WHERE owner = ?1 ORDER BY slug"), [owner_fingerprint])
 }
 
-fn query(host: &Host, sql: &str, params: impl rusqlite::Params) -> Result<Vec<FeedInfo>> {
+fn query(host: &Host, sql: &str, params: impl sql::Params) -> Result<Vec<FeedInfo>> {
     host.db
         .prepare(sql)?
         .query_map(params, from_row)?
-        .collect::<rusqlite::Result<_>>()
+        .collect::<sql::Result<_>>()
         .map_err(Into::into)
 }
 

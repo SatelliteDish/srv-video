@@ -1,7 +1,7 @@
 //! Comments, ratings and view counts for this host's videos. The protocol (and what the
 //! signatures cover) is described in `api::social`.
 use nanoid::nanoid;
-use rusqlite::{OptionalExtension as _, Row, params};
+use super::sql::{self, Optional as _, Row, params};
 use std::collections::HashMap;
 
 use super::{
@@ -153,32 +153,33 @@ pub fn add_comment(host: &Host, video: &str, comment: &NewComment, audiences: &[
     }
     let id = nanoid!(12);
 
-    let tx = host.db.unchecked_transaction()?;
-    tx.execute(
-        "INSERT INTO commenters (fingerprint, public_key, name, name_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (fingerprint) DO UPDATE SET name = excluded.name, name_at = excluded.name_at
-         WHERE excluded.name_at >= commenters.name_at",
-        params![author, comment.public_key, comment.name, comment.created_at],
-    )?;
-    let inserted = tx.execute(
-        "INSERT INTO comments (id, video, parent, author, signed_name, body, audience, created_at, signature)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (signature) DO NOTHING",
-        params![
-            id,
-            video,
-            comment.parent,
-            author,
-            comment.name,
-            comment.body,
-            comment.audience,
-            comment.created_at,
-            comment.signature
-        ],
-    )?;
-    if inserted == 0 {
-        return Err(Error::Conflict("this comment was already posted".into()));
-    }
-    tx.commit()?;
+    host.db.transaction(|tx| {
+        tx.execute(
+            "INSERT INTO commenters (fingerprint, public_key, name, name_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (fingerprint) DO UPDATE SET name = excluded.name, name_at = excluded.name_at
+             WHERE excluded.name_at >= commenters.name_at",
+            params![author, comment.public_key, comment.name, comment.created_at],
+        )?;
+        let inserted = tx.execute(
+            "INSERT INTO comments (id, video, parent, author, signed_name, body, audience, created_at, signature)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (signature) DO NOTHING",
+            params![
+                id,
+                video,
+                comment.parent,
+                author,
+                comment.name,
+                comment.body,
+                comment.audience,
+                comment.created_at,
+                comment.signature
+            ],
+        )?;
+        if inserted == 0 {
+            return Err(Error::Conflict("this comment was already posted".into()));
+        }
+        Ok::<_, Error>(())
+    })?;
     get_comment(host, &id)?.ok_or_else(|| Error::NotFound(format!("comment \"{id}\"")))
 }
 
@@ -187,7 +188,7 @@ const COMMENT_SELECT: &str = "
         c.parent
     FROM comments c JOIN commenters m ON m.fingerprint = c.author";
 
-fn comment_from_row(row: &Row) -> rusqlite::Result<Comment> {
+fn comment_from_row(row: &Row) -> sql::Result<Comment> {
     Ok(Comment {
         id: row.get(0)?,
         video: row.get(1)?,
@@ -246,7 +247,7 @@ pub fn list_comments(host: &Host, video: &str, rater: Option<&str>) -> Result<Ve
             "{COMMENT_SELECT} WHERE c.video = ?1 AND c.parent IS NULL ORDER BY c.created_at DESC, c.rowid DESC LIMIT ?2"
         ))?
         .query_map(params![video, MAX_COMMENTS], comment_from_row)?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<sql::Result<_>>()?;
     let mut replies: HashMap<String, Vec<Comment>> = HashMap::new();
     let mut stmt = host
         .db
@@ -346,7 +347,7 @@ fn summary(host: &Host, target: Rated<'_>, rater: Option<&str>) -> Result<Rating
         .db
         .prepare(&format!("SELECT rater, vote FROM {table} WHERE {column} = ?1 AND vote IS NOT NULL"))?
         .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<sql::Result<_>>()?;
     Ok(tally(host, rows, &visibility, rater))
 }
 
@@ -544,8 +545,8 @@ mod tests {
         let c = comment(&host, &named("A"), "v1", "hi").unwrap();
         vote(&host, &sample(), "v1", Some(Vote::Like)).unwrap();
         vote_comment(&host, &sample(), &c.id, Some(Vote::Like)).unwrap();
-        host.db.execute("DELETE FROM videos WHERE id = 'v1'", []).unwrap();
-        let count = |table: &str| host.db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        host.db.execute("DELETE FROM videos WHERE id = 'v1'", params![]).unwrap();
+        let count = |table: &str| host.db.query_row(&format!("SELECT COUNT(*) FROM {table}"), params![], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!((count("comments"), count("ratings"), count("comment_ratings")), (0, 0, 0));
     }
 
@@ -584,7 +585,7 @@ mod tests {
 
         // Deleting the comment deletes its ratings.
         delete_comment(&host, &first.id).unwrap();
-        let left: i64 = host.db.query_row("SELECT COUNT(*) FROM comment_ratings", [], |r| r.get(0)).unwrap();
+        let left: i64 = host.db.query_row("SELECT COUNT(*) FROM comment_ratings", params![], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
     }
 

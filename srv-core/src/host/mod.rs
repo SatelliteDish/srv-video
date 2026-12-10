@@ -4,7 +4,6 @@
 //! ([`feed_store::render`]). Each domain lives in one file with its schema, queries and public
 //! API together. To add a domain (comments, whitelists, ...), add a file and append its schema
 //! to [`MIGRATIONS`].
-use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
 use crate::{Result, db};
@@ -14,6 +13,7 @@ pub mod config;
 pub mod daemon;
 pub mod feed_store;
 pub mod image;
+pub mod sql;
 pub mod social;
 pub mod transcode;
 pub mod upload;
@@ -37,14 +37,14 @@ const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_stor
 /// Cheap to open, so the daemon opens one per request. Not `Sync`, like the connection inside.
 pub struct Host {
     pub config: HostConfig,
-    pub db: Connection,
+    pub db: sql::Database,
     data_dir: PathBuf,
 }
 
 impl Host {
     pub fn open(config: HostConfig) -> Result<Self> {
         let data_dir = config.data_dir()?;
-        let db = db::open(&data_dir, MIGRATIONS)?;
+        let db = sql::Database::sqlite(db::open(&data_dir, MIGRATIONS)?);
         Ok(Self { config, db, data_dir })
     }
 
@@ -63,7 +63,7 @@ impl Host {
             transcode: config::TranscodeConfig { enabled: false, ..Default::default() },
             ..Default::default()
         };
-        let db = db::open_in_memory(MIGRATIONS).unwrap();
+        let db = sql::Database::sqlite(db::open_in_memory(MIGRATIONS).unwrap());
         (Self { config, db, data_dir: dir.path().to_path_buf() }, dir)
     }
 }

@@ -8,7 +8,7 @@
 //! A stored video is converted before viewers can see it (see [`VideoStatus`]). The daemon
 //! does this in the background, picking up uploads from any source with [`claim_next_job`].
 use nanoid::nanoid;
-use rusqlite::{OptionalExtension as _, Row, params};
+use super::sql::{self, Optional as _, Row, params};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -391,13 +391,13 @@ pub fn publish_file(
 
 const SELECT: &str = "SELECT id, feed, meta, mime, size, thumbnail IS NOT NULL, created_at, views, status, status_error, width, height, duration_ms FROM videos";
 
-fn from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
+fn from_row(row: &Row) -> sql::Result<VideoInfo> {
     let meta: String = row.get(2)?;
     Ok(VideoInfo {
         id: row.get(0)?,
         feed: row.get(1)?,
         meta: serde_json::from_str(&meta)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, e.into()))?,
+            .map_err(|e| sql::Error::Decode(e.to_string()))?,
         mime: row.get(3)?,
         size: row.get(4)?,
         has_thumbnail: row.get(5)?,
@@ -420,7 +420,7 @@ pub fn require(host: &Host, id: &str) -> Result<VideoInfo> {
 }
 
 pub fn count(host: &Host) -> Result<u64> {
-    Ok(host.db.query_row("SELECT COUNT(*) FROM videos", [], |row| row.get(0))?)
+    Ok(host.db.query_row("SELECT COUNT(*) FROM videos", params![], |row| row.get(0))?)
 }
 
 /// Newest first.
@@ -428,7 +428,7 @@ pub fn list(host: &Host, feed: &str) -> Result<Vec<VideoInfo>> {
     host.db
         .prepare(&format!("{SELECT} WHERE feed = ?1 ORDER BY created_at DESC, id"))?
         .query_map([feed], from_row)?
-        .collect::<rusqlite::Result<_>>()
+        .collect::<sql::Result<_>>()
         .map_err(Into::into)
 }
 
@@ -451,7 +451,7 @@ pub fn page(host: &Host, feed: &str, limit: usize, after: Option<&str>) -> Resul
     // One extra, to see if there's a next page without another query.
     let mut videos = statement
         .query_map(params![feed, created_at, id, limit + 1], from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<sql::Result<Vec<_>>>()?;
     let next = (videos.len() > limit).then(|| {
         videos.truncate(limit);
         let last = videos.last().expect("limit is at least 1");
@@ -543,13 +543,13 @@ pub struct ConversionJob {
 /// Puts back videos a previous run was converting when it stopped. Only call this with no
 /// other daemon running, which holds as each host runs one.
 pub fn reset_interrupted_jobs(host: &Host) -> Result<()> {
-    host.db.execute("UPDATE videos SET status = 'pending' WHERE status = 'processing'", [])?;
+    host.db.execute("UPDATE videos SET status = 'pending' WHERE status = 'processing'", params![])?;
     Ok(())
 }
 
 /// Whether any video is waiting to be converted.
 pub fn has_pending_jobs(host: &Host) -> Result<bool> {
-    Ok(host.db.query_row("SELECT EXISTS (SELECT 1 FROM videos WHERE status = 'pending')", [], |row| row.get(0))?)
+    Ok(host.db.query_row("SELECT EXISTS (SELECT 1 FROM videos WHERE status = 'pending')", params![], |row| row.get(0))?)
 }
 
 /// Claims the oldest video waiting to be converted.
@@ -560,7 +560,7 @@ pub fn claim_next_job(host: &Host) -> Result<Option<ConversionJob>> {
             "UPDATE videos SET status = 'processing'
              WHERE id = (SELECT id FROM videos WHERE status = 'pending' ORDER BY created_at, id LIMIT 1)
              RETURNING id, file",
-            [],
+            params![],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
