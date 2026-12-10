@@ -177,7 +177,6 @@ pub(super) fn store_finished_file(
     size: u64,
 ) -> Result<VideoInfo> {
     let media = sniff_video(head).ok_or_else(unsupported_video)?;
-    fs::File::open(staging)?.sync_all()?;
     let config = &host.config.transcode;
     let converting = config.enabled && transcode::available(config);
 
@@ -725,7 +724,8 @@ mod tests {
                 if path.is_dir() {
                     walk(&path, root, out);
                 } else {
-                    out.push(path.strip_prefix(root).unwrap().display().to_string());
+                    // With the same separators everywhere, to compare with what's expected.
+                    out.push(path.strip_prefix(root).unwrap().display().to_string().replace('\\', "/"));
                 }
             }
         }
