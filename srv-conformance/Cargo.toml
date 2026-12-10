@@ -1,0 +1,18 @@
+[package]
+name = "srv-conformance"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+srv-core = { workspace = true, features = ["client"] }
+
+anyhow.workspace = true
+clap.workspace = true
+futures-util = "0.3"
+rand = "0.8"
+reqwest.workspace = true
+rsa = "0.9"
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true

@@ -23,6 +23,7 @@ Tests are inline `#[cfg(test)]` modules, with no `tests/` directories.
 
 - **Core:** `Host::for_test()` gives a temp dir and in-memory database, and `watch::test_db()` the viewer equivalent.
 - **API:** `srv-daemon/src/api/tests.rs` drives a real app, with real logins, against a temp data dir. Transcoding is off in its default fixture, since most tests upload fake videos. Use `converting_fixture` for real clips.
+- **Any host:** [[srv-conformance/README|`srv-conformance`]] checks a running host from outside, over HTTP. It's the definition of the API that every backend has to pass, so changes to the API go here too.
 
 ### Testing the GUI
 Automated tests don't cover the widgets, so drive the app itself. To avoid touching your session, use a virtual display and point `HOME` at a temp directory so your real accounts and data aren't involved:

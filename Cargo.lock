@@ -5725,6 +5725,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "srv-conformance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "futures-util",
+ "rand 0.8.6",
+ "reqwest",
+ "rsa",
+ "serde_json",
+ "srv-core",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "srv-core"
 version = "0.1.0"
 dependencies = [

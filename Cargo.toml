@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "srv-cli",
+  "srv-conformance",
   "srv-daemon",
   "srv-core",
   "srv-gui",
