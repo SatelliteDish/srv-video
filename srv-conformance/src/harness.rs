@@ -40,6 +40,7 @@ pub struct Host {
     /// The video scenarios upload. A real one if the host transcodes, as it would refuse a fake.
     pub clip: Vec<u8>,
     pub http: Client,
+    pub large_upload_mib: Option<u64>,
 }
 
 /// A response, read in full.

@@ -19,6 +19,7 @@ pub enum Needs {
     Anything,
     Transcoding,
     NoTranscoding,
+    LargeUpload,
 }
 
 pub struct Scenario {
@@ -56,6 +57,7 @@ pub fn all() -> Vec<Scenario> {
         Anything videos::bad_uploads_in_parts_are_refused,
         Anything videos::the_client_uploads_and_resumes,
         Anything videos::long_lists_come_in_pages,
+        LargeUpload videos::large_videos_go_both_ways,
         NoTranscoding videos::without_transcoding_uploads_publish_as_they_are,
         Anything social::comments_are_signed_and_follow_renames,
         Anything social::replies_go_one_level_deep,

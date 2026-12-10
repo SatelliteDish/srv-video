@@ -255,6 +255,46 @@ pub async fn the_client_uploads_and_resumes(ctx: Arc<Ctx>) -> Result<()> {
     Ok(())
 }
 
+/// A video too big to hold in memory, uploaded by srv's own client and read back in chunks.
+pub async fn large_videos_go_both_ways(ctx: Arc<Ctx>) -> Result<()> {
+    use futures_util::StreamExt as _;
+    use std::io::Write as _;
+    use srv_core::api::ApiClient;
+    let size = ctx.host.large_upload_mib.context("no size given")? * 1024 * 1024;
+    let token = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&token, ctx.admin()).await?;
+
+    // Every byte depends on where it is, so anything out of place shows.
+    let byte_at = |at: u64| (at % 251) as u8 ^ ((at >> 20) % 251) as u8;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("large.mp4");
+    let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+    let head = fake_mp4();
+    for at in 0..size {
+        file.write_all(&[head.get(at as usize).filter(|_| at < 32).copied().unwrap_or_else(|| byte_at(at))])?;
+    }
+    file.into_inner()?.sync_all()?;
+
+    let client = ApiClient::new(ctx.host.base.as_str(), ctx.admin().clone())?;
+    let meta: srv_core::feed::VideoMetadata = serde_json::from_slice(&meta("Large"))?;
+    let info = client.upload(&slug, &path, &meta, None, |_, _| {}).await?;
+    check_eq!(info.size, size, "the size uploaded");
+
+    let url = ctx.feed(&slug, None).await?.videos[0].src_set[0].url.clone();
+    let mut stream = ctx.host.http.get(&url).send().await?.error_for_status()?.bytes_stream();
+    let mut at = 0u64;
+    while let Some(chunk) = stream.next().await {
+        for &byte in chunk?.iter() {
+            if at >= 32 {
+                ensure!(byte == byte_at(at), "byte {at} came back different");
+            }
+            at += 1;
+        }
+    }
+    check_eq!(at, size, "the size downloaded");
+    Ok(())
+}
+
 pub async fn long_lists_come_in_pages(ctx: Arc<Ctx>) -> Result<()> {
     let token = ctx.admin_token().await?;
     let slug = ctx.new_feed(&token, ctx.admin()).await?;

@@ -28,6 +28,8 @@ flowchart TD
 | `srv-core` | The spec and all shared logic: feed format, routes, host store, viewer logic | [[srv-core/README]] |
 | `srv-server` | The server as a library: public feeds and video, plus the API | [[srv-server/README]] |
 | `srv-daemon` | That server as a program of its own | [[srv-daemon/README]] |
+| `srv-actix` | Mounts that server inside an Actix Web app | [[srv-actix/README]] |
+| `srv-conformance` | Checks any host speaks the API, from outside | [[srv-conformance/README]] |
 | `srv-gui` | The iced desktop app, for watching and hosting | [[srv-gui/README]] |
 | `srv-host` | CLI working directly on a host's data | [[srv-host/README]] |
 | `srv-watch` | Viewer CLI | [[srv-watch/README]] |

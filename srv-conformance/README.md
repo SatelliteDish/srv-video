@@ -10,7 +10,12 @@ cargo build -p srv-daemon -p srv-conformance
 target/debug/srv-conformance --daemon                   # a new daemon, with temporary data
 target/debug/srv-conformance --daemon --no-transcoding  # the same, with transcoding off
 target/debug/srv-conformance --host https://videos.example --admin-key admin.pem
+
+# A program with the host inside it, under a path. These are built with --all-targets.
+target/debug/srv-conformance --daemon --daemon-bin target/debug/examples/axum_mounted --under /video
 ```
+
+Add `--no-transcoding --large-upload-mib 2048` to also send a video too large to hold in memory, and watch how much memory the host uses while it does. Put `TMPDIR` on a real disk first.
 
 `--daemon` needs ffmpeg to make its test clips, unless you pass `--no-transcoding` or `--clip`. Use `--filter` to run some of the scenarios, and `--jobs` to change how many run at once.
 

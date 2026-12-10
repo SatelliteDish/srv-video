@@ -56,7 +56,7 @@ pub async fn add_comment(
     JsonBody(comment): JsonBody<NewComment>,
 ) -> Reply<Comment> {
     require_signer(&authed, &comment.public_key)?;
-    let audiences = audiences(&state.config).to_vec();
+    let audiences = audiences(&state);
     let comment = with_host(&state, move |host| {
         access::require_for_video(host, &id, Some(&authed.fingerprint), Action::Interact)?;
         social::add_comment(host, &id, &comment, &audiences)
@@ -101,7 +101,7 @@ pub async fn rate(
     JsonBody(rating): JsonBody<RateRequest>,
 ) -> Reply<RatingSummary> {
     require_signer(&authed, &rating.public_key)?;
-    let audiences = audiences(&state.config).to_vec();
+    let audiences = audiences(&state);
     let rating = with_host(&state, move |host| {
         access::require_for_video(host, &id, Some(&authed.fingerprint), Action::Interact)?;
         social::rate(host, &id, &rating, &audiences)
@@ -117,7 +117,7 @@ pub async fn rate_comment(
     JsonBody(rating): JsonBody<RateRequest>,
 ) -> Reply<RatingSummary> {
     require_signer(&authed, &rating.public_key)?;
-    let audiences = audiences(&state.config).to_vec();
+    let audiences = audiences(&state);
     let rating = with_host(&state, move |host| {
         let comment = social::get_comment(host, &cid)?.ok_or_else(|| Error::NotFound(format!("comment \"{cid}\"")))?;
         access::require_for_video(host, &comment.video, Some(&authed.fingerprint), Action::Interact)?;

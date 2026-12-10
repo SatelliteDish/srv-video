@@ -23,13 +23,17 @@ jobs:
           sudo apt-get install -y ffmpeg libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libgstreamer-plugins-bad1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-libav libasound2-dev
-      - run: cargo build --workspace --locked
+      - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked
       - name: Conformance, with transcoding
         run: target/debug/srv-conformance --daemon
       - name: Conformance, without transcoding
         run: target/debug/srv-conformance --daemon --no-transcoding
+      - name: Conformance, inside an Axum app
+        run: target/debug/srv-conformance --daemon --daemon-bin target/debug/examples/axum_mounted --under /video
+      - name: Conformance, inside an Actix Web app
+        run: target/debug/srv-conformance --daemon --daemon-bin target/debug/examples/actix_mounted --under /video
 
   host:
     strategy:

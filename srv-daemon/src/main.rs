@@ -37,7 +37,7 @@ async fn main() -> io::Result<()> {
     let (bind, port) = (config.server.bind.clone(), config.server.port);
 
     let stop = CancellationToken::new();
-    let engine = Engine::with_shutdown(config.clone(), stop.clone()).map_err(io::Error::other)?;
+    let engine = Engine::standalone(config.clone(), stop.clone()).map_err(io::Error::other)?;
     let listener = TcpListener::bind((bind.as_str(), port)).await?;
     engine.spawn_worker();
 

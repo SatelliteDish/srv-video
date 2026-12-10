@@ -108,17 +108,17 @@ impl AuthState {
     }
 }
 
-/// Audiences this host answers to: its public URL, and loopback on its own port. Logins, comments
-/// and ratings must name one of them. A public URL can have a path if a proxy adds it, so loopback
-/// doesn't need it.
-pub(crate) fn audiences(config: &HostConfig) -> [String; 4] {
-    let port = config.server.port;
-    [
-        audience_of(&config.public_url),
-        format!("127.0.0.1:{port}"),
-        format!("localhost:{port}"),
-        format!("[::1]:{port}"),
-    ]
+/// Audiences this host answers to, one of which logins, comments and ratings must name: its public
+/// URL, and if it's a program of its own, loopback on its port. A public URL can have a path if a
+/// proxy adds it, so loopback doesn't need it. A host inside another program doesn't know what port
+/// it's on, and shouldn't accept what was signed for some other server on this machine.
+pub(crate) fn audiences(state: &Engine) -> Vec<String> {
+    let public = audience_of(&state.config.public_url);
+    if state.shutdown.is_none() {
+        return vec![public];
+    }
+    let port = state.config.server.port;
+    vec![public, format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")]
 }
 
 pub async fn challenge(
@@ -154,7 +154,7 @@ pub async fn token(
         Some((issued_to, expires)) if issued_to == fingerprint && expires > unix_now() => {}
         _ => return denied("unknown or expired challenge"),
     }
-    if !audiences(&state.config).contains(&req.audience.to_ascii_lowercase()) {
+    if !audiences(&state).contains(&req.audience.to_ascii_lowercase()) {
         return denied("this login was meant for a different host");
     }
     if !account::verify(&key, signed_message(&req.audience, &req.nonce).as_bytes(), &req.signature) {
