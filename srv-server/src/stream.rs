@@ -365,7 +365,8 @@ fn parse_range(header: &str, len: u64) -> Result<RangeInclusive<u64>, RangeError
     Ok(start..=end)
 }
 
-#[cfg(test)]
+// With a shell standing in for ffmpeg. What they check doesn't depend on the platform.
+#[cfg(all(test, unix))]
 mod encoder_tests {
     use super::*;
 

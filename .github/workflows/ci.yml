@@ -70,8 +70,14 @@ jobs:
         shell: pwsh
         run: |
           choco install -y pkgconfiglite gstreamer gstreamer-devel
-          "C:\gstreamer\1.0\msvc_x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-          "PKG_CONFIG_PATH=C:\gstreamer\1.0\msvc_x86_64\lib\pkgconfig" | Out-File -FilePath $env:GITHUB_ENV -Append
+          # Where it goes depends on the version of its installer, so look for it.
+          $roots = 'C:\gstreamer', "$env:ProgramFiles\gstreamer", "$env:LOCALAPPDATA\Programs\gstreamer"
+          $glib = Get-ChildItem -Path $roots -Filter glib-2.0.pc -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $glib) { Write-Error "GStreamer's development files weren't found in: $roots"; exit 1 }
+          $root = $glib.Directory.Parent.Parent.FullName
+          Write-Host "GStreamer is at $root"
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          "PKG_CONFIG_PATH=$($glib.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
       - run: cargo build -p srv-gui --locked
 
   mobile:
