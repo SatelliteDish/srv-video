@@ -21,4 +21,4 @@ The spec, and the logic shared by every srv binary. Anything a host and client m
 Each binary enables only what it needs: `srv-daemon` and `srv-host` use `host`, and `srv-gui` and `srv-watch` use `client` and `watch`. `client` implies `host`, since it shares the API's types.
 
 ## Build script
-`build.rs` hashes the source of this crate and `srv-daemon` into `SRV_BUILD_ID`. The daemon reports it from its health check, so the GUI can notice a local server built from older code.
+`build.rs` hashes the source of this crate, `srv-server` and `srv-daemon` into `SRV_BUILD_ID`. The daemon reports it from its health check, so the GUI can notice a local server built from older code.

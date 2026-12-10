@@ -2,7 +2,13 @@
 //!
 //! Parts come straight here, with a key in the URL instead of a login. Other hosts could send them
 //! to an object store instead, and clients can't tell the difference.
-use actix_web::{HttpRequest, HttpResponse, http::header::{CONTENT_LENGTH, ETAG}, web};
+use axum::{
+    Json,
+    body::Body,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header::{CONTENT_LENGTH, ETAG}},
+    response::{IntoResponse, Response},
+};
 use futures::StreamExt as _;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
@@ -18,9 +24,9 @@ use std::io::SeekFrom;
 use tokio::{fs::OpenOptions, io::{AsyncSeekExt as _, AsyncWriteExt as _}};
 
 use super::{Authed, feeds::owned};
-use crate::{AppState, error::HttpError, with_host};
+use crate::{Engine, error::{HttpError, JsonBody}, with_host};
 
-type Json<T> = Result<web::Json<T>, HttpError>;
+type Reply<T> = Result<Json<T>, HttpError>;
 
 /// The upload, if `authed` may manage it.
 fn owned_upload(host: &Host, id: &str, authed: &Authed) -> srv_core::Result<UploadSession> {
@@ -29,29 +35,29 @@ fn owned_upload(host: &Host, id: &str, authed: &Authed) -> srv_core::Result<Uplo
     Ok(session)
 }
 
-pub async fn create(state: web::Data<AppState>, authed: Authed, slug: web::Path<String>, req: web::Json<CreateUpload>) -> Json<UploadSession> {
+pub async fn create(State(state): State<Engine>, authed: Authed, Path(slug): Path<String>, JsonBody(req): JsonBody<CreateUpload>) -> Reply<UploadSession> {
     let session = with_host(&state, move |host| {
         owned(host, &slug, &authed)?;
         upload::create(host, &slug, &req.meta, req.size)
     })
     .await?;
-    Ok(web::Json(session))
+    Ok(Json(session))
 }
 
-pub async fn get(state: web::Data<AppState>, authed: Authed, id: web::Path<String>) -> Json<UploadSession> {
-    Ok(web::Json(with_host(&state, move |host| owned_upload(host, &id, &authed)).await?))
+pub async fn get(State(state): State<Engine>, authed: Authed, Path(id): Path<String>) -> Reply<UploadSession> {
+    Ok(Json(with_host(&state, move |host| owned_upload(host, &id, &authed)).await?))
 }
 
-pub async fn abort(state: web::Data<AppState>, authed: Authed, id: web::Path<String>) -> Result<HttpResponse, HttpError> {
+pub async fn abort(State(state): State<Engine>, authed: Authed, Path(id): Path<String>) -> Result<StatusCode, HttpError> {
     with_host(&state, move |host| {
         owned_upload(host, &id, &authed)?;
         upload::abort(host, &id)
     })
     .await?;
-    Ok(HttpResponse::NoContent().finish())
+    Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn part_urls(state: web::Data<AppState>, authed: Authed, id: web::Path<String>, req: web::Json<PartsRequest>) -> Json<PartUrls> {
+pub async fn part_urls(State(state): State<Engine>, authed: Authed, Path(id): Path<String>, JsonBody(req): JsonBody<PartsRequest>) -> Reply<PartUrls> {
     if req.numbers.len() > MAX_PART_URLS {
         return Err(HttpError::bad_request(format!("ask for at most {MAX_PART_URLS} parts at once")));
     }
@@ -71,29 +77,29 @@ pub async fn part_urls(state: web::Data<AppState>, authed: Authed, id: web::Path
         Ok(PartUrls { parts, expires_at: session.expires_at })
     })
     .await?;
-    Ok(web::Json(urls))
+    Ok(Json(urls))
 }
 
 #[derive(Deserialize)]
 pub struct PartQuery {
-    key: String,
+    key: Option<String>,
 }
 
 /// Writes one part where it belongs, recording it only once all of it has arrived.
 pub async fn put_part(
-    state: web::Data<AppState>,
-    path: web::Path<(String, u64)>,
-    query: web::Query<PartQuery>,
-    req: HttpRequest,
-    mut payload: web::Payload,
-) -> Result<HttpResponse, HttpError> {
-    let (id, number) = path.into_inner();
+    State(state): State<Engine>,
+    Path((id, number)): Path<(String, String)>,
+    Query(query): Query<PartQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, HttpError> {
+    let number: u64 = number.parse().map_err(|_| HttpError::not_found(format!("part \"{number}\"")))?;
     let target = {
-        let (id, key) = (id.clone(), query.into_inner().key);
+        let (id, key) = (id.clone(), query.key.unwrap_or_default());
         with_host(&state, move |host| upload::part_target(host, &id, number, &key)).await?
     };
     let wrong_size = || HttpError::bad_request(format!("part {number} should be {} bytes", target.size));
-    let announced = req.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let announced = headers.get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     if announced.is_some_and(|length| length != target.size) {
         return Err(wrong_size());
     }
@@ -101,7 +107,8 @@ pub async fn put_part(
     let mut file = OpenOptions::new().write(true).open(&target.path).await.map_err(srv_core::Error::from)?;
     file.seek(SeekFrom::Start(target.offset)).await.map_err(srv_core::Error::from)?;
     let (mut hash, mut received) = (Sha256::new(), 0);
-    while let Some(chunk) = payload.next().await {
+    let mut chunks = body.into_data_stream();
+    while let Some(chunk) = chunks.next().await {
         let chunk = chunk.map_err(|e| HttpError::bad_request(format!("bad upload: {e}")))?;
         received += chunk.len() as u64;
         if received > target.size {
@@ -120,10 +127,10 @@ pub async fn put_part(
     let etag = format!("\"{digest}\"");
     let recorded = etag.clone();
     with_host(&state, move |host| upload::record_part(host, &id, number, &recorded)).await?;
-    Ok(HttpResponse::Ok().insert_header((ETAG, etag)).finish())
+    Ok(([(ETAG, etag)], StatusCode::OK).into_response())
 }
 
-pub async fn complete(state: web::Data<AppState>, authed: Authed, id: web::Path<String>, req: web::Json<CompleteUpload>) -> Json<VideoInfo> {
+pub async fn complete(State(state): State<Engine>, authed: Authed, Path(id): Path<String>, JsonBody(req): JsonBody<CompleteUpload>) -> Reply<VideoInfo> {
     let video = with_host(&state, move |host| {
         // Once finished there's no upload left, only its video, which has the same owner.
         let feed = match upload::require(host, &id) {
@@ -134,6 +141,6 @@ pub async fn complete(state: web::Data<AppState>, authed: Authed, id: web::Path<
         upload::complete(host, &id, &req.parts)
     })
     .await?;
-    slog::info!(state.log, "Published {} to {}", video.id, video.feed);
-    Ok(web::Json(video))
+    tracing::info!("Published {} to {}", video.id, video.feed);
+    Ok(Json(video))
 }

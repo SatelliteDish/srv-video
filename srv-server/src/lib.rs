@@ -1,0 +1,151 @@
+//! The srv server, as a library: every route a host serves, and the background work behind them.
+//!
+//! An [`Engine`] gives a [`Router`], which is a standard Tower service, so it can run on its own,
+//! be nested inside another Axum app under a path, or be adapted to anything else that speaks HTTP.
+//!
+//! ```no_run
+//! # async fn run(config: srv_core::host::HostConfig) -> Result<(), Box<dyn std::error::Error>> {
+//! let engine = srv_server::Engine::new(config)?;
+//! engine.spawn_worker();
+//! let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+//! axum::serve(listener, engine.router()).await?;
+//! # Ok(())
+//! # }
+//! ```
+use axum::{
+    Router,
+    extract::{Path, State},
+    http::{HeaderValue, header::{CACHE_CONTROL, CONTENT_TYPE}},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use srv_core::{
+    host::{
+        Host, HostConfig,
+        access::{self, Action},
+        feed_store,
+    },
+    protocol::{FEED_IMAGE_ROUTE, FEED_MIME, FEED_ROUTE, HLS_ROUTE, HLS_SEGMENT_ROUTE, STREAM_ROUTE, THUMBNAIL_ROUTE},
+};
+use std::{ops::Deref, sync::Arc, time::Instant};
+use tokio::task::{JoinHandle, spawn_blocking};
+use tokio_util::sync::CancellationToken;
+
+mod api;
+mod error;
+mod stream;
+mod worker;
+
+pub use api::server::VERSION;
+use error::HttpError;
+
+/// A host's server, cheap to clone. Every clone is the same server.
+#[derive(Clone)]
+pub struct Engine(Arc<Inner>);
+
+#[doc(hidden)]
+pub struct Inner {
+    config: HostConfig,
+    auth: api::AuthState,
+    started: Instant,
+    /// Cancelled to ask whatever's running this to stop, if it allows that.
+    shutdown: Option<CancellationToken>,
+    segments: stream::SegmentEncoder,
+}
+
+impl Deref for Engine {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.0
+    }
+}
+
+impl Engine {
+    /// A server for the host `config` describes. Sets up its data directory if that's new.
+    pub fn new(config: HostConfig) -> srv_core::Result<Self> {
+        Self::build(config, None)
+    }
+
+    /// Like [`new`](Self::new), for a program that's only this server: admins can then ask it to
+    /// stop over the API, which cancels `shutdown` for the program to act on.
+    pub fn with_shutdown(config: HostConfig, shutdown: CancellationToken) -> srv_core::Result<Self> {
+        Self::build(config, Some(shutdown))
+    }
+
+    fn build(config: HostConfig, shutdown: Option<CancellationToken>) -> srv_core::Result<Self> {
+        Ok(Self(Arc::new(Inner {
+            auth: api::AuthState::load_or_create(&config)?,
+            segments: stream::SegmentEncoder::new(config.transcode.max_concurrent_segments),
+            config,
+            started: Instant::now(),
+            shutdown,
+        })))
+    }
+
+    pub fn config(&self) -> &HostConfig {
+        &self.config
+    }
+
+    /// Every route: the public ones viewers use, plus the management API.
+    pub fn router(&self) -> Router {
+        // A route can't have anything else in a segment with a parameter, so handlers check the
+        // extension themselves.
+        let feed_route = FEED_ROUTE.replace("{slug}.xml", "{file}");
+        let segment_route = HLS_SEGMENT_ROUTE.replace("{segment}.ts", "{file}");
+        // HEAD comes with GET, so players can ask a video's size and type without fetching it.
+        Router::new()
+            .route(&feed_route, get(feed))
+            .route(STREAM_ROUTE, get(stream::stream))
+            .route(HLS_ROUTE, get(stream::hls_playlist))
+            .route(&segment_route, get(stream::hls_segment))
+            .route(THUMBNAIL_ROUTE, get(stream::thumbnail))
+            .route(FEED_IMAGE_ROUTE, get(stream::feed_image))
+            .merge(api::routes())
+            .with_state(self.clone())
+    }
+
+    /// Starts converting uploads and clearing out old files in the background, for as long as the
+    /// program runs. Needs a Tokio runtime. Without this, uploads wait to be converted.
+    pub fn spawn_worker(&self) -> JoinHandle<()> {
+        tokio::spawn(worker::run(self.clone()))
+    }
+}
+
+/// Runs `f` against a freshly opened [`Host`] on the blocking pool (rusqlite is sync).
+async fn with_host<T, F>(state: &Engine, f: F) -> Result<T, HttpError>
+where
+    T: Send + 'static,
+    F: FnOnce(&Host) -> srv_core::Result<T> + Send + 'static,
+{
+    let config = state.config.clone();
+    let result = spawn_blocking(move || f(&Host::open(config)?)).await.map_err(|_| HttpError::unavailable("Server is overloaded"))?;
+    Ok(result?)
+}
+
+/// The feed's XML. Members of a members-only feed get access tokens in their video URLs (see
+/// `feed_store::render_for`); a fully private feed is only served to them.
+async fn feed(State(state): State<Engine>, viewer: api::Viewer, Path(file): Path<String>) -> Result<Response, HttpError> {
+    let slug = file.strip_suffix(".xml").ok_or_else(|| HttpError::not_found("No such feed"))?.to_string();
+    let st = state.clone();
+    let (xml, personal) = with_host(&state, move |host| {
+        let info = feed_store::require(host, &slug)?;
+        let who = viewer.fingerprint(&st.auth, &slug);
+        access::require(host, &info, who.as_deref(), Action::See)?;
+        let token = match who {
+            Some(fp) if info.access.members_only() && access::is_allowed(host, &info, Some(&fp))? => {
+                Some(st.auth.issue_access(&fp, &slug)?)
+            }
+            _ => None,
+        };
+        let xml = feed_store::render_for(host, &slug, token.as_deref())?.to_xml()?;
+        Ok((xml, token.is_some() || info.access == srv_core::feed::Access::Private))
+    })
+    .await?;
+    let mut response = ([(CONTENT_TYPE, FEED_MIME)], xml).into_response();
+    if personal {
+        // Holds someone's access tokens, or members-only content: never cache it in between.
+        response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    }
+    Ok(response)
+}

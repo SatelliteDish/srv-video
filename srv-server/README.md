@@ -1,0 +1,48 @@
+# srv-server
+
+> [!NOTE]
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+
+The server, as a library: feeds and video, the [[Api|HTTP API]], and conversions. `Engine` gives an Axum `Router`, which is a standard Tower service, so the one server can run by itself as [[srv-daemon/README|`srv-daemon`]], or inside something else.
+
+```rust
+let engine = Engine::new(HostConfig::new("https://example.com/video", "/var/lib/srv"))?;
+engine.spawn_worker();
+let app = Router::new().nest("/video", engine.router());
+```
+
+`public_url` has to say where the host really is, including the path it's mounted under, as that's what feeds link to and what logins are checked against.
+
+## Layout
+
+| File | What it does |
+|---|---|
+| `src/lib.rs` | `Engine`, `with_host`, public routes |
+| `src/stream.rs` | Files with Range support, on-demand HLS, `SegmentEncoder` |
+| `src/worker.rs` | Background conversion and cleanup, see [[Transcoding]] |
+| `src/api/` | API handlers, mirroring `srv-core/src/api/` |
+| `src/error.rs` | Turns core errors into JSON responses, and `JsonBody` |
+
+## Public routes
+Defined in `srv-core/src/protocol.rs`:
+
+| Route | What it serves | Access action |
+|---|---|---|
+| `/feeds/{slug}.xml` | The feed, rendered per viewer | `See` |
+| `/stream/{id}` | The master, with Range support | `Watch` |
+| `/stream/{id}/hls` | HLS playlists; `?d=WxH` for one resolution | `Watch` |
+| `/stream/{id}/hls/{height}/{segment}.ts` | One segment, encoded on demand | `Watch` |
+| `/thumbnail/{id}` | Video thumbnail | `See` |
+| `/feeds/{slug}/image` | Feed picture | `See` |
+
+Files also answer `HEAD`. Range handling supports 206, 416, `ETag`, `Last-Modified`, `If-None-Match` and `If-Range`. Multi-range requests fall back to the whole file.
+
+Axum can't have anything else in a path segment with a parameter, so handlers check for `.xml` and `.ts` themselves.
+
+## Patterns
+- **`with_host(&state, |host| …)`** opens a `Host` on the blocking pool, because rusqlite is synchronous. Use it for all database work in handlers.
+- **`Viewer`** is an extractor for who's asking, by bearer token or `?access=` token. See [[AccessControl]].
+- **`JsonBody`** is for JSON request bodies, as Axum's own extractor rejects them with its own status codes and plain text.
+
+## Tests
+`src/api/tests.rs` runs real requests against a real router. See [[CONTRIBUTING#Testing]]. They only cover what can't be checked from outside: [[srv-conformance/README|`srv-conformance`]] is what says a host does the right thing.

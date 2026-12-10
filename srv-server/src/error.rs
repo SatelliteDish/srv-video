@@ -1,5 +1,11 @@
 //! Turns core errors into HTTP responses with a JSON body: `{ "error": "<message>" }`.
-use actix_web::{HttpResponse, ResponseError, http::StatusCode};
+use axum::{
+    Json,
+    extract::{FromRequest, Request, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::de::DeserializeOwned;
 use srv_core::Error;
 use std::fmt;
 
@@ -18,8 +24,18 @@ impl HttpError {
         Self::new(StatusCode::BAD_REQUEST, message)
     }
 
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, message)
+    }
+
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, message)
+    }
+
+    /// Something went wrong here that the client can't do anything about. What went wrong can
+    /// include file paths, so it stays in the log.
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
 }
 
@@ -44,24 +60,32 @@ impl From<Error> for HttpError {
     }
 }
 
-impl From<actix_web::error::BlockingError> for HttpError {
-    fn from(_: actix_web::error::BlockingError) -> Self {
-        Self::unavailable("Server is overloaded")
-    }
-}
-
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
     }
 }
 
-impl ResponseError for HttpError {
-    fn status_code(&self) -> StatusCode {
-        self.status
+impl IntoResponse for HttpError {
+    fn into_response(self) -> Response {
+        (self.status, Json(serde_json::json!({ "error": self.message }))).into_response()
     }
+}
 
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status).json(serde_json::json!({ "error": self.message }))
+/// A JSON request body. Anything wrong with it is the client's mistake, as a 400 with the usual
+/// error body, except for being too large, which keeps its 413.
+pub struct JsonBody<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for JsonBody<T> {
+    type Rejection = HttpError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, HttpError> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(value)) => Ok(Self(value)),
+            Err(rejection @ JsonRejection::BytesRejection(_)) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+                Err(HttpError::new(StatusCode::PAYLOAD_TOO_LARGE, "that's too large for this host"))
+            }
+            Err(rejection) => Err(HttpError::bad_request(rejection.body_text())),
+        }
     }
 }

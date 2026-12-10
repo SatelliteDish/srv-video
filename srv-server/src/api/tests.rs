@@ -1,10 +1,8 @@
 //! End-to-end tests of the management API against a real app with a temp data dir.
-use actix_web::{
-    App,
-    body::MessageBody,
-    dev::{Service, ServiceResponse},
+use axum::{
+    Router,
     http::{StatusCode, header},
-    test, web,
+    response::Response,
 };
 use rsa::RsaPrivateKey;
 use serde_json::{Value, json};
@@ -22,14 +20,108 @@ use srv_core::{
 };
 use std::path::Path;
 
-use crate::{AppState, routes};
+use crate::Engine;
+
+type App = Router;
+type ServiceResponse = Response;
+
+/// Sends requests straight to a router.
+mod test {
+    use axum::{
+        Router,
+        body::{Body, Bytes},
+        http::{HeaderName, HeaderValue, Method, Request},
+        response::Response,
+    };
+    use http_body_util::BodyExt as _;
+    use serde::{Serialize, de::DeserializeOwned};
+    use tower::ServiceExt as _;
+
+    pub struct TestRequest {
+        method: Method,
+        uri: String,
+        headers: Vec<(HeaderName, HeaderValue)>,
+        body: Vec<u8>,
+    }
+
+    impl TestRequest {
+        fn new(method: Method) -> Self {
+            Self { method, uri: String::new(), headers: Vec::new(), body: Vec::new() }
+        }
+
+        pub fn get() -> Self {
+            Self::new(Method::GET)
+        }
+
+        pub fn post() -> Self {
+            Self::new(Method::POST)
+        }
+
+        pub fn put() -> Self {
+            Self::new(Method::PUT)
+        }
+
+        pub fn delete() -> Self {
+            Self::new(Method::DELETE)
+        }
+
+        pub fn uri(mut self, uri: &str) -> Self {
+            self.uri = uri.to_string();
+            self
+        }
+
+        pub fn set_json(self, body: impl Serialize) -> Self {
+            let body = serde_json::to_vec(&body).unwrap();
+            self.insert_header((axum::http::header::CONTENT_TYPE, "application/json")).set_payload(body)
+        }
+
+        pub fn set_payload(mut self, body: impl AsRef<[u8]>) -> Self {
+            self.body = body.as_ref().to_vec();
+            self
+        }
+
+        pub fn insert_header(mut self, (name, value): (HeaderName, impl AsRef<str>)) -> Self {
+            self.headers.push((name, HeaderValue::from_str(value.as_ref()).unwrap()));
+            self
+        }
+
+        #[allow(clippy::wrong_self_convention)]
+        pub fn to_request(self) -> Request<Body> {
+            let mut request = Request::builder().method(self.method).uri(self.uri);
+            for (name, value) in self.headers {
+                request = request.header(name, value);
+            }
+            request.body(Body::from(self.body)).unwrap()
+        }
+    }
+
+    pub async fn call_service(app: &Router, request: Request<Body>) -> Response {
+        app.clone().oneshot(request).await.unwrap()
+    }
+
+    pub async fn read_body(response: Response) -> Bytes {
+        response.into_body().collect().await.unwrap().to_bytes()
+    }
+
+    pub async fn read_body_json<T: DeserializeOwned>(response: Response) -> T {
+        serde_json::from_slice(&read_body(response).await).unwrap()
+    }
+
+    pub async fn call_and_read_body(app: &Router, request: Request<Body>) -> Bytes {
+        read_body(call_service(app, request).await).await
+    }
+
+    pub async fn call_and_read_body_json<T: DeserializeOwned>(app: &Router, request: Request<Body>) -> T {
+        read_body_json(call_service(app, request).await).await
+    }
+}
 
 struct Fixture {
     _dir: tempfile::TempDir,
     data_dir: std::path::PathBuf,
     admin: Account,
     bob: Account,
-    state: web::Data<AppState>,
+    state: Engine,
 }
 
 fn account() -> Account {
@@ -51,28 +143,23 @@ fn fixture_with(transcode: TranscodeConfig) -> Fixture {
         transcode,
         ..Default::default()
     };
-    let log = slog::Logger::root(slog::Discard, slog::o!());
-    let state = web::Data::new(AppState::new(config, log).unwrap());
+    let state = Engine::new(config).unwrap();
     Fixture { data_dir: dir.path().to_path_buf(), _dir: dir, admin, bob, state }
 }
 
 macro_rules! app {
     ($f:expr) => {
-        test::init_service(App::new().app_data($f.state.clone()).configure(routes)).await
+        $f.state.router()
     };
 }
 
-async fn json_of(res: ServiceResponse<impl MessageBody>) -> Value {
+async fn json_of(res: ServiceResponse) -> Value {
     let body = test::read_body(res).await;
     serde_json::from_slice(&body).unwrap_or(Value::Null)
 }
 
 /// Runs the login flow, signing for `audience`. Returns the token response or the status.
-async fn login_for<S, B>(app: &S, who: &Account, audience: &str) -> Result<TokenResponse, StatusCode>
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn login_for(app: &App, who: &Account, audience: &str) -> Result<TokenResponse, StatusCode> {
     let public_key = account::public_key_to_pem(&who.public_key());
     let req = test::TestRequest::post().uri(spec::auth::CHALLENGE).set_json(json!({ "public_key": public_key })).to_request();
     let challenge: ChallengeResponse = test::call_and_read_body_json(app, req).await;
@@ -89,19 +176,15 @@ where
     }
 }
 
-async fn login<S, B>(app: &S, who: &Account) -> String
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn login(app: &App, who: &Account) -> String {
     login_for(app, who, "videos.example").await.unwrap().token
 }
 
-fn authed(req: test::TestRequest, token: &str) -> actix_http::Request {
+fn authed(req: test::TestRequest, token: &str) -> axum::http::Request<axum::body::Body> {
     req.insert_header((header::AUTHORIZATION, format!("Bearer {token}"))).to_request()
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn health_needs_no_login() {
     let f = fixture();
     let app = app!(f);
@@ -110,7 +193,7 @@ async fn health_needs_no_login() {
     assert!(json_of(res).await["version"].is_string());
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn login_and_admin_checks() {
     let f = fixture();
     let app = app!(f);
@@ -136,7 +219,7 @@ async fn login_and_admin_checks() {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn bad_logins_are_rejected() {
     let f = fixture();
     let app = app!(f);
@@ -164,11 +247,7 @@ async fn bad_logins_are_rejected() {
     assert_eq!(test::call_service(&app, token_req(&f.admin)).await.status(), StatusCode::UNAUTHORIZED); // used up
 }
 
-async fn create_feed<S, B>(app: &S, token: &str, owner: &Account, slug: &str) -> StatusCode
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn create_feed(app: &App, token: &str, owner: &Account, slug: &str) -> StatusCode {
     let body = json!({
         "slug": slug,
         "owner_key": account::public_key_to_pem(&owner.public_key()),
@@ -177,7 +256,7 @@ where
     test::call_service(app, authed(test::TestRequest::post().uri(spec::feeds::FEEDS).set_json(body), token)).await.status()
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn feed_ownership() {
     let f = fixture();
     let app = app!(f);
@@ -205,7 +284,7 @@ async fn feed_ownership() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn feed_images() {
     let f = fixture();
     let app = app!(f);
@@ -234,7 +313,7 @@ async fn feed_images() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn setting_a_thumbnail_after_uploading() {
     let f = fixture();
     let app = app!(f);
@@ -271,11 +350,7 @@ async fn setting_a_thumbnail_after_uploading() {
 }
 
 /// Uploads `video` in parts, returning the first response that fails, or else the finished video.
-async fn upload_file<S, B>(app: &S, token: &str, slug: &str, meta: &[u8], video: &[u8]) -> ServiceResponse<B>
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn upload_file(app: &App, token: &str, slug: &str, meta: &[u8], video: &[u8]) -> ServiceResponse {
     let body = json!({ "meta": serde_json::from_slice::<Value>(meta).unwrap(), "size": video.len() });
     let create = spec::path(spec::uploads::FEED_UPLOADS, "{slug}", slug);
     let res = test::call_service(app, authed(test::TestRequest::post().uri(&create).set_json(body), token)).await;
@@ -313,7 +388,7 @@ fn files_under(dir: &Path, sub: &str) -> usize {
     count(&dir.join(sub))
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn upload_list_edit_delete() {
     let f = fixture();
     let app = app!(f);
@@ -372,11 +447,7 @@ async fn upload_list_edit_delete() {
 }
 
 /// Creates feed "cats" owned by the admin with one video in it. Returns the video id.
-async fn video_fixture<S, B>(app: &S, f: &Fixture) -> String
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn video_fixture(app: &App, f: &Fixture) -> String {
     let admin = login(app, &f.admin).await;
     assert_eq!(create_feed(app, &admin, &f.admin, "cats").await, StatusCode::OK);
     let meta = br#"{"title":"Kitten","thumbnail":null,"description":null,"tags":[],"references":{},"related":[]}"#;
@@ -391,7 +462,7 @@ fn named(name: &str) -> Account {
     account
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn comments_are_signed_and_follow_renames() {
     use srv_core::api::social::NewComment;
     let f = fixture();
@@ -437,7 +508,7 @@ async fn comments_are_signed_and_follow_renames() {
     assert_eq!(test::call_service(&app, delete(&owner, &comments[1].id)).await.status(), StatusCode::NO_CONTENT);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn ratings_are_one_per_account() {
     use srv_core::api::social::{RateRequest, Rated, Vote};
     let f = fixture();
@@ -475,7 +546,7 @@ async fn ratings_are_one_per_account() {
     assert_eq!(res, json!({ "likes": 0, "dislikes": 0, "mine": null }));
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn views_and_feed_links() {
     let f = fixture();
     let app = app!(f);
@@ -498,7 +569,7 @@ async fn views_and_feed_links() {
     }
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn comments_can_be_rated() {
     use srv_core::api::social::{Comment, NewComment, RateRequest, Rated, Vote};
     let f = fixture();
@@ -538,7 +609,7 @@ async fn comments_can_be_rated() {
     assert_eq!(theirs[0]["rating"]["mine"], Value::Null);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn replies() {
     use srv_core::api::social::{Comment, NewComment};
     let f = fixture();
@@ -560,7 +631,7 @@ async fn replies() {
     assert_eq!(bodies, ["top", "reply"]);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn health_reports_the_build() {
     let f = fixture();
     let app = app!(f);
@@ -569,27 +640,19 @@ async fn health_reports_the_build() {
 }
 
 /// Sets the feed's access mode as `token`'s account. Returns the status.
-async fn set_access<S, B>(app: &S, token: &str, slug: &str, mode: &str) -> StatusCode
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn set_access(app: &App, token: &str, slug: &str, mode: &str) -> StatusCode {
     let uri = spec::path(spec::access::ACCESS, "{slug}", slug);
     test::call_service(app, authed(test::TestRequest::put().uri(&uri).set_json(json!({ "access": mode })), token)).await.status()
 }
 
 /// Replaces a list as `token`'s account. Returns the status.
-async fn set_list<S, B>(app: &S, token: &str, slug: &str, kind: &str, who: &[&Account]) -> StatusCode
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn set_list(app: &App, token: &str, slug: &str, kind: &str, who: &[&Account]) -> StatusCode {
     let uri = spec::path(spec::access::ACCESS_LIST, "{slug}", slug).replace("{kind}", kind);
     let entries: Vec<_> = who.iter().map(|a| json!({ "fingerprint": a.fingerprint(), "note": "test" })).collect();
     test::call_service(app, authed(test::TestRequest::put().uri(&uri).set_json(entries), token)).await.status()
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn blocked_accounts_cant_interact_and_are_hidden() {
     use srv_core::api::social::{NewComment, RateRequest, Rated, Vote};
     let f = fixture();
@@ -627,7 +690,7 @@ async fn blocked_accounts_cant_interact_and_are_hidden() {
     assert_eq!(list.as_array().unwrap().len(), 1, "unblocking brings it back");
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn private_feeds_are_for_members() {
     let f = fixture();
     let app = app!(f);
@@ -672,7 +735,7 @@ async fn private_feeds_are_for_members() {
     assert_eq!(test::call_service(&app, get(&stream).to_request()).await.status(), StatusCode::FORBIDDEN);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn teasers_show_the_feed_but_not_the_videos() {
     let f = fixture();
     let app = app!(f);
@@ -732,11 +795,7 @@ const WEBM: &[&str] = &["-c:v", "libvpx-vp9", "-cpu-used", "8", "-deadline", "re
 const H264: &[&str] = &["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"];
 
 /// Uploads `video` to a new feed called "cats", and returns the response.
-async fn upload_clip<S, B>(app: &S, f: &Fixture, video: &[u8]) -> ServiceResponse<B>
-where
-    S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
-    B: MessageBody,
-{
+async fn upload_clip(app: &App, f: &Fixture, video: &[u8]) -> ServiceResponse {
     let admin = login(app, &f.admin).await;
     assert_eq!(create_feed(app, &admin, &f.admin, "cats").await, StatusCode::OK);
     upload_file(app, &admin, "cats", META, video).await
@@ -757,7 +816,7 @@ fn assert_is_master(bytes: &[u8], dir: &Path) {
     assert!(!contains(bytes, b"secret-location"), "metadata survived");
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn converts_uploads_before_showing_them() {
     let Some(f) = converting_fixture("converts_uploads_before_showing_them") else { return };
     let app = app!(f);
@@ -834,7 +893,7 @@ async fn converts_uploads_before_showing_them() {
     assert_eq!(files_under(&f.data_dir, "videos"), 0);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn compatible_uploads_are_only_rewrapped() {
     let Some(f) = converting_fixture("compatible_uploads_are_only_rewrapped") else { return };
     let app = app!(f);
@@ -850,7 +909,7 @@ async fn compatible_uploads_are_only_rewrapped() {
     assert!(difference < 2_000, "{} became {}", source.len(), master.len());
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn unreadable_uploads_fail_when_converted() {
     let Some(f) = converting_fixture("unreadable_uploads_fail_when_converted") else { return };
     let app = app!(f);
@@ -869,7 +928,7 @@ async fn unreadable_uploads_fail_when_converted() {
     assert_eq!(test::call_service(&app, req).await.status(), StatusCode::NOT_FOUND);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn failed_conversions_are_reported_to_the_owner() {
     let Some(f) = converting_fixture("failed_conversions_are_reported_to_the_owner") else { return };
     let app = app!(f);
@@ -896,7 +955,7 @@ async fn failed_conversions_are_reported_to_the_owner() {
     assert_eq!(files_under(&f.data_dir, "videos"), 0);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn without_ffmpeg_uploads_publish_as_they_are() {
     let f = fixture_with(TranscodeConfig { ffmpeg_bin: Some("/nonexistent/ffmpeg".into()), ..Default::default() });
     let app = app!(f);
@@ -915,13 +974,12 @@ async fn without_ffmpeg_uploads_publish_as_they_are() {
 }
 
 /// Another daemon on the same data, as if the first was restarted with a different config.
-fn restarted_with(f: &Fixture, transcode: TranscodeConfig) -> web::Data<AppState> {
+fn restarted_with(f: &Fixture, transcode: TranscodeConfig) -> Engine {
     let config = HostConfig { transcode, ..f.state.config.clone() };
-    let log = slog::Logger::root(slog::Discard, slog::o!());
-    web::Data::new(AppState::new(config, log).unwrap())
+    Engine::new(config).unwrap()
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn videos_wait_for_ffmpeg_to_come_back() {
     let Some(f) = converting_fixture("videos_wait_for_ffmpeg_to_come_back") else { return };
     let app = app!(f);
@@ -944,7 +1002,7 @@ async fn videos_wait_for_ffmpeg_to_come_back() {
     assert_eq!(test::call_service(&app, req).await.status(), StatusCode::OK);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn turning_transcoding_off_stops_scaling_but_not_playback() {
     let Some(f) = converting_fixture("turning_transcoding_off_stops_scaling_but_not_playback") else { return };
     let app = app!(f);
@@ -955,7 +1013,7 @@ async fn turning_transcoding_off_stops_scaling_but_not_playback() {
     assert_eq!(test::call_service(&app, get(format!("/stream/{id}/hls"))).await.status(), StatusCode::OK);
 
     let off = restarted_with(&f, TranscodeConfig { enabled: false, ..Default::default() });
-    let app = test::init_service(App::new().app_data(off.clone()).configure(routes)).await;
+    let app = off.router();
     for uri in [format!("/stream/{id}/hls"), format!("/stream/{id}/hls?d=1280x720"), format!("/stream/{id}/hls/720/0.ts")] {
         assert_eq!(test::call_service(&app, get(uri.clone())).await.status(), StatusCode::NOT_FOUND, "{uri}");
     }
@@ -964,7 +1022,7 @@ async fn turning_transcoding_off_stops_scaling_but_not_playback() {
     assert_eq!(feed.videos[0].src_set.len(), 1);
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn the_segment_cache_is_trimmed_with_transcoding_off() {
     let f = fixture();
     let segment = transcode::segment_path(&f.data_dir, "vid", 720, 0);
@@ -972,17 +1030,17 @@ async fn the_segment_cache_is_trimmed_with_transcoding_off() {
     std::fs::write(&segment, b"ts").unwrap();
 
     let off = restarted_with(&f, TranscodeConfig { enabled: false, cache_max_bytes: 0, ..Default::default() });
-    actix_web::rt::spawn(crate::worker::run(off));
+    tokio::spawn(crate::worker::run(off));
     for _ in 0..100 {
         if !segment.exists() {
             return;
         }
-        actix_web::rt::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("the segment is still there");
 }
 
-#[actix_web::test]
+#[tokio::test]
 async fn scaled_video_follows_the_feeds_access_rules() {
     let Some(f) = converting_fixture("scaled_video_follows_the_feeds_access_rules") else { return };
     let app = app!(f);

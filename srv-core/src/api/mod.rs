@@ -1,7 +1,7 @@
 //! The host management API: what the GUI (or any client) uses to run a host, local or remote.
 //!
 //! Each file is one domain: its route paths, request/response types, and (with the `client`
-//! feature) the [`ApiClient`] calls for it. `srv-daemon/src/api/` mirrors these files with the
+//! feature) the [`ApiClient`] calls for it. `srv-server/src/api/` mirrors these files with the
 //! handlers, so a route's types, client and server code are always found under the same name.
 //!
 //! Auth: see [`auth`]. Every route except health, login and the public parts of [`social`]

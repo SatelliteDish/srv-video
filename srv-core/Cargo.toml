@@ -5,10 +5,12 @@ edition.workspace = true
 
 [features]
 default = []
+# The local database that hosts and viewers keep their state in.
+sqlite = ["dep:rusqlite"]
 # Everything a host needs: its feed store, video DB, and config.
-host = ["dep:figment", "dep:nanoid"]
+host = ["sqlite", "dep:figment", "dep:nanoid"]
 # Everything a viewer needs: fetching feeds, the follow DB, and the feed cache.
-watch = ["dep:reqwest", "dep:blake3", "dep:futures-util"]
+watch = ["sqlite", "dep:reqwest", "dep:blake3", "dep:futures-util"]
 # Managing a host over its API (local or remote), and starting/stopping a local daemon.
 client = [
   "host",
@@ -29,7 +31,7 @@ rand = "0.8"
 rsa = { version = "0.9", features = ["pem", "serde"] }
 rss.workspace = true
 # fallible_uint: store u64 (sizes, timestamps), erroring only above i64::MAX.
-rusqlite = { version = "0.39.0", features = ["bundled", "fallible_uint"] }
+rusqlite = { version = "0.39.0", features = ["bundled", "fallible_uint"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

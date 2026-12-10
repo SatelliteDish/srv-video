@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-Spread over `srv-core/src/host/transcode.rs` (what to run), `srv-daemon/src/worker.rs` (conversions) and `srv-daemon/src/stream.rs` (segments). ffmpeg is an optional dependency, run as a subprocess.
+Spread over `srv-core/src/host/transcode.rs` (what to run), `srv-server/src/worker.rs` (conversions) and `srv-server/src/stream.rs` (segments). ffmpeg is an optional dependency, run as a subprocess.
 
 ## The master
 Every upload becomes one master: H.264 (`yuv420p`) and AAC in an MP4 with `+faststart`, which `/stream/{id}` serves. This format was chosen because it plays nearly everywhere. `plan_master` picks `Remux` when codecs and container already fit, and `Encode` otherwise. Metadata and chapters are dropped either way, since phone videos can include where they were filmed. Rotation isn't metadata, so it survives.

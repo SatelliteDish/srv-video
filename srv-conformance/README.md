@@ -25,4 +25,4 @@ Pointing it at a live host is safe for its viewers but not invisible: it creates
 
 ## What belongs here
 
-Anything a client could see. Things that can only be seen from inside stay in the tests next to the code, such as which files are left on disk, the state of the worker, and restarting with different settings. See `srv-daemon/src/api/tests.rs`.
+Anything a client could see. Things that can only be seen from inside stay in the tests next to the code, such as which files are left on disk, the state of the worker, and restarting with different settings. See `srv-server/src/api/tests.rs`.

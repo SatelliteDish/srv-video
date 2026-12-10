@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-What the GUI, or any client, uses to run a host, local or remote. Each file here is one domain, holding its route paths, request and response types, and (with the `client` feature) the `ApiClient` calls. `srv-daemon/src/api/` mirrors these files with the handlers.
+What the GUI, or any client, uses to run a host, local or remote. Each file here is one domain, holding its route paths, request and response types, and (with the `client` feature) the `ApiClient` calls. `srv-server/src/api/` mirrors these files with the handlers.
 
 Errors are JSON: `{ "error": "<message>" }`.
 
@@ -60,7 +60,7 @@ Clients take links to video from the feed, and a host can answer them directly o
 | `/api/v1/videos/{id}/rating` | GET; PUT | Viewers; signed |
 | `/api/v1/videos/{id}/views` | GET, POST | Viewers |
 
-The authoritative list is `routes` in `srv-daemon/src/api/mod.rs`. Public file routes are in `srv-core/src/protocol.rs` and described in [[srv-daemon/README]].
+The authoritative list is `routes` in `srv-server/src/api/mod.rs`. Public file routes are in `srv-core/src/protocol.rs` and described in [[srv-server/README]].
 
 ## Uploads
 A video arrives in parts, so an interrupted upload can carry on where it stopped:

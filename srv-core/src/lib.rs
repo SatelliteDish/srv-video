@@ -7,6 +7,7 @@
 //! - [`watch`] (feature `watch`): a viewer's follows and feed fetching
 //! - [`dirs`], [`db`], [`error`]: plumbing shared by both roles
 pub mod account;
+#[cfg(feature = "sqlite")]
 pub mod db;
 pub mod dirs;
 pub mod error;
@@ -22,7 +23,7 @@ pub mod watch;
 
 pub use error::{Error, Result};
 
-/// Identifies the source this was built from (srv-core and srv-daemon). Two programs with the
+/// Identifies the source this was built from (srv-core, srv-server and srv-daemon). Two programs with the
 /// same id were built from the same code.
 pub const BUILD_ID: &str = env!("SRV_BUILD_ID");
 

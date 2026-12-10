@@ -1,9 +1,13 @@
 //! Challenge-response login and bearer tokens. The protocol is documented in
 //! `srv_core::api::auth`.
-use actix_web::{FromRequest, HttpRequest, dev::Payload, http::header::AUTHORIZATION, web};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use rand::RngCore as _;
+use axum::{
+    Json,
+    extract::{FromRequestParts, Query, State},
+    http::{header::AUTHORIZATION, request::Parts},
+};
 use srv_core::{
     Error, Result, account,
     api::{
@@ -17,9 +21,9 @@ use srv_core::{
     host::HostConfig,
     unix_now,
 };
-use std::{collections::HashMap, fs, future::{Ready, ready}, sync::Mutex};
+use std::{collections::HashMap, fs, sync::Mutex};
 
-use crate::{AppState, error::HttpError};
+use crate::{Engine, error::{HttpError, JsonBody}};
 
 const SECRET_FILE: &str = "jwt_secret";
 /// Outstanding challenges are capped, so nobody can fill memory by requesting them.
@@ -118,9 +122,9 @@ pub(crate) fn audiences(config: &HostConfig) -> [String; 4] {
 }
 
 pub async fn challenge(
-    state: web::Data<AppState>,
-    req: web::Json<ChallengeRequest>,
-) -> std::result::Result<web::Json<ChallengeResponse>, HttpError> {
+    State(state): State<Engine>,
+    JsonBody(req): JsonBody<ChallengeRequest>,
+) -> std::result::Result<Json<ChallengeResponse>, HttpError> {
     let fingerprint = account::fingerprint(&account::public_key_from_pem(&req.public_key)?);
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
@@ -133,13 +137,13 @@ pub async fn challenge(
         return Err(HttpError::unavailable("Too many logins in progress, try again shortly"));
     }
     pending.insert(nonce.clone(), (fingerprint, now + NONCE_LIFETIME_SECS));
-    Ok(web::Json(ChallengeResponse { nonce }))
+    Ok(Json(ChallengeResponse { nonce }))
 }
 
 pub async fn token(
-    state: web::Data<AppState>,
-    req: web::Json<TokenRequest>,
-) -> std::result::Result<web::Json<TokenResponse>, HttpError> {
+    State(state): State<Engine>,
+    JsonBody(req): JsonBody<TokenRequest>,
+) -> std::result::Result<Json<TokenResponse>, HttpError> {
     let key = account::public_key_from_pem(&req.public_key)?;
     let fingerprint = account::fingerprint(&key);
     let denied = |why: &str| Err(Error::Unauthorized(why.to_string()).into());
@@ -158,7 +162,7 @@ pub async fn token(
     }
 
     let (token, expires_at) = state.auth.issue(&fingerprint)?;
-    Ok(web::Json(TokenResponse {
+    Ok(Json(TokenResponse {
         token,
         expires_at,
         is_admin: state.config.is_admin(&fingerprint),
@@ -210,44 +214,28 @@ impl Viewer {
     }
 }
 
-impl FromRequest for Viewer {
-    type Error = HttpError;
-    type Future = Ready<std::result::Result<Self, HttpError>>;
+fn bearer_claims(parts: &Parts, state: &Engine) -> Option<Claims> {
+    let header = parts.headers.get(AUTHORIZATION)?.to_str().ok()?;
+    state.auth.verify(header.strip_prefix("Bearer ")?.trim())
+}
 
-    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        let state = req.app_data::<web::Data<AppState>>().expect("AppState is registered");
-        let login = req
-            .headers()
-            .get(AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .and_then(|token| state.auth.verify(token.trim()))
-            .map(|claims| claims.sub);
-        let access_token = web::Query::<HashMap<String, String>>::from_query(req.query_string())
-            .ok()
-            .and_then(|q| q.get("access").cloned());
-        ready(Ok(Viewer { login, access_token }))
+impl FromRequestParts<Engine> for Viewer {
+    type Rejection = HttpError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Engine) -> std::result::Result<Self, HttpError> {
+        let login = bearer_claims(parts, state).map(|claims| claims.sub);
+        let access_token = Query::<HashMap<String, String>>::try_from_uri(&parts.uri).ok().and_then(|query| query.0.get("access").cloned());
+        Ok(Viewer { login, access_token })
     }
 }
 
-impl FromRequest for Authed {
-    type Error = HttpError;
-    type Future = Ready<std::result::Result<Self, HttpError>>;
+impl FromRequestParts<Engine> for Authed {
+    type Rejection = HttpError;
 
-    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        let state = req.app_data::<web::Data<AppState>>().expect("AppState is registered");
-        let claims = req
-            .headers()
-            .get(AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .and_then(|token| state.auth.verify(token.trim()));
-        ready(match claims {
-            Some(claims) => Ok(Authed {
-                is_admin: state.config.is_admin(&claims.sub),
-                fingerprint: claims.sub,
-            }),
+    async fn from_request_parts(parts: &mut Parts, state: &Engine) -> std::result::Result<Self, HttpError> {
+        match bearer_claims(parts, state) {
+            Some(claims) => Ok(Authed { is_admin: state.config.is_admin(&claims.sub), fingerprint: claims.sub }),
             None => Err(Error::Unauthorized("log in first".into()).into()),
-        })
+        }
     }
 }
