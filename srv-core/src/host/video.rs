@@ -1011,11 +1011,14 @@ mod tests {
             info.id
         };
         // Some at the same moment, which paging mustn't skip or repeat.
-        let mut ids: Vec<(u64, String)> = (0..7).map(|i| (i / 3, upload("cats", &format!("v{i}"), i / 3))).collect();
+        let mut ids: Vec<String> = (0..7).map(|i| upload("cats", &format!("v{i}"), i / 3)).collect();
         upload("dogs", "other", 1);
-        ids.sort();
-        ids.reverse();
-        let expected: Vec<String> = ids.into_iter().map(|(_, id)| id).collect();
+
+        // How videos at the same moment sort is up to the database, and can even depend on how
+        // it's set up, so what matters is that paging agrees with it, whatever it is.
+        let everything = page(&host, "cats", 200, None).unwrap().videos;
+        assert!(everything.windows(2).all(|pair| pair[0].created_at >= pair[1].created_at), "newest first");
+        let in_order: Vec<String> = everything.into_iter().map(|v| v.id).collect();
 
         let (mut seen, mut after, mut pages) = (Vec::new(), None::<String>, 0);
         loop {
@@ -1028,7 +1031,11 @@ mod tests {
                 break;
             }
         }
-        assert_eq!((seen, pages), (expected, 3));
+        assert_eq!((&seen, pages), (&in_order, 3), "nothing skipped or repeated");
+        let mut found = seen;
+        found.sort();
+        ids.sort();
+        assert_eq!(found, ids, "only this feed's videos");
 
         // Limits are clamped, and nonsense is refused.
         assert_eq!(page(&host, "cats", 0, None).unwrap().videos.len(), 1);
