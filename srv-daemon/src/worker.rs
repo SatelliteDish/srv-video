@@ -6,6 +6,7 @@ use actix_web::web;
 use slog::{error, info, warn};
 use srv_core::host::{
     transcode::{self, MasterPlan},
+    upload,
     video::{self, ConversionJob},
 };
 use std::{
@@ -108,6 +109,11 @@ async fn evict(state: &web::Data<AppState>) {
         Ok(0) => {}
         Ok(freed) => info!(state.log, "Freed {freed} bytes of cached video segments"),
         Err(e) => warn!(state.log, "Could not trim the video segment cache: {e}"),
+    }
+    match with_host(state, upload::sweep).await {
+        Ok(0) => {}
+        Ok(removed) => info!(state.log, "Removed {removed} abandoned uploads"),
+        Err(e) => warn!(state.log, "Could not clean up abandoned uploads: {e}"),
     }
 }
 

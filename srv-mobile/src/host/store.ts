@@ -3,7 +3,7 @@
 // isn't a place videos can be hosted.
 import { create } from 'zustand';
 
-import { clientFor } from '../api/clients';
+import { clientForHost } from '../api/clients';
 import type { ApiClient } from '../api/client';
 import { useAccounts } from '../accounts/store';
 import { getSetting, setSetting } from '../db/settings';
@@ -33,5 +33,5 @@ export function hostClient(): ApiClient {
   const account = useAccounts.getState().account;
   if (!url) throw new Error('No host connected');
   if (!account) throw new Error('No account');
-  return clientFor(url, account);
+  return clientForHost(url, account);
 }

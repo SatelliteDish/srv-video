@@ -10,6 +10,8 @@ pub async fn health_needs_no_login(ctx: Arc<Ctx>) -> Result<()> {
     let health = ctx.get("/api/v1/health").send().await?.ok()?.json()?;
     anyhow::ensure!(health["version"].is_string(), "no version in {health}");
     anyhow::ensure!(health["build"].is_string(), "no build in {health}");
+    anyhow::ensure!(health["features"]["server_control"].is_boolean(), "no server_control in {health}");
+    check_eq!(health["features"]["transcoding"], json!(ctx.host.transcoding), "whether it says it transcodes");
     Ok(())
 }
 
@@ -41,6 +43,13 @@ pub async fn server_routes_are_for_admins(ctx: Arc<Ctx>) -> Result<()> {
 pub async fn logins_for_another_host_are_refused(ctx: Arc<Ctx>) -> Result<()> {
     let res = ctx.login_for(ctx.admin(), "evil.example").await?.expect(StatusCode::UNAUTHORIZED)?;
     anyhow::ensure!(res.json()?["error"].is_string(), "errors should be {{\"error\": ...}}, got {}", res.text());
+    Ok(())
+}
+
+/// Two hosts can share an origin, so an audience naming another path is another host.
+pub async fn logins_for_another_path_are_refused(ctx: Arc<Ctx>) -> Result<()> {
+    let other = format!("{}/another-host", ctx.audience());
+    ctx.login_for(ctx.admin(), &other).await?.expect(StatusCode::UNAUTHORIZED)?;
     Ok(())
 }
 

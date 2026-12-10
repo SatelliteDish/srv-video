@@ -4,7 +4,7 @@ import { Alert } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 
 import { db } from '../db';
-import { originOf } from '../protocol/url';
+import { baseOf, hostBaseOf } from '../protocol/url';
 import type { Account } from '../crypto/account';
 import { ApiClient, HttpNeedsConfirmation } from './client';
 import { ApiError, type Fetch } from './http';
@@ -18,17 +18,22 @@ export function resetClients(): void { clients.clear(); }
 const trustedHosts = (): Set<string> =>
   new Set(db().getAllSync<{ authority: string }>('SELECT authority FROM trusted_http').map((r) => r.authority));
 
-export function clientFor(url: string, account: Account): ApiClient {
-  const origin = originOf(url);
-  if (!origin) throw new ApiError(0, `That isn't a web address: ${url}`);
-  const key = `${origin}|${account.fingerprint}|${account.username ?? ''}`;
+function clientAt(base: string | null, url: string, account: Account): ApiClient {
+  if (!base) throw new ApiError(0, `That isn't a web address: ${url}`);
+  const key = `${base}|${account.fingerprint}|${account.username ?? ''}`;
   let client = clients.get(key);
   if (!client) {
-    client = new ApiClient(url, account, { fetch: appFetch, devBuild: __DEV__, trustedHttpHosts: trustedHosts() });
+    client = new ApiClient(base, account, { fetch: appFetch, devBuild: __DEV__, trustedHttpHosts: trustedHosts() });
     clients.set(key, client);
   }
   return client;
 }
+
+/** A client for the host serving `url`, a feed or a link from one. */
+export const clientFor = (url: string, account: Account): ApiClient => clientAt(hostBaseOf(url), url, account);
+
+/** A client for the host whose base URL is `url`, such as one you're managing. */
+export const clientForHost = (url: string, account: Account): ApiClient => clientAt(baseOf(url), url, account);
 
 const asking = new Map<string, Promise<boolean>>();
 

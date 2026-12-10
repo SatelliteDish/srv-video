@@ -4,9 +4,9 @@ import type { Account } from '../crypto/account';
 import { authMessage, commentMessage, ratingMessage, signingName, type Rated } from '../protocol/messages';
 import type {
   AccessEntry, AccessLists, Access, ChallengeResponse, Comment, CreateFeed, FeedFields, FeedInfo, Health,
-  ListKind, NewComment, RateRequest, RatingSummary, ServerStatus, TokenResponse, VideoInfo, VideoMetadata, Vote,
+  ListKind, NewComment, PartUrls, RateRequest, RatingSummary, ServerStatus, TokenResponse, UploadSession, UploadedPart, VideoInfo, VideoMetadata, Vote,
 } from '../protocol/types';
-import { authorityOf, isOnHost, originOf, signInPolicy } from '../protocol/url';
+import { audienceOf, baseOf, isOnHost, signInPolicy } from '../protocol/url';
 import { ApiError, checked, parseJson, type Fetch } from './http';
 
 /** Seconds before expiry at which a token is refreshed, so requests never race it. */
@@ -37,15 +37,15 @@ export class ApiClient {
   private readonly fetch: Fetch;
   private readonly now: () => number;
 
-  /** Throws if this account mustn't sign in here. `url` can be any URL on the host. */
+  /** Throws if this account mustn't sign in here. `url` is the host's base URL. */
   constructor(url: string, readonly account: Account, options: ClientOptions) {
     const policy = signInPolicy(url, options.devBuild);
     if (policy.kind === 'refused') throw new ApiError(0, policy.reason);
     if (policy.kind === 'warn' && !options.trustedHttpHosts.has(policy.authority)) {
       throw new HttpNeedsConfirmation(policy.authority);
     }
-    this.baseUrl = originOf(url)!;
-    this.audience = authorityOf(this.baseUrl);
+    this.baseUrl = baseOf(url)!;
+    this.audience = audienceOf(this.baseUrl);
     this.fetch = options.fetch;
     this.now = options.now ?? (() => Date.now());
   }
@@ -130,8 +130,43 @@ export class ApiClient {
     this.json<AccessLists>(`${this.feedPath(slug)}/access/${kind}`, 'PUT', entries);
 
   // ---- Videos ----
-  listVideos = (slug: string) => this.json<VideoInfo[]>(`${this.feedPath(slug)}/videos`);
-  feedVideosUrl = (slug: string) => `${this.feedPath(slug)}/videos`;
+  /** All of a feed's videos, however many pages that takes. */
+  async listVideos(slug: string): Promise<VideoInfo[]> {
+    const videos: VideoInfo[] = [];
+    let after: string | null = null;
+    do {
+      const query: string = after ? `?after=${encodeURIComponent(after)}` : '';
+      const page: { videos: VideoInfo[]; next: string | null } = await this.json(`${this.feedPath(slug)}/videos${query}`);
+      videos.push(...page.videos);
+      after = page.next;
+    } while (after);
+    return videos;
+  }
+  /** Starts an upload. See src/host/parts.ts for sending it. */
+  startUpload = (slug: string, meta: VideoMetadata, size: number) => this.json<UploadSession>(`${this.feedPath(slug)}/uploads`, 'POST', { meta, size });
+  uploadSession = (id: string) => this.json<UploadSession>(this.uploadUrl(id));
+  abortUpload = (id: string) => this.json<void>(this.uploadUrl(id), 'DELETE');
+  partUrls = (id: string, numbers: number[]) => this.json<PartUrls>(`${this.uploadUrl(id)}/parts`, 'POST', { numbers });
+  completeUpload = (id: string, parts: UploadedPart[]) =>
+    this.json<VideoInfo>(`${this.uploadUrl(id)}/complete`, 'POST', { parts: [...parts].sort((a, b) => a.number - b.number) });
+  private uploadUrl = (id: string) => this.url(`/api/v1/uploads/${encodeURIComponent(id)}`);
+  /** Where a part's URL really goes, as one starting with `/` is relative to this host. */
+  partTarget(url: string): string {
+    const target = url.startsWith('/') ? this.url(url) : url;
+    if (!/^https?:\/\//i.test(target)) throw new ApiError(400, `This host gave an odd place to upload to: ${target}`);
+    return target;
+  }
+  /**
+   * Sends one part, returning its etag. No login goes with it: the URL is the permission, and it
+   * can be on another service that shouldn't see this host's tokens.
+   */
+  async putPart(target: string, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
+    const response = await this.fetch(target, { method: 'PUT', body: bytes as unknown as BodyInit, signal });
+    await checked(response);
+    const etag = response.headers.get('etag');
+    if (!etag) throw new ApiError(400, "This host didn't say it received a part.");
+    return etag;
+  }
   /** Replaces all of a video's metadata. */
   updateVideo = (id: string, meta: VideoMetadata) => this.json<VideoInfo>(this.url(`/api/v1/videos/${encodeURIComponent(id)}`), 'PUT', meta);
   /** Sets or replaces a thumbnail. Separate from the upload: see src/host/upload.ts. */

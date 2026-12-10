@@ -15,6 +15,18 @@ pub struct Health {
     /// The server's [`BUILD_ID`](crate::BUILD_ID). Empty from servers that don't report one.
     #[serde(default)]
     pub build: String,
+    #[serde(default)]
+    pub features: Features,
+}
+
+/// What this host can do, for hosts that can't do everything: a serverless one has no process to
+/// stop, for example. Clients should hide what isn't there rather than fail when it's used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Features {
+    /// [`SHUTDOWN`] works, and [`ServerStatus`] describes a running process.
+    pub server_control: bool,
+    /// Uploads are converted, and videos can be offered at other resolutions.
+    pub transcoding: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

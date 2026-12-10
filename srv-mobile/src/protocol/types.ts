@@ -5,7 +5,7 @@ export type VideoStatus = 'pending' | 'processing' | 'ready' | 'failed';
 export type ListKind = 'block' | 'allow';
 
 export interface ErrorBody { error: string }
-export interface Health { version: string; uptime_secs: number; build?: string }
+export interface Health { version: string; uptime_secs: number; build?: string; features?: { server_control: boolean; transcoding: boolean } }
 export interface ServerStatus {
   version: string; uptime_secs: number; pid: number; public_url: string;
   bind: string; port: number; feeds: number; videos: number;
@@ -56,3 +56,13 @@ export interface NewComment {
 export interface RateRequest {
   public_key: string; audience: string; vote: Vote | null; rated_at_ms: number; signature: string;
 }
+
+export interface UploadedPart { number: number; etag: string }
+export interface UploadSession {
+  id: string; feed: string; size: number;
+  /** The size of every part except the last, which is whatever's left. */
+  part_size: number; part_count: number; expires_at: number;
+  /** The parts received so far. */
+  parts: UploadedPart[];
+}
+export interface PartUrls { parts: { number: number; url: string }[]; expires_at: number }

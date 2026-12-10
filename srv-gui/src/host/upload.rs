@@ -321,7 +321,7 @@ impl State {
             .into(),
             None => ui::icon_button(icon::image(), "Choose a thumbnail…", Some(wrap(Message::PickThumbnail))).into(),
         };
-        ui::field("Thumbnail (PNG, JPEG or WebP, up to 5 MiB)", content)
+        ui::field("Thumbnail (PNG, JPEG or WebP, up to 4 MiB)", content)
     }
 
     fn references_view(&self) -> Element<'_, super::Message> {

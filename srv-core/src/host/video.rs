@@ -1,9 +1,9 @@
 //! Videos this host serves, and the upload pipeline that adds them.
 //!
-//! Uploads go through [`StagedUpload`]: bytes are written to a staging file and checked as
-//! they arrive, then [`StagedUpload::commit`] moves everything into place and records it.
-//! An upload that's dropped without committing (cancelled, connection lost, any error)
-//! deletes whatever it wrote, so a video is either fully stored or not there at all.
+//! Files on this machine go through [`StagedUpload`]: bytes are written to a staging file and
+//! checked as they arrive, then [`StagedUpload::commit`] moves everything into place and records
+//! it. An upload that's dropped without committing deletes whatever it wrote, so a video is either
+//! fully stored or not there at all. Uploads over the API come through [`upload`](super::upload).
 //!
 //! A stored video is converted before viewers can see it (see [`VideoStatus`]). The daemon
 //! does this in the background, picking up uploads from any source with [`claim_next_job`].
@@ -51,6 +51,14 @@ const STAGING_DIR: &str = "videos/.staging";
 const THUMBNAIL_DIR: &str = "thumbnails";
 /// Chunk size for reading local files into an upload.
 pub const CHUNK_SIZE: usize = 8 * 1024 * 1024;
+
+/// Part of a feed's list of videos.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoPage {
+    pub videos: Vec<VideoInfo>,
+    /// Where the next page starts, as `after`. `None` on the last.
+    pub next: Option<String>,
+}
 
 /// A published video, as listed to its owner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,7 +136,7 @@ struct Media {
 }
 
 /// Bytes needed to identify a file. Matroska's doctype sits within the first few dozen.
-const SNIFF_LEN: usize = 64;
+pub(super) const SNIFF_LEN: usize = 64;
 
 /// Identifies a video by its magic bytes. Extensions lie; headers don't.
 fn sniff_video(head: &[u8]) -> Option<Media> {
@@ -155,6 +163,51 @@ fn unsupported_video() -> Error {
 }
 
 // ---- Uploading ----
+
+/// Turns a finished file into a video, moving it out of `staging`. `head` is its first bytes, up to
+/// [`SNIFF_LEN`]. Files that aren't videos are refused here, as ffmpeg must never be pointed at
+/// anything else, and left where they are.
+pub(super) fn store_finished_file(
+    host: &Host,
+    id: &str,
+    feed: &str,
+    staging: &Path,
+    head: &[u8],
+    meta: VideoMetadata,
+    size: u64,
+) -> Result<VideoInfo> {
+    let media = sniff_video(head).ok_or_else(unsupported_video)?;
+    fs::File::open(staging)?.sync_all()?;
+    let config = &host.config.transcode;
+    let converting = config.enabled && transcode::available(config);
+
+    let rel = format!("{VIDEO_DIR}/{id}.{}", media.ext);
+    let path = host.data_dir().join(&rel);
+    fs::rename(staging, &path)?;
+    let info = VideoInfo {
+        id: id.to_string(),
+        feed: feed.to_string(),
+        meta,
+        mime: media.mime.to_string(),
+        size,
+        has_thumbnail: false,
+        created_at: unix_now(),
+        views: 0,
+        status: if converting { VideoStatus::Pending } else { VideoStatus::Ready },
+        status_error: None,
+        dimensions: None,
+        duration_ms: None,
+    };
+    let inserted = host.db.execute(
+        "INSERT INTO videos (id, feed, meta, file, mime, size, created_at, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![info.id, info.feed, serde_json::to_string(&info.meta)?, rel, info.mime, info.size, info.created_at, info.status.as_str()],
+    );
+    if let Err(e) = inserted {
+        let _ = fs::rename(&path, staging);
+        return Err(e.into());
+    }
+    Ok(info)
+}
 
 /// An upload in progress. See the module docs.
 pub struct StagedUpload {
@@ -238,13 +291,10 @@ impl StagedUpload {
         file.sync_all()?;
         drop(file); // Windows can't rename open files.
 
-        // Without ffmpeg, the upload is published as it is.
+        // Without ffmpeg, the upload is published as it is. With it, the conversion finds out
+        // whether it's readable, as that can take a while for a large file.
         let config = &host.config.transcode;
-        let probed = if config.enabled && transcode::available(config) {
-            Some(transcode::probe(config, &self.staging)?)
-        } else {
-            None
-        };
+        let converting = config.enabled && transcode::available(config);
 
         let video_rel = format!("{VIDEO_DIR}/{}.{}", self.id, media.ext);
         let video_path = self.data_dir.join(&video_rel);
@@ -270,10 +320,10 @@ impl StagedUpload {
             has_thumbnail: thumbnail_rel.is_some(),
             created_at: unix_now(),
             views: 0,
-            status: if probed.is_some() { VideoStatus::Pending } else { VideoStatus::Ready },
+            status: if converting { VideoStatus::Pending } else { VideoStatus::Ready },
             status_error: None,
-            dimensions: probed.as_ref().map(|p| (p.width, p.height)),
-            duration_ms: probed.as_ref().map(|p| p.duration_ms),
+            dimensions: None,
+            duration_ms: None,
         };
         host.db.execute(
             "INSERT INTO videos (id, feed, meta, file, mime, size, thumbnail, thumbnail_mime, created_at, status, width, height, duration_ms)
@@ -383,8 +433,36 @@ pub fn list(host: &Host, feed: &str) -> Result<Vec<VideoInfo>> {
         .map_err(Into::into)
 }
 
+/// A page of a feed's videos, newest first, and where the next page starts if there is one.
+/// `limit` is clamped to [`api::videos::MAX_PAGE`]. `after` is a position an earlier page gave.
+pub fn page(host: &Host, feed: &str, limit: usize, after: Option<&str>) -> Result<VideoPage> {
+    let limit = limit.clamp(1, api::videos::MAX_PAGE);
+    let after = after
+        .map(|cursor| {
+            let (created_at, id) = cursor.split_once(':').ok_or_else(|| Error::Invalid("that isn't a position in this list".into()))?;
+            let created_at = created_at.parse::<u64>().map_err(|_| Error::Invalid("that isn't a position in this list".into()))?;
+            Ok::<_, Error>((created_at, id.to_string()))
+        })
+        .transpose()?;
+    let sql = format!(
+        "{SELECT} WHERE feed = ?1 AND (?2 IS NULL OR created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4"
+    );
+    let mut statement = host.db.prepare(&sql)?;
+    let (created_at, id) = after.map_or((None, None), |(created_at, id)| (Some(created_at), Some(id)));
+    // One extra, to see if there's a next page without another query.
+    let mut videos = statement
+        .query_map(params![feed, created_at, id, limit + 1], from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let next = (videos.len() > limit).then(|| {
+        videos.truncate(limit);
+        let last = videos.last().expect("limit is at least 1");
+        format!("{}:{}", last.created_at, last.id)
+    });
+    Ok(VideoPage { videos, next })
+}
+
 /// Checks what a creator sets on a video: a title, and related videos as srv links.
-fn validate_metadata(meta: &VideoMetadata) -> Result<()> {
+pub(super) fn validate_metadata(meta: &VideoMetadata) -> Result<()> {
     if meta.title.trim().is_empty() {
         return Err(Error::Invalid("a video needs a title".into()));
     }
@@ -853,6 +931,44 @@ mod tests {
         assert!(up.commit(&host, meta("V"), Some(PNG)).is_err());
 
         assert_eq!(files(&host), Vec::<String>::new());
+    }
+
+    #[test]
+    fn listing_in_pages() {
+        let (host, _dir) = host_with_feeds(&["cats", "dogs"]);
+        let upload = |feed: &str, title: &str, at: u64| {
+            let mut staged = StagedUpload::new(&host, feed).unwrap();
+            staged.write(&mp4(100)).unwrap();
+            let info = staged.commit(&host, meta(title), None).unwrap();
+            host.db.execute("UPDATE videos SET created_at = ?2 WHERE id = ?1", params![info.id, at]).unwrap();
+            info.id
+        };
+        // Some at the same moment, which paging mustn't skip or repeat.
+        let mut ids: Vec<(u64, String)> = (0..7).map(|i| (i / 3, upload("cats", &format!("v{i}"), i / 3))).collect();
+        upload("dogs", "other", 1);
+        ids.sort();
+        ids.reverse();
+        let expected: Vec<String> = ids.into_iter().map(|(_, id)| id).collect();
+
+        let (mut seen, mut after, mut pages) = (Vec::new(), None::<String>, 0);
+        loop {
+            let page = page(&host, "cats", 3, after.as_deref()).unwrap();
+            assert!(page.videos.len() <= 3);
+            seen.extend(page.videos.into_iter().map(|v| v.id));
+            pages += 1;
+            after = page.next;
+            if after.is_none() {
+                break;
+            }
+        }
+        assert_eq!((seen, pages), (expected, 3));
+
+        // Limits are clamped, and nonsense is refused.
+        assert_eq!(page(&host, "cats", 0, None).unwrap().videos.len(), 1);
+        for bad in ["nonsense", "x:y"] {
+            assert!(matches!(page(&host, "cats", 3, Some(bad)), Err(Error::Invalid(_))), "{bad}");
+        }
+        assert!(page(&host, "cats", 10, None).unwrap().next.is_none());
     }
 
     #[test]

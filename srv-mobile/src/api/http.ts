@@ -52,7 +52,7 @@ export function parseJson<T>(body: string): T {
 
 export const TIMEOUT_MS = 15_000;
 export const MAX_FEED_BYTES = 16 * 1024 * 1024;
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 export const MAX_PLAYLIST_BYTES = 64 * 1024;
 
 /**

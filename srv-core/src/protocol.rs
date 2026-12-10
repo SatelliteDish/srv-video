@@ -24,8 +24,9 @@ pub const THUMBNAIL_ROUTE: &str = "/thumbnail/{id}";
 pub const FEED_IMAGE_ROUTE: &str = "/feeds/{slug}/image";
 
 /// Largest image (thumbnail, feed picture) a host accepts and a viewer downloads. Shared so
-/// a host never accepts an image viewers would then refuse to show.
-pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+/// a host never accepts an image viewers would then refuse to show. Small enough to pass through
+/// a serverless function, whose 6 MB limit applies after base64.
+pub const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 pub const FEED_MIME: &str = "application/rss+xml";
 /// Type of an HLS source, which plays at any of the resolutions the host offers.

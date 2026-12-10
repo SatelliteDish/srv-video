@@ -16,6 +16,7 @@ pub mod feed_store;
 pub mod image;
 pub mod social;
 pub mod transcode;
+pub mod upload;
 pub mod video;
 
 pub use config::HostConfig;
@@ -29,7 +30,7 @@ pub struct StoredFile {
 
 /// Order matters (videos reference feeds). Append-only: databases in use have already run
 /// the earlier entries, so changes go in a new one.
-const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1, feed_store::SCHEMA_V3];
+const MIGRATIONS: &[&str] = &[feed_store::SCHEMA_V1, video::SCHEMA_V1, feed_store::SCHEMA_V2, social::SCHEMA_V1, social::SCHEMA_V2, access::SCHEMA_V1, feed_store::SCHEMA_V3, upload::SCHEMA_V1];
 
 /// A host's config plus an open database: what every host operation needs.
 ///

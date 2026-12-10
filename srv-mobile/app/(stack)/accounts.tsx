@@ -28,7 +28,7 @@ function Details({ profile, onNotice }: { profile: Profile; onNotice(message: st
           const file = new FsFile(Paths.cache, `srv-account-${profile.fingerprint.slice(0, 8)}.pem`);
           try {
             file.create({ overwrite: true });
-            file.write(await exportPem(profile.fingerprint));
+            await file.write(await exportPem(profile.fingerprint));
             await Sharing.shareAsync(file.uri, { mimeType: 'application/x-pem-file', dialogTitle: 'Save your account key' });
           } catch (e) {
             onNotice(e instanceof Error ? e.message : String(e), false);

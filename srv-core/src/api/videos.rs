@@ -1,36 +1,41 @@
-//! Videos: listing, uploading, editing and deleting. Owners of the feed and admins only.
-//!
-//! Uploads are one multipart request, with parts in this order:
-//! 1. [`META_PART`]: [`VideoMetadata`] as JSON
-//! 2. [`THUMBNAIL_PART`] (optional): PNG, JPEG or WebP bytes
-//! 3. [`VIDEO_PART`]: the video file, streamed
-//!
-//! The server streams the video straight to disk and publishes it only once all of it has
-//! arrived, so an interrupted upload leaves nothing behind.
-pub use crate::{feed::VideoMetadata, host::video::VideoInfo};
+//! Videos: listing, editing and deleting. Owners of the feed and admins only. Uploading is in
+//! [`uploads`](super::uploads).
+pub use crate::{feed::VideoMetadata, host::video::{VideoInfo, VideoPage}};
 
-/// `GET`: the feed's videos, newest first. `POST` multipart: upload one.
+/// `GET`: a [`VideoPage`] of the feed's videos, newest first. Takes `limit` (at most [`MAX_PAGE`]) and
+/// `after`, which is the last page's `next`.
 pub const FEED_VIDEOS: &str = "/api/v1/feeds/{slug}/videos";
+/// How many videos a page can have. Also what a page has if the request doesn't say.
+pub const MAX_PAGE: usize = 200;
 /// `PUT` [`VideoMetadata`], `DELETE`.
 pub const VIDEO: &str = "/api/v1/videos/{id}";
 /// `PUT` the image file as the body (PNG, JPEG or WebP, up to
-/// [`MAX_IMAGE_BYTES`](crate::protocol::MAX_IMAGE_BYTES)). For clients that can't send a binary
-/// part alongside a streamed video, and for changing a thumbnail later.
+/// [`MAX_IMAGE_BYTES`](crate::protocol::MAX_IMAGE_BYTES)).
 pub const VIDEO_THUMBNAIL: &str = "/api/v1/videos/{id}/thumbnail";
-
-pub const META_PART: &str = "meta";
-pub const THUMBNAIL_PART: &str = "thumbnail";
-pub const VIDEO_PART: &str = "video";
 
 #[cfg(feature = "client")]
 impl super::ApiClient {
+    /// All of a feed's videos, however many pages that takes.
     pub async fn list_videos(&self, feed: &str) -> crate::Result<Vec<VideoInfo>> {
         let url = self.url(&super::path(FEED_VIDEOS, "{slug}", feed));
-        self.authed(|http| http.get(&url)).await
+        let (mut videos, mut after) = (Vec::new(), None::<String>);
+        loop {
+            let target = match &after {
+                Some(after) => reqwest::Url::parse_with_params(&url, [("after", after)]).map_err(|e| crate::Error::Invalid(e.to_string()))?.to_string(),
+                None => url.clone(),
+            };
+            let page: VideoPage = self.authed(|http| http.get(&target)).await?;
+            videos.extend(page.videos);
+            after = page.next;
+            if after.is_none() {
+                return Ok(videos);
+            }
+        }
     }
 
-    /// Uploads `file` to `feed`, calling `progress(bytes_sent, total)` as it goes. Dropping
-    /// the future cancels the upload, and the server discards what it received.
+    /// Uploads `file` to `feed`, calling `progress(bytes_sent, total)` as it goes, and trying again
+    /// if the connection fails partway. Dropping the future cancels the upload, and the host
+    /// discards what it received.
     pub async fn upload(
         &self,
         feed: &str,
@@ -39,43 +44,29 @@ impl super::ApiClient {
         thumbnail: Option<&std::path::Path>,
         progress: impl Fn(u64, u64) + Send + Sync + 'static,
     ) -> crate::Result<VideoInfo> {
-        use futures_util::TryStreamExt as _;
-        use reqwest::multipart::{Form, Part};
-        use std::sync::{
-            Arc,
-            atomic::{AtomicU64, Ordering},
+        // Checked first, as the video can take hours and shouldn't fail afterwards.
+        let image = match thumbnail {
+            Some(path) => {
+                let bytes = tokio::fs::read(path).await?;
+                crate::host::image::validate(&bytes, "thumbnail")?;
+                Some(path)
+            }
+            None => None,
         };
+        let size = tokio::fs::metadata(file).await?.len();
+        let session = self.start_upload(feed, meta, size).await?;
 
-        // The server rejects a bad feed before reading the body, which would show up here as a
-        // reset connection mid-send. Checking first turns that into a clear error.
-        self.get_feed(feed).await?;
+        let mut abandon = AbortOnDrop { client: self.clone(), id: Some(session.id.clone()) };
+        let video = self.resume_upload(&session.id, file, progress).await?;
+        abandon.id = None;
 
-        let source = tokio::fs::File::open(file).await?;
-        let total = source.metadata().await?.len();
-        let sent = Arc::new(AtomicU64::new(0));
-        let stream = tokio_util::io::ReaderStream::new(source).inspect_ok(move |chunk| {
-            let done = sent.fetch_add(chunk.len() as u64, Ordering::Relaxed) + chunk.len() as u64;
-            progress(done, total);
-        });
-        let file_name = file.file_name().map_or("video".into(), |n| n.to_string_lossy().into_owned());
-
-        let mut form = Form::new().part(
-            META_PART,
-            Part::text(serde_json::to_string(meta)?).mime_str("application/json").expect("valid mime"),
-        );
-        if let Some(path) = thumbnail {
-            form = form.part(THUMBNAIL_PART, Part::bytes(tokio::fs::read(path).await?).file_name("thumbnail"));
+        match image {
+            Some(path) => self
+                .set_video_thumbnail(&video.id, path)
+                .await
+                .map_err(|e| crate::Error::Invalid(format!("the video was uploaded, but its thumbnail wasn't: {e}"))),
+            None => Ok(video),
         }
-        form = form.part(
-            VIDEO_PART,
-            Part::stream_with_length(reqwest::Body::wrap_stream(stream), total).file_name(file_name),
-        );
-
-        // A streamed body can't be replayed, so make sure the token is fresh before sending.
-        let token = self.session().await?.token;
-        let url = self.url(&super::path(FEED_VIDEOS, "{slug}", feed));
-        let response = self.http().post(url).bearer_auth(token).multipart(form).send().await?;
-        super::client::parse(response).await
     }
 
     pub async fn update_video(&self, id: &str, meta: &VideoMetadata) -> crate::Result<VideoInfo> {
@@ -96,5 +87,22 @@ impl super::ApiClient {
     pub async fn delete_video(&self, id: &str) -> crate::Result<()> {
         let url = self.url(&super::path(VIDEO, "{id}", id));
         self.authed(|http| http.delete(&url)).await
+    }
+}
+
+/// Tells the host to discard an upload that stopped before finishing.
+#[cfg(feature = "client")]
+struct AbortOnDrop {
+    client: super::ApiClient,
+    id: Option<String>,
+}
+
+#[cfg(feature = "client")]
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let (Some(id), Ok(runtime)) = (self.id.take(), tokio::runtime::Handle::try_current()) {
+            let client = self.client.clone();
+            runtime.spawn(async move { let _ = client.abort_upload(&id).await; });
+        }
     }
 }

@@ -7,34 +7,6 @@ use std::sync::Arc;
 
 use crate::{check_eq, harness::{Ctx, PNG, account, fake_mp4, meta}};
 
-pub async fn uploads_are_for_the_feeds_owner(ctx: Arc<Ctx>) -> Result<()> {
-    let bob = ctx.login(&account("Bob").await?).await?;
-    let admin = ctx.admin_token().await?;
-    let slug = ctx.new_feed(&admin, ctx.admin()).await?;
-    let meta = meta("Clip");
-    let parts: &[(&str, &[u8])] = &[("meta", &meta), ("video", &ctx.host.clip)];
-    ctx.upload_refused(&bob, &slug, parts, StatusCode::FORBIDDEN).await?;
-    ctx.upload_refused(&admin, "no-such-feed", parts, StatusCode::NOT_FOUND).await?;
-    Ok(())
-}
-
-pub async fn malformed_uploads_are_refused(ctx: Arc<Ctx>) -> Result<()> {
-    let admin = ctx.admin_token().await?;
-    let slug = ctx.new_feed(&admin, ctx.admin()).await?;
-    let meta = meta("Clip");
-    let clip: &[u8] = &ctx.host.clip;
-    // Not a video at all.
-    ctx.upload_refused(&admin, &slug, &[("meta", &meta), ("video", &[b'x'; 500])], StatusCode::BAD_REQUEST).await?;
-    // Metadata has to come first.
-    ctx.upload_refused(&admin, &slug, &[("video", clip), ("meta", &meta)], StatusCode::BAD_REQUEST).await?;
-    // Parts missing.
-    ctx.upload_refused(&admin, &slug, &[("meta", &meta)], StatusCode::BAD_REQUEST).await?;
-    ctx.upload_refused(&admin, &slug, &[("video", clip)], StatusCode::BAD_REQUEST).await?;
-    // Nothing partial was left behind.
-    check_eq!(ctx.get(&format!("/api/v1/feeds/{slug}/videos")).token(&admin).send().await?.ok()?.json()?, json!([]), "the videos after failed uploads");
-    Ok(())
-}
-
 pub async fn upload_list_edit_delete(ctx: Arc<Ctx>) -> Result<()> {
     let bob = ctx.login(&account("Bob").await?).await?;
     let admin = ctx.admin_token().await?;
@@ -42,10 +14,10 @@ pub async fn upload_list_edit_delete(ctx: Arc<Ctx>) -> Result<()> {
     let meta = serde_json::to_vec(&json!({
         "title": "Kitten", "thumbnail": null, "description": "so small", "tags": ["cat"], "references": {}, "related": [],
     }))?;
-    let res = ctx.upload_parts(&admin, &slug, &[("meta", &meta), ("thumbnail", PNG), ("video", &ctx.host.clip)]).await?.ok()?;
-    let info = res.json()?;
+    let info = ctx.upload_with_meta(&admin, &slug, &meta, &ctx.host.clip).await?;
     let id = info["id"].as_str().context("no id")?.to_string();
-    check_eq!(info["has_thumbnail"], json!(true), "the thumbnail sent with the upload");
+    let thumbnail = ctx.put(&format!("/api/v1/videos/{id}/thumbnail")).token(&admin).bytes(PNG.to_vec()).send().await?.ok()?.json()?;
+    check_eq!(thumbnail["has_thumbnail"], json!(true), "after setting a thumbnail");
     ctx.until_ready(&admin, &slug, &id).await?;
 
     // In the public feed, with working links.
@@ -101,12 +73,228 @@ pub async fn thumbnails_can_be_set_later(ctx: Arc<Ctx>) -> Result<()> {
     Ok(())
 }
 
+/// Bytes long enough to take three parts, that hosts accept without looking closer.
+fn three_parts(part_size: u64) -> Vec<u8> {
+    let mut video = fake_mp4();
+    video.resize(part_size as usize * 2 + 1000, 9);
+    for (i, byte) in video.iter_mut().enumerate().skip(32) {
+        *byte = (i % 251) as u8; // so a part in the wrong place shows
+    }
+    video
+}
+
+pub async fn interrupted_uploads_carry_on(ctx: Arc<Ctx>) -> Result<()> {
+    let token = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&token, ctx.admin()).await?;
+    // Sized from a first session, as it's the host that decides how to divide a file.
+    let probe = ctx.start_upload(&token, &slug, 1).await?;
+    let part_size = probe["part_size"].as_u64().context("no part size")?;
+    ctx.delete(&format!("/api/v1/uploads/{}", probe["id"].as_str().context("no id")?)).token(&token).send().await?.expect(StatusCode::NO_CONTENT)?;
+
+    let video = three_parts(part_size);
+    let session = ctx.start_upload(&token, &slug, video.len()).await?;
+    let id = session["id"].as_str().context("no id")?;
+    check_eq!(session["part_count"], json!(3), "the number of parts");
+    check_eq!(session["size"], json!(video.len()), "the size");
+    let uri = format!("/api/v1/uploads/{id}");
+
+    // In any order, and then the connection's lost before the rest are sent.
+    let last = ctx.send_part(&token, &session, &video, 3).await?;
+    let first = ctx.send_part(&token, &session, &video, 1).await?;
+    let progress = ctx.get(&uri).token(&token).send().await?.ok()?.json()?;
+    check_eq!(progress["parts"], json!([{ "number": 1, "etag": first }, { "number": 3, "etag": last }]), "what arrived");
+
+    // Nothing shows until it's finished.
+    ensure!(ctx.feed(&slug, None).await?.videos.is_empty(), "an unfinished upload is in its feed");
+    let complete = format!("{uri}/complete");
+    let parts = |list: serde_json::Value| json!({ "parts": list });
+    let partial = parts(json!([{ "number": 1, "etag": first }, { "number": 3, "etag": last }]));
+    ctx.post(&complete).token(&token).json(&partial).send().await?.expect(StatusCode::BAD_REQUEST)?;
+
+    // Carrying on: a part that was sent again replaces what arrived before.
+    let middle = ctx.send_part(&token, &session, &video, 2).await?;
+    let first = ctx.send_part(&token, &session, &video, 1).await?;
+    let wrong = parts(json!([{ "number": 1, "etag": "\"not-this\"" }, { "number": 2, "etag": middle }, { "number": 3, "etag": last }]));
+    ctx.post(&complete).token(&token).json(&wrong).send().await?.expect(StatusCode::BAD_REQUEST)?;
+
+    let all = parts(json!([{ "number": 1, "etag": first }, { "number": 2, "etag": middle }, { "number": 3, "etag": last }]));
+    let info = ctx.post(&complete).token(&token).json(&all).send().await?.ok()?.json()?;
+    check_eq!(info["id"], json!(id), "the video's id");
+    check_eq!(info["size"], json!(video.len()), "the video's size");
+    // Finishing again is fine, as the answer can get lost on the way back.
+    check_eq!(ctx.post(&complete).token(&token).json(&all).send().await?.ok()?.json()?["id"], json!(id), "finishing twice");
+    ctx.listed(&token, &slug, id).await?;
+
+    if !ctx.host.transcoding {
+        let stream = &ctx.feed(&slug, None).await?.videos[0].src_set[0].url;
+        ensure!(ctx.get(stream).send().await?.ok()?.body == video, "the video came back different");
+    }
+    Ok(())
+}
+
+pub async fn uploads_in_parts_are_for_the_feeds_owner(ctx: Arc<Ctx>) -> Result<()> {
+    let bob = ctx.login(&account("Bob").await?).await?;
+    let admin = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&admin, ctx.admin()).await?;
+    let start = |token: String, slug: String| {
+        let body = json!({ "meta": serde_json::from_slice::<serde_json::Value>(&meta("Parts")).unwrap(), "size": 10 });
+        ctx.post(&format!("/api/v1/feeds/{slug}/uploads")).token(&token).json(&body).send()
+    };
+    start(bob.clone(), slug.clone()).await?.expect(StatusCode::FORBIDDEN)?;
+    start(admin.clone(), "no-such-feed".into()).await?.expect(StatusCode::NOT_FOUND)?;
+
+    let session = ctx.start_upload(&admin, &slug, 10).await?;
+    let id = session["id"].as_str().context("no id")?;
+    let uri = format!("/api/v1/uploads/{id}");
+    let numbers = json!({ "numbers": [1] });
+    let finish = json!({ "parts": [] });
+    ctx.get(&uri).send().await?.expect(StatusCode::UNAUTHORIZED)?;
+    ctx.get(&uri).token(&bob).send().await?.expect(StatusCode::FORBIDDEN)?;
+    ctx.post(&format!("{uri}/parts")).token(&bob).json(&numbers).send().await?.expect(StatusCode::FORBIDDEN)?;
+    ctx.post(&format!("{uri}/complete")).token(&bob).json(&finish).send().await?.expect(StatusCode::FORBIDDEN)?;
+    ctx.delete(&uri).token(&bob).send().await?.expect(StatusCode::FORBIDDEN)?;
+
+    // The part URL is what lets someone send a part, and it can be guessed from nothing else.
+    let url = ctx.part_url(&admin, &session, 1).await?;
+    let (path, _) = url.split_once('?').context("no key in the part URL")?;
+    let res = ctx.put(path).bytes(vec![1; 10]).send().await?;
+    ensure!(res.status.is_client_error(), "a part with no key got {}", res.status);
+    let res = ctx.put(&format!("{path}?key=wrong")).bytes(vec![1; 10]).send().await?;
+    ensure!(res.status.is_client_error(), "a part with the wrong key got {}", res.status);
+    check_eq!(ctx.get(&uri).token(&admin).send().await?.ok()?.json()?["parts"], json!([]), "what arrived");
+
+    ctx.delete(&uri).token(&admin).send().await?.expect(StatusCode::NO_CONTENT)?;
+    ctx.get(&uri).token(&admin).send().await?.expect(StatusCode::NOT_FOUND)?;
+    Ok(())
+}
+
+pub async fn bad_uploads_in_parts_are_refused(ctx: Arc<Ctx>) -> Result<()> {
+    let admin = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&admin, ctx.admin()).await?;
+    let good = serde_json::from_slice::<serde_json::Value>(&meta("Parts"))?;
+    let uri = format!("/api/v1/feeds/{slug}/uploads");
+
+    // Empty, far too big, or with no title.
+    ctx.post(&uri).token(&admin).json(&json!({ "meta": good, "size": 0 })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    ctx.post(&uri).token(&admin).json(&json!({ "meta": good, "size": u64::MAX / 2 })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    let mut untitled = good.clone();
+    untitled["title"] = "".into();
+    ctx.post(&uri).token(&admin).json(&json!({ "meta": untitled, "size": 10 })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+
+    let session = ctx.start_upload(&admin, &slug, 500).await?;
+    let id = session["id"].as_str().context("no id")?;
+    let parts = format!("/api/v1/uploads/{id}/parts");
+    // Parts it doesn't have.
+    for number in [0, 2] {
+        ctx.post(&parts).token(&admin).json(&json!({ "numbers": [number] })).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    }
+    // The wrong size: a part is exactly what the session says, so a file can't change partway.
+    let url = ctx.part_url(&admin, &session, 1).await?;
+    ctx.put(&url).bytes(vec![1; 499]).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    ctx.put(&url).bytes(vec![1; 501]).refused(StatusCode::BAD_REQUEST).await?;
+    check_eq!(ctx.get(&format!("/api/v1/uploads/{id}")).token(&admin).send().await?.ok()?.json()?["parts"], json!([]), "what arrived");
+
+    // Not a video, however it's sent. A host doesn't lose the upload over it, so it can be fixed.
+    let etag = ctx.send_part(&admin, &session, &[b'x'; 500], 1).await?;
+    let finish = json!({ "parts": [{ "number": 1, "etag": etag }] });
+    ctx.post(&format!("/api/v1/uploads/{id}/complete")).token(&admin).json(&finish).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    check_eq!(ctx.get(&format!("/api/v1/feeds/{slug}/videos")).token(&admin).send().await?.ok()?.json()?["videos"], json!([]), "the videos");
+    ctx.delete(&format!("/api/v1/uploads/{id}")).token(&admin).send().await?.expect(StatusCode::NO_CONTENT)?;
+    Ok(())
+}
+
+/// srv's own client, as the desktop app and tools use it.
+pub async fn the_client_uploads_and_resumes(ctx: Arc<Ctx>) -> Result<()> {
+    use srv_core::api::ApiClient;
+    use std::sync::{Arc as StdArc, Mutex};
+    let token = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&token, ctx.admin()).await?;
+    let client = ApiClient::new(ctx.host.base.as_str(), ctx.admin().clone())?;
+    let probe = ctx.start_upload(&token, &slug, 1).await?;
+    let part_size = probe["part_size"].as_u64().context("no part size")?;
+    client.abort_upload(probe["id"].as_str().context("no id")?).await?;
+
+    let video = three_parts(part_size);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("video.mp4");
+    std::fs::write(&path, &video)?;
+    let thumbnail = dir.path().join("thumbnail.png");
+    std::fs::write(&thumbnail, PNG)?;
+    let meta: srv_core::feed::VideoMetadata = serde_json::from_slice(&meta("Clip"))?;
+
+    let seen = StdArc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let info = client.upload(&slug, &path, &meta, Some(&thumbnail), move |done, total| log.lock().unwrap().push((done, total))).await?;
+    check_eq!(info.size, video.len() as u64, "the size uploaded");
+    check_eq!(info.has_thumbnail, true, "the thumbnail sent with it");
+    let seen = seen.lock().unwrap().clone();
+    check_eq!(seen.last(), Some(&(video.len() as u64, video.len() as u64)), "the last progress reported");
+    ensure!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "progress went backwards");
+    ensure!(seen.len() > 10, "only {} progress reports", seen.len());
+
+    // Carrying on: only what's missing goes, and the wrong file is refused.
+    let session = client.start_upload(&slug, &meta, video.len() as u64).await?;
+    let raw = serde_json::to_value(&session)?;
+    ctx.send_part(&token, &raw, &video, 2).await?;
+    let short = dir.path().join("short.mp4");
+    std::fs::write(&short, &video[..100])?;
+    ensure!(client.resume_upload(&session.id, &short, |_, _| {}).await.is_err(), "resumed with the wrong file");
+
+    let first = StdArc::new(Mutex::new(None));
+    let log = first.clone();
+    let resumed = client.resume_upload(&session.id, &path, move |done, _| { log.lock().unwrap().get_or_insert(done); }).await?;
+    check_eq!(*first.lock().unwrap(), Some(part_size), "where it carried on from");
+    check_eq!(resumed.id, session.id, "the video's id");
+
+    if !ctx.host.transcoding {
+        let feed = ctx.feed(&slug, None).await?;
+        for post in &feed.videos {
+            ensure!(ctx.get(&post.src_set[0].url).send().await?.ok()?.body == video, "a video came back different");
+        }
+    }
+    Ok(())
+}
+
+pub async fn long_lists_come_in_pages(ctx: Arc<Ctx>) -> Result<()> {
+    let token = ctx.admin_token().await?;
+    let slug = ctx.new_feed(&token, ctx.admin()).await?;
+    let uri = format!("/api/v1/feeds/{slug}/videos");
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ids.push(ctx.upload(&token, &slug, &ctx.host.clip).await?);
+    }
+
+    let (mut seen, mut after) = (Vec::new(), None::<String>);
+    loop {
+        let target = match &after {
+            Some(after) => format!("{uri}?limit=2&after={after}"),
+            None => format!("{uri}?limit=2"),
+        };
+        let page = ctx.get(&target).token(&token).send().await?.ok()?.json()?;
+        let videos = page["videos"].as_array().context("no videos")?;
+        ensure!(videos.len() <= 2, "asked for 2, got {}", videos.len());
+        seen.extend(videos.iter().map(|v| v["id"].as_str().unwrap_or_default().to_string()));
+        match page["next"].as_str() {
+            Some(next) => after = Some(next.to_string()),
+            None => break,
+        }
+        ensure!(seen.len() <= ids.len(), "more pages than videos");
+    }
+    let mut expected = ids.clone();
+    seen.sort();
+    expected.sort();
+    check_eq!(seen, expected, "the videos across all pages");
+
+    ctx.get(&format!("{uri}?after=nonsense")).token(&token).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    Ok(())
+}
+
 /// Without transcoding, uploads are published as they are, at one resolution.
 pub async fn without_transcoding_uploads_publish_as_they_are(ctx: Arc<Ctx>) -> Result<()> {
     let admin = ctx.admin_token().await?;
     let slug = ctx.new_feed(&admin, ctx.admin()).await?;
     let video = fake_mp4();
-    let info = ctx.upload_parts(&admin, &slug, &[("meta", &meta("Clip")), ("video", &video)]).await?.ok()?.json()?;
+    let info = ctx.upload_with_meta(&admin, &slug, &meta("Clip"), &video).await?;
     check_eq!(info["status"], json!("ready"), "the status of a new upload");
     check_eq!(info["size"], json!(video.len()), "the size of a new upload");
     let id = info["id"].as_str().context("no id")?;

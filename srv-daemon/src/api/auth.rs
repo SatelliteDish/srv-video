@@ -11,7 +11,7 @@ use srv_core::{
             ChallengeRequest, ChallengeResponse, Claims, NONCE_LIFETIME_SECS, TOKEN_LIFETIME_SECS,
             TokenRequest, TokenResponse, signed_message,
         },
-        authority_of,
+        audience_of,
     },
     dirs,
     host::HostConfig,
@@ -104,12 +104,13 @@ impl AuthState {
     }
 }
 
-/// Audiences this host answers to: its public authority, and loopback on its own port. Logins,
-/// comments and ratings must name one of them.
+/// Audiences this host answers to: its public URL, and loopback on its own port. Logins, comments
+/// and ratings must name one of them. A public URL can have a path if a proxy adds it, so loopback
+/// doesn't need it.
 pub(crate) fn audiences(config: &HostConfig) -> [String; 4] {
     let port = config.server.port;
     [
-        authority_of(&config.public_url),
+        audience_of(&config.public_url),
         format!("127.0.0.1:{port}"),
         format!("localhost:{port}"),
         format!("[::1]:{port}"),

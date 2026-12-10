@@ -33,6 +33,9 @@ pub async fn comments_are_signed_and_follow_renames(ctx: Arc<Ctx>) -> Result<()>
     // Signed for another host.
     let elsewhere = ctx.comment_at(&alice, "evil.example", &id, None, "hello", unix_now());
     ctx.post(&comments).token(&token).json(&elsewhere).send().await?.expect(StatusCode::BAD_REQUEST)?;
+    // Signed for another host on the same origin.
+    let beside = ctx.comment_at(&alice, &format!("{}/another-host", ctx.audience()), &id, None, "hello", unix_now());
+    ctx.post(&comments).token(&token).json(&beside).send().await?.expect(StatusCode::BAD_REQUEST)?;
     // Signed with a clock far off.
     let old = ctx.comment_at(&alice, &ctx.audience(), &id, None, "hello", unix_now() - 3600);
     ctx.post(&comments).token(&token).json(&old).send().await?.expect(StatusCode::BAD_REQUEST)?;

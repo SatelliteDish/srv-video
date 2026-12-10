@@ -34,7 +34,7 @@ function Progress() {
         <Button kind="danger" label="Cancel upload" onPress={cancel} />
         <Button label="Keep browsing" onPress={() => router.navigate('/host/videos')} />
       </Row>
-      <Notice kind="warning" message="Keep the app open until this finishes. If you leave it or lose your connection, the upload can stop, and it would have to start over." />
+      <Notice kind="warning" message="Keep the app open until this finishes. If you lose your connection it keeps trying, and if it has to stop you can carry on from where it got to, as long as you stay in the app." />
     </View>
   );
 }
@@ -105,6 +105,14 @@ function Form() {
       {outcome?.ok ? <Notice kind="ok" message={`Published "${outcome.title}". It stays hidden until the host finishes converting it.`} action={<Button kind="text" label="View" onPress={() => { clearOutcome(); router.navigate('/host/videos'); }} />} /> : null}
       {outcome?.ok && outcome.warning ? <Notice kind="warning" message={outcome.warning} /> : null}
       {outcome && !outcome.ok ? <Notice message={outcome.message} /> : null}
+      {outcome && !outcome.ok && outcome.canCarryOn ? (
+        <Button
+          label="Carry on uploading"
+          onPress={() => void useUpload.getState().carryOn().then((info) => {
+            if (info && selected) void queryClient.invalidateQueries({ queryKey: ['host-videos', selected.slug] });
+          })}
+        />
+      ) : null}
       {problem ? <Notice message={problem} /> : null}
 
       <Card style={{ gap: t.spacing.md }}>
@@ -128,7 +136,7 @@ function Form() {
       <Field label="Description"><Input value={description} onChangeText={setDescription} multiline placeholder="Tell viewers about it" accessibilityLabel="Description" /></Field>
       <Field label="Tags (comma-separated)"><Input value={tags} onChangeText={setTags} placeholder="cats, tutorial" accessibilityLabel="Tags" autoCapitalize="none" /></Field>
 
-      <Field label="Thumbnail (optional)" hint="PNG, JPEG or WebP, up to 5 MiB.">
+      <Field label="Thumbnail (optional)" hint="PNG, JPEG or WebP, up to 4 MiB.">
         {thumbnail ? (
           <Row>
             <ImageIcon size={20} color={t.colors.textMuted} />
@@ -158,7 +166,7 @@ function Form() {
       </Field>
 
       <Button kind="primary" icon={Upload} label="Publish" disabled={!file || title.trim() === '' || !selected} onPress={() => void publish()} />
-      <Subtle>You'll need to keep the app open while it uploads. {file ? 'It can\'t resume if interrupted.' : ''}</Subtle>
+      <Subtle>You'll need to keep the app open while it uploads.</Subtle>
     </ScrollView>
   );
 }

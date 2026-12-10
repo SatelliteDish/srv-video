@@ -6,7 +6,7 @@ use serde_json::json;
 use srv_core::feed::{Feed, VideoSource};
 use std::sync::Arc;
 
-use crate::{check_eq, harness::{Ctx, meta, playlist_links}};
+use crate::{check_eq, harness::{Ctx, playlist_links}};
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
@@ -39,6 +39,27 @@ pub async fn streams_support_seeking(ctx: Arc<Ctx>) -> Result<()> {
 
     let past = ctx.get(&url).header("range", &format!("bytes={len}-")).send().await?.expect(StatusCode::RANGE_NOT_SATISFIABLE)?;
     check_eq!(past.header("content-range"), Some(format!("bytes */{len}").as_str()), "a range past the end");
+    Ok(())
+}
+
+pub async fn files_can_be_checked_without_fetching_them(ctx: Arc<Ctx>) -> Result<()> {
+    let (_, slug, _) = ctx.published_video().await?;
+    let url = sources(&ctx.feed(&slug, None).await?)?[0].url.clone();
+    let whole = ctx.get(&url).send().await?.ok()?;
+    let etag = whole.header("etag").context("no ETag")?.to_string();
+
+    let head = ctx.head(&url).send().await?.ok()?;
+    ensure!(head.body.is_empty(), "HEAD sent {} bytes", head.body.len());
+    check_eq!(head.header("content-length"), whole.header("content-length"), "the length from HEAD");
+    check_eq!(head.header("content-type"), whole.header("content-type"), "the type from HEAD");
+    check_eq!(head.header("etag"), Some(etag.as_str()), "the ETag from HEAD");
+
+    // Only what's changed has to be sent again.
+    ctx.get(&url).header("if-none-match", &etag).send().await?.expect(StatusCode::NOT_MODIFIED)?;
+    ctx.get(&url).header("if-none-match", "\"something-else\"").send().await?.ok()?;
+    // A range is only for the copy it came from.
+    ctx.get(&url).header("range", "bytes=0-9").header("if-range", &etag).send().await?.expect(StatusCode::PARTIAL_CONTENT)?;
+    ctx.get(&url).header("range", "bytes=0-9").header("if-range", "\"something-else\"").send().await?.ok()?;
     Ok(())
 }
 
@@ -102,13 +123,28 @@ pub async fn compatible_uploads_are_only_rewrapped(ctx: Arc<Ctx>) -> Result<()> 
     Ok(())
 }
 
-/// A valid header on garbage: only actually reading it shows what it is.
-pub async fn unreadable_uploads_are_refused(ctx: Arc<Ctx>) -> Result<()> {
+/// A valid header on garbage: only actually reading it shows what it is, which a host can do later.
+pub async fn unreadable_uploads_fail_when_converted(ctx: Arc<Ctx>) -> Result<()> {
     let token = ctx.admin_token().await?;
     let slug = ctx.new_feed(&token, ctx.admin()).await?;
-    let garbage = crate::harness::fake_mp4();
-    ctx.upload_refused(&token, &slug, &[("meta", &meta("Bad")), ("video", &garbage)], StatusCode::BAD_REQUEST).await?;
-    check_eq!(ctx.get(&format!("/api/v1/feeds/{slug}/videos")).token(&token).send().await?.ok()?.json()?, json!([]), "the videos after a refused upload");
+    let id = ctx.upload(&token, &slug, &crate::harness::fake_mp4()).await?;
+
+    let start = std::time::Instant::now();
+    let video = loop {
+        let video = ctx.listed(&token, &slug, &id).await?;
+        if video["status"] != json!("pending") && video["status"] != json!("processing") {
+            break video;
+        }
+        ensure!(start.elapsed().as_secs() < 120, "still {} after 2 minutes", video["status"]);
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
+    check_eq!(video["status"], json!("failed"), "the status of something unreadable");
+    ensure!(video["status_error"].is_string(), "no reason given: {video}");
+    ensure!(ctx.feed(&slug, None).await?.videos.is_empty(), "something unreadable is in its feed");
+    ctx.get(&format!("/stream/{id}")).send().await?.expect(StatusCode::NOT_FOUND)?;
+
+    // The owner can clear it up.
+    ctx.delete(&format!("/api/v1/videos/{id}")).token(&token).send().await?.expect(StatusCode::NO_CONTENT)?;
     Ok(())
 }
 

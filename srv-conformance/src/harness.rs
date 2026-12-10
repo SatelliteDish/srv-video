@@ -12,7 +12,6 @@ use rsa::RsaPrivateKey;
 use serde_json::{Value, json};
 use srv_core::{
     account::{self, Account},
-    api::authority_of,
     feed::Feed,
     unix_now, unix_now_ms,
 };
@@ -139,8 +138,11 @@ impl Ctx {
         Self { host, feeds: Mutex::default() }
     }
 
+    /// What logins and signatures name: the host's `host[:port]`, plus any path it's under.
     pub fn audience(&self) -> String {
-        authority_of(self.host.base.as_str())
+        let base = &self.host.base;
+        let port = base.port().map_or(String::new(), |port| format!(":{port}"));
+        format!("{}{port}{}", base.host_str().unwrap_or_default(), base.path().trim_end_matches('/')).to_lowercase()
     }
 
     pub fn admin(&self) -> &Account {
@@ -176,6 +178,10 @@ impl Ctx {
 
     pub fn delete(&self, target: &str) -> Req {
         self.request(Method::DELETE, target)
+    }
+
+    pub fn head(&self, target: &str) -> Req {
+        self.request(Method::HEAD, target)
     }
 
     // ---- Logging in ----
@@ -249,43 +255,56 @@ impl Ctx {
 
     // ---- Videos ----
 
-    /// Uploads with the given multipart `(name, bytes)` parts, in order.
-    pub async fn upload_parts(&self, token: &str, slug: &str, parts: &[(&str, &[u8])]) -> Result<Res> {
-        self.upload_request(token, slug, parts).send().await
-    }
-
-    /// An upload that should be refused with `status`.
-    pub async fn upload_refused(&self, token: &str, slug: &str, parts: &[(&str, &[u8])], status: StatusCode) -> Result<()> {
-        self.upload_request(token, slug, parts).refused(status).await
-    }
-
-    fn upload_request(&self, token: &str, slug: &str, parts: &[(&str, &[u8])]) -> Req {
-        const BOUNDARY: &str = "srvconformanceboundary";
-        let mut body = Vec::new();
-        for (name, bytes) in parts {
-            body.extend_from_slice(
-                format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes(),
-            );
-            body.extend_from_slice(bytes);
-            body.extend_from_slice(b"\r\n");
-        }
-        body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
-        self.post(&format!("/api/v1/feeds/{slug}/videos"))
-            .token(token)
-            .header("content-type", &format!("multipart/form-data; boundary={BOUNDARY}"))
-            .bytes(body)
-    }
-
-    /// Uploads `video`, returning its id without waiting for it to be converted.
+    /// Uploads `video` in parts, returning its id without waiting for it to be converted.
     pub async fn upload(&self, token: &str, slug: &str, video: &[u8]) -> Result<String> {
-        let info = self.upload_parts(token, slug, &[("meta", meta("Clip").as_slice()), ("video", video)]).await?.ok()?.json()?;
+        let info = self.upload_with_meta(token, slug, &meta("Clip"), video).await?;
         Ok(info["id"].as_str().context("the upload gave no id")?.to_string())
+    }
+
+    /// Uploads `video` in parts, returning the finished upload's response.
+    pub async fn upload_with_meta(&self, token: &str, slug: &str, meta: &[u8], video: &[u8]) -> Result<Value> {
+        let session = self.start_upload_with(token, slug, meta, video.len()).await?;
+        let (id, count) = (session["id"].as_str().context("no upload id")?, session["part_count"].as_u64().context("no part count")?);
+        let mut parts = Vec::new();
+        for number in 1..=count {
+            parts.push(json!({ "number": number, "etag": self.send_part(token, &session, video, number).await? }));
+        }
+        self.post(&format!("/api/v1/uploads/{id}/complete")).token(token).json(&json!({ "parts": parts })).send().await?.ok()?.json()
+    }
+
+    /// Starts an upload in parts of `size` bytes.
+    pub async fn start_upload(&self, token: &str, slug: &str, size: usize) -> Result<Value> {
+        self.start_upload_with(token, slug, &meta("Parts"), size).await
+    }
+
+    async fn start_upload_with(&self, token: &str, slug: &str, meta: &[u8], size: usize) -> Result<Value> {
+        let body = json!({ "meta": serde_json::from_slice::<Value>(meta)?, "size": size });
+        self.post(&format!("/api/v1/feeds/{slug}/uploads")).token(token).json(&body).send().await?.ok()?.json()
+    }
+
+    /// Sends one part of `video`, as an upload's session divides it, returning its etag. Finds
+    /// where to send it first, and sends no login, as it could be going to another service.
+    pub async fn send_part(&self, token: &str, session: &Value, video: &[u8], number: u64) -> Result<String> {
+        let url = self.part_url(token, session, number).await?;
+        let part_size = session["part_size"].as_u64().context("no part size")? as usize;
+        let start = (number as usize - 1) * part_size;
+        let bytes = video[start..(start + part_size).min(video.len())].to_vec();
+        let res = self.put(&url).bytes(bytes).send().await?.ok()?;
+        Ok(res.header("etag").context("a part's response has no ETag")?.to_string())
+    }
+
+    pub async fn part_url(&self, token: &str, session: &Value, number: u64) -> Result<String> {
+        let id = session["id"].as_str().context("no upload id")?;
+        let urls = self.post(&format!("/api/v1/uploads/{id}/parts")).token(token).json(&json!({ "numbers": [number] })).send().await?.ok()?.json()?;
+        check_eq!(urls["parts"][0]["number"], json!(number), "the number of the part asked for");
+        Ok(urls["parts"][0]["url"].as_str().context("no part URL")?.to_string())
     }
 
     /// The video's entry in its feed's management list.
     pub async fn listed(&self, token: &str, slug: &str, id: &str) -> Result<Value> {
         let list = self.get(&format!("/api/v1/feeds/{slug}/videos")).token(token).send().await?.ok()?.json()?;
-        list.as_array()
+        list["videos"]
+            .as_array()
             .and_then(|videos| videos.iter().find(|v| v["id"] == id))
             .cloned()
             .with_context(|| format!("video {id} isn't listed"))

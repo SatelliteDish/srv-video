@@ -80,12 +80,13 @@ async fn feed(state: web::Data<AppState>, viewer: api::Viewer, slug: web::Path<S
 
 /// Every route: the public ones viewers use, plus the management API.
 pub fn routes(cfg: &mut web::ServiceConfig) {
+    // Files answer HEAD too, so players can ask a video's size and type without fetching it.
     cfg.route(FEED_ROUTE, web::get().to(feed))
-        .route(STREAM_ROUTE, web::get().to(stream::stream))
+        .service(web::resource(STREAM_ROUTE).route(web::get().to(stream::stream)).route(web::head().to(stream::stream)))
         .route(HLS_ROUTE, web::get().to(stream::hls_playlist))
-        .route(HLS_SEGMENT_ROUTE, web::get().to(stream::hls_segment))
-        .route(THUMBNAIL_ROUTE, web::get().to(stream::thumbnail))
-        .route(FEED_IMAGE_ROUTE, web::get().to(stream::feed_image))
+        .service(web::resource(HLS_SEGMENT_ROUTE).route(web::get().to(stream::hls_segment)).route(web::head().to(stream::hls_segment)))
+        .service(web::resource(THUMBNAIL_ROUTE).route(web::get().to(stream::thumbnail)).route(web::head().to(stream::thumbnail)))
+        .service(web::resource(FEED_IMAGE_ROUTE).route(web::get().to(stream::feed_image)).route(web::head().to(stream::feed_image)))
         .configure(api::routes);
 }
 

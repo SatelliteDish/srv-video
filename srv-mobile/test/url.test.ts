@@ -1,4 +1,4 @@
-import { authorityOf, isOnHost, isPrivateHost, isWebUrl, originOf, signInPolicy, withScheme } from '../src/protocol/url';
+import { audienceOf, authorityOf, baseOf, hostBaseOf, isOnHost, isPrivateHost, isWebUrl, originOf, signInPolicy, withScheme } from '../src/protocol/url';
 import { feedUrlOf, formatVideoRef, parseVideoRef } from '../src/protocol/links';
 
 describe('authorityOf matches srv-core', () => {
@@ -30,6 +30,42 @@ test('isWebUrl matches srv-core', () => {
 test('withScheme adds https only when none is given', () => {
   expect(withScheme(' host/feeds/a.xml ')).toBe('https://host/feeds/a.xml');
   expect(withScheme('http://host')).toBe('http://host');
+});
+
+describe('audienceOf matches srv-core', () => {
+  test.each([
+    ['https://Videos.Example', 'videos.example'],
+    ['https://videos.example/', 'videos.example'],
+    ['http://127.0.0.1:8080/Video/?q#f', '127.0.0.1:8080/video'],
+    ['https://a.example/x/y/', 'a.example/x/y'],
+  ])('%s', (url, expected) => expect(audienceOf(url)).toBe(expected));
+});
+
+describe('hostBaseOf finds the host from any URL on it, like for_url', () => {
+  test.each([
+    ['https://a.example/feeds/x.xml', 'https://a.example'],
+    ['https://a.example/video/feeds/x.xml?access=1#v', 'https://a.example/video'],
+    ['https://a.example/a/b/api/v1/videos/x/comments', 'https://a.example/a/b'],
+    ['https://a.example/video/api/v1/feeds/x', 'https://a.example/video'],
+    ['https://a.example:8443/somewhere/else.xml', 'https://a.example:8443'],
+    ['https://a.example/x/../feeds/y.xml', 'https://a.example'],
+  ])('%s', (url, expected) => expect(hostBaseOf(url)).toBe(expected));
+});
+
+test('baseOf keeps the path a host is under', () => {
+  expect(baseOf('https://A.example/video/')).toBe('https://a.example/video');
+  expect(baseOf('https://a.example')).toBe('https://a.example');
+  expect(baseOf('https://a.example:443/x?y')).toBe('https://a.example/x');
+});
+
+test('isOnHost respects the path a host is under', () => {
+  const base = 'https://a.example/video';
+  for (const ok of [base, `${base}/feeds/x.xml`, `${base}/x?y=1`]) expect(isOnHost(ok, base)).toBe(true);
+  for (const bad of ['https://a.example', 'https://a.example/other/x', 'https://a.example/videos/x',
+    `${base}/../other/x`, `${base}/%2e%2e/other/x`, `${base}/..\\other`, 'https://a.example.evil.test/video/x',
+    'https://a.example:8443/video/x', 'http://a.example/video/x', 'https://a.example/video@evil.test/x']) {
+    expect(isOnHost(bad, base)).toBe(false);
+  }
 });
 
 test('isOnHost stops lookalike hosts from getting tokens', () => {

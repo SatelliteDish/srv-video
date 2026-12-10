@@ -27,7 +27,7 @@ Defined in `srv-core/src/protocol.rs`:
 | `/thumbnail/{id}` | Video thumbnail | `See` |
 | `/feeds/{slug}/image` | Feed picture | `See` |
 
-Range handling supports 206, 416, `Last-Modified` and date-only `If-Range`. Multi-range requests fall back to the whole file.
+Files also answer `HEAD`. Range handling supports 206, 416, `ETag`, `Last-Modified`, `If-None-Match` and `If-Range`. Multi-range requests fall back to the whole file.
 
 ## Patterns
 - **`with_host(&state, |host| …)`** opens a `Host` on actix's blocking pool, because rusqlite is synchronous. Use it for all database work in handlers. Keep the closure free of awaits.
