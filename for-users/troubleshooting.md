@@ -28,6 +28,8 @@
 
 **"Permission denied" using port 443.** See [[https|HTTPS]] for how to allow it, which is needed again after each update.
 
+**"This login was meant for a different host".** Sign in using the host's `public_url`, not another address that reaches it, such as `127.0.0.1` when `public_url` is your domain.
+
 **Links point to the wrong address.** They're built from `public_url`. Fix it and restart, and links update straight away.
 
 **The server stopped unexpectedly.** Read `srv-host server log`, or the log on the app's **Server** page.
