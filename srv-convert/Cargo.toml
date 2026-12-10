@@ -1,0 +1,22 @@
+[package]
+name = "srv-convert"
+description = "Converts one srv video and exits, for running somewhere with no access to the host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+srv-core = { workspace = true, features = ["s3"] }
+srv-server = { workspace = true, default-features = false, features = ["s3"] }
+
+anyhow.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true
+tracing = "0.1"
+tracing-subscriber = "0.3"

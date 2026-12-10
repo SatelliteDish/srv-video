@@ -4,10 +4,12 @@ members = [
   "srv-actix",
   "srv-cli",
   "srv-conformance",
+  "srv-convert",
   "srv-daemon",
   "srv-core",
   "srv-gui",
   "srv-host",
+  "srv-lambda",
   "srv-server",
   "srv-watch",
 ]

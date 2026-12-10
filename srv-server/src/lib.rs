@@ -46,7 +46,7 @@ pub type OnVideoWaiting = Arc<dyn Fn(String) -> futures::future::BoxFuture<'stat
 /// How to set up an [`Engine`], beyond its [`HostConfig`].
 #[derive(Default)]
 pub struct EngineOptions {
-    /// See [`EngineOptions::standalone`].
+    /// See [`Engine::standalone`].
     pub shutdown: Option<CancellationToken>,
     /// Instead of [`Engine::spawn_worker`], for when conversions run somewhere else. Set
     /// `transcode.elsewhere` too.

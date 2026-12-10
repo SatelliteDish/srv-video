@@ -648,6 +648,12 @@ pub fn claim_for_elsewhere(host: &Host, id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// Lets go of a video without having converted it, so it can be tried again soon.
+pub fn release_claim(host: &Host, id: &str) -> Result<()> {
+    host.db.execute("UPDATE videos SET lease_until = 0 WHERE id = ?1 AND status = 'processing'", [id])?;
+    Ok(())
+}
+
 /// Videos that nothing's converting, as when starting one failed, for trying again.
 pub fn claimable_ids(host: &Host) -> Result<Vec<String>> {
     let mut query = host.db.prepare(&format!("SELECT id FROM videos WHERE {CLAIMABLE} ORDER BY created_at, id LIMIT 100"))?;

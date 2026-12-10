@@ -62,6 +62,10 @@ pub async fn thumbnails_can_be_set_later(ctx: Arc<Ctx>) -> Result<()> {
     ctx.put(&uri).token(&admin).bytes(huge).refused(StatusCode::PAYLOAD_TOO_LARGE).await?;
     check_eq!(ctx.listed(&admin, &slug, &id).await?["has_thumbnail"], json!(false), "after an oversized image");
 
+    // The biggest that's allowed has to fit, however a host gets its requests.
+    let biggest = [PNG, &vec![0; MAX_IMAGE_BYTES - PNG.len()]].concat();
+    check_eq!(ctx.put(&uri).token(&admin).bytes(biggest).send().await?.ok()?.json()?["has_thumbnail"], json!(true), "after the biggest image allowed");
+
     // Bigger than a typical request body limit, within the image limit.
     let large = [PNG, &vec![0; 512 * 1024]].concat();
     check_eq!(ctx.put(&uri).token(&admin).bytes(large.clone()).send().await?.ok()?.json()?["has_thumbnail"], json!(true), "after setting one");
