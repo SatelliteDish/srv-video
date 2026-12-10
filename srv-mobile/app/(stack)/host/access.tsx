@@ -69,7 +69,7 @@ function Lists({ feed, lists, onChanged }: { feed: FeedInfo; lists: AccessLists;
     const file = new FsFile(Paths.cache, `${feed.slug}-${kind}.${format}`);
     try {
       file.create({ overwrite: true });
-      file.write(exportEntries(entries, format));
+      await file.write(exportEntries(entries, format));
       await Sharing.shareAsync(file.uri, { dialogTitle: 'Save this list' });
     } catch (e) { setNotice({ message: friendlyError(e), ok: false }); } finally { if (file.exists) file.delete(); }
   };

@@ -1,18 +1,21 @@
-// Uploading a video, in parts: the file is read a part at a time, so a video of any size fits in
-// memory, and an interrupted upload can carry on. A thumbnail follows in its own request, once the
-// video exists.
+// Uploading a video, in parts, so an interrupted upload can carry on. A thumbnail follows in its
+// own request, once the video exists.
+//
+// Each part is copied to a small file and sent from there by Expo's uploader, which streams from
+// disk. Sending the bytes with fetch instead runs out of heap on Android, whose limit can be under
+// 200 MB, as the buffers it copies them into pile up.
 //
 // It runs only while the app is open, and the screen stays awake meanwhile.
-import { File } from 'expo-file-system';
+import { File, Paths, type FileHandle } from 'expo-file-system';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { create } from 'zustand';
 
 import type { ApiClient } from '../api/client';
-import { MAX_IMAGE_BYTES } from '../api/http';
+import { ApiError, errorMessage, MAX_IMAGE_BYTES } from '../api/http';
 import { friendlyError } from '../api/clients';
 import { humanSize } from '../protocol/format';
 import type { VideoInfo, VideoMetadata } from '../protocol/types';
-import { sendMissingParts } from './parts';
+import { sendMissingParts, type SendPart } from './parts';
 
 const KEEP_AWAKE = 'srv-upload';
 
@@ -98,10 +101,7 @@ async function run(args: UploadArgs, resuming: string | null, set: (state: Parti
     id = session.id;
     const info = await sendMissingParts(client, session, {
       signal: controller.signal,
-      read: async (offset, length) => {
-        handle.offset = offset;
-        return handle.readBytes(length);
-      },
+      send: sendFromFile(handle),
       onProgress: (sent, total) => set({ job: { title: meta.title, feedTitle, sent, total } }),
     });
     interrupted = null;
@@ -127,8 +127,41 @@ async function run(args: UploadArgs, resuming: string | null, set: (state: Parti
     return null;
   } finally {
     handle.close();
+    try { partFile().delete(); } catch { /* Never made, or the cache got cleared. */ }
     abort = null;
     set({ job: null });
     void deactivateKeepAwake(KEEP_AWAKE).catch(() => undefined);
   }
 }
+
+const partFile = () => new File(Paths.cache, 'srv-upload-part');
+
+/** Sends a part of the file open in `handle`, going through a copy on disk. See the top. */
+const sendFromFile = (handle: FileHandle): SendPart => async (url, offset, length, onSent, signal) => {
+  handle.offset = offset;
+  const bytes = await handle.readBytes(length);
+  if (bytes.length !== length) throw new ApiError(400, 'The file changed while it was being uploaded.');
+  const file = partFile();
+  file.create({ overwrite: true });
+  await file.write(bytes);
+
+  // No login goes with it: the URL is the permission, and it can be on another service.
+  const task = file.createUploadTask(url, {
+    httpMethod: 'PUT',
+    onProgress: ({ bytesSent }) => onSent(bytesSent),
+  });
+  const cancel = () => task.cancel();
+  signal?.addEventListener('abort', cancel);
+  try {
+    // A failure in here is the connection, however the native code words it, so say so.
+    const result = await task.uploadAsync().catch(() => {
+      throw new TypeError('Network request failed');
+    });
+    if (result.status < 200 || result.status >= 300) throw new ApiError(result.status, errorMessage(result.status, result.body));
+    const header = Object.keys(result.headers).find((name) => name.toLowerCase() === 'etag');
+    if (!header) throw new ApiError(400, "This host didn't say it received a part.");
+    return result.headers[header];
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
+};

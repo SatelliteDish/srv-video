@@ -40,4 +40,4 @@ If the address starts with `http://`:
 ### Uploading
 Choose a video from your gallery or files, fill in the details and press **Publish**. Thumbnails can also be added or changed later, by editing the video.
 
-Keep the app open until it finishes. If you leave it or lose your connection, the upload may stop, and it would start over from the beginning. On iPhones, an upload also needs free space about the size of the video while it's being prepared.
+Keep the app open until it finishes. If you lose your connection it keeps trying, and if it has to stop, **Carry on uploading** picks up from where it got to rather than starting again. Closing the app does lose your place. On iPhones, an upload also needs free space about the size of the video while it's being prepared.

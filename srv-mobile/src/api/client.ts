@@ -150,13 +150,17 @@ export class ApiClient {
   completeUpload = (id: string, parts: UploadedPart[]) =>
     this.json<VideoInfo>(`${this.uploadUrl(id)}/complete`, 'POST', { parts: [...parts].sort((a, b) => a.number - b.number) });
   private uploadUrl = (id: string) => this.url(`/api/v1/uploads/${encodeURIComponent(id)}`);
+  /** Where a part's URL really goes, as one starting with `/` is relative to this host. */
+  partTarget(url: string): string {
+    const target = url.startsWith('/') ? this.url(url) : url;
+    if (!/^https?:\/\//i.test(target)) throw new ApiError(400, `This host gave an odd place to upload to: ${target}`);
+    return target;
+  }
   /**
    * Sends one part, returning its etag. No login goes with it: the URL is the permission, and it
    * can be on another service that shouldn't see this host's tokens.
    */
-  async putPart(url: string, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
-    const target = url.startsWith('/') ? this.url(url) : url;
-    if (!/^https?:\/\//i.test(target)) throw new ApiError(400, `This host gave an odd place to upload to: ${target}`);
+  async putPart(target: string, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
     const response = await this.fetch(target, { method: 'PUT', body: bytes as unknown as BodyInit, signal });
     await checked(response);
     const etag = response.headers.get('etag');

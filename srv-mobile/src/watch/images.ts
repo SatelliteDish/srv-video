@@ -21,7 +21,7 @@ async function download(url: string): Promise<string | null> {
       const { response, bytes } = await fetchLimited(appFetch, url, MAX_IMAGE_BYTES);
       if (!response.ok || bytes.length === 0) return null;
       file.create({ overwrite: true });
-      file.write(bytes);
+      await file.write(bytes);
     }
     return file.uri;
   } catch {

@@ -8,7 +8,7 @@ import { ApiError, errorMessage } from '../src/api/http';
 import { hasAccessTokens } from '../src/protocol/feed';
 import { qualities } from '../src/protocol/qualities';
 import { spkiDer } from '../src/protocol/ownerKey';
-import { sendMissingParts } from '../src/host/parts';
+import { sendFromMemory, sendMissingParts } from '../src/host/parts';
 import { fetchResolutions, type FeedCache, type WatchDeps } from '../src/watch/fetch';
 import { loadFeed, LoadError } from '../src/watch/loadFeed';
 import { newAccount, nodeAccount } from './nodeAccount';
@@ -32,7 +32,7 @@ const meta = (title: string, tags: string[] = []) => ({ title, thumbnail: null, 
 async function upload(client: ApiClient, feed: string, title: string, tags: string[] = []) {
   const clip = fs.readFileSync(CLIP!);
   const session = await client.startUpload(feed, meta(title, tags), clip.length);
-  return sendMissingParts(client, session, { read: async (at, length) => clip.subarray(at, at + length), onProgress: () => undefined });
+  return sendMissingParts(client, session, { send: sendFromMemory(client, async (at, length) => clip.subarray(at, at + length)), onProgress: () => undefined });
 }
 async function untilReady(client: ApiClient, feed: string, id: string) {
   for (let i = 0; i < 120; i++) {
@@ -276,11 +276,11 @@ suite('against a real daemon', () => {
       return globalThis.fetch(url, init);
     } });
     const waits: number[] = [];
-    await expect(sendMissingParts(failing, session, { read, onProgress: () => undefined, wait: async (ms) => { waits.push(ms); } })).rejects.toThrow(/Network request failed/);
+    await expect(sendMissingParts(failing, session, { send: sendFromMemory(failing, read), onProgress: () => undefined, wait: async (ms) => { waits.push(ms); } })).rejects.toThrow(/Network request failed/);
     expect(waits).toEqual([2000, 4000, 8000, 16000]);
 
     const seen: number[] = [];
-    const info = await sendMissingParts(client, await client.uploadSession(session.id), { read, onProgress: (sent) => seen.push(sent) });
+    const info = await sendMissingParts(client, await client.uploadSession(session.id), { send: sendFromMemory(client, read), onProgress: (sent) => seen.push(sent) });
     expect(info.id).toBe(session.id);
     expect(seen.at(-1)).toBe(clip.length);
     await client.deleteVideo(info.id);
