@@ -23,7 +23,7 @@ repository = "https://github.com/SatelliteDish/srv-video"
 rust-version = "1.88"
 
 [workspace.dependencies]
-srv-cli = { path = "apps/cli-common" }
+srv-cli = { path = "apps/cli-common", version = "0.1.0" }
 srv-core = { path = "core", version = "0.1.0" }
 srv-server = { path = "server", version = "0.1.0" }
 

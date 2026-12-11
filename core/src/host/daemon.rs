@@ -164,7 +164,7 @@ mod client {
             }
         }
         Err(Error::NotFound(format!(
-            "couldn't find {name}: install it next to this program, put it on PATH, or set daemon_bin in the host config"
+            "couldn't find {name}, which is the server: install it next to this program, put it on PATH, or set daemon_bin in the host config. If you use cargo: cargo install srv-daemon"
         )))
     }
 

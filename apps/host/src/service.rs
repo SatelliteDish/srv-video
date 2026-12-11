@@ -80,6 +80,9 @@ pub async fn install(config: &HostConfig) -> Result<()> {
     }
     let binary = daemon::find_binary(config)?;
     let binary = binary.canonicalize().unwrap_or(binary);
+    if can_move(&binary) {
+        println!("Careful: the server is at {}, which can change when npm or pnpm updates it, and then the service can't start. Run this again after updating, or install srv another way", binary.display());
+    }
     let log = daemon::log_path(config)?;
     if let Some(folder) = log.parent() {
         fs::create_dir_all(folder)?;
@@ -135,6 +138,11 @@ pub fn uninstall() -> Result<()> {
     }
     println!("The server has stopped, and won't start by itself. Nothing on this host was deleted");
     Ok(())
+}
+
+/// Whether a program belongs to a package manager that keeps versions in folders of their own.
+fn can_move(binary: &Path) -> bool {
+    binary.components().any(|part| part.as_os_str() == "node_modules")
 }
 
 /// A file holds one setting a line, so a line break in a value could add settings.
@@ -199,6 +207,14 @@ fn launchd_plist(binary: &Path, log: &Path, environment: &[(&str, String)]) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_programs_that_npm_moves() {
+        assert!(can_move(Path::new("/usr/lib/node_modules/@srv-video/cli/node_modules/@srv-video/cli-linux-x64/srv-daemon")));
+        for fine in ["/usr/local/bin/srv-daemon", "/home/me/.cargo/bin/srv-daemon", "/opt/my_node_modules/srv-daemon"] {
+            assert!(!can_move(Path::new(fine)), "{fine}");
+        }
+    }
 
     #[test]
     fn systemd_units_say_what_they_mean() {

@@ -23,8 +23,8 @@ pub mod watch;
 
 pub use error::{Error, Result};
 
-/// Identifies the source this was built from (srv-core, srv-server and srv-daemon). Two programs with the
-/// same id were built from the same code.
+/// Identifies the source this was built from (srv-core, srv-server and srv-daemon), or the version of a
+/// release. Two programs with the same id were built from the same code.
 pub const BUILD_ID: &str = env!("SRV_BUILD_ID");
 
 /// Seconds since the Unix epoch. Every stored timestamp uses this.

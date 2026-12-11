@@ -22,6 +22,10 @@ docker compose pull
 docker compose up -d
 ```
 
+**npm:** `npm install --global @srv-video/cli@latest`. If you used `srv-host server install`, run that again too.
+
+**cargo:** run the same `cargo install` again.
+
 **AWS:** update `@srv-video/cdk` in your project, then run `npx cdk deploy`.
 
 **Inside a website:** update the package and redeploy your site. With several copies running, they can all be updated at once, as an update to the database is only applied by one of them.

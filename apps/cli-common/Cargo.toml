@@ -1,8 +1,11 @@
 [package]
 name = "srv-cli"
+description = "What the srv command line tools share. Not for use by anything else"
 version.workspace = true
 edition.workspace = true
-publish = false
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 srv-core.workspace = true

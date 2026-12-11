@@ -1,11 +1,20 @@
 [package]
 name = "srv-daemon"
+description = "The srv video server, which srv-host starts for you"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-publish = false
+
+# Lets `cargo binstall` use the programs in each release, rather than compiling them.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/srv-{ version }-{ target }{ archive-suffix }"
+bin-dir = "srv-{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [dependencies]
 srv-core = { workspace = true, features = ["host"] }

@@ -1,5 +1,15 @@
 # Installing
 
+There are a few ways to get srv, and they're all the same programs. **Not sure?** Download them.
+
+| | What you get | You need |
+|---|---|---|
+| [A download](#downloads) | The command line tools, and the desktop app on Linux | Nothing |
+| [[docker\|Docker]] | A host, with ffmpeg | Docker |
+| [npm](#with-npm) | The command line tools | [Node.js](https://nodejs.org) |
+| [cargo](#with-cargo) | The command line tools | [Rust](https://rustup.rs) and a C compiler |
+
+## Downloads
 Download the file for your system from the [releases page](https://github.com/SatelliteDish/srv-video/releases), and unpack it somewhere on your `PATH`. Keep `srv-daemon` in the same folder as `srv-host`.
 
 | File | For |
@@ -9,9 +19,30 @@ Download the file for your system from the [releases page](https://github.com/Sa
 | `srv-…-aarch64-apple-darwin.tar.gz` | Macs with Apple silicon |
 | `srv-…-x86_64-apple-darwin.tar.gz` | Macs with Intel |
 | `srv-…-x86_64-pc-windows-msvc.zip` | Windows |
-| `srv-desktop-…-x86_64-unknown-linux-gnu.tar.gz` | The desktop app and `srv-watch`, Linux only for now |
+| `srv-desktop-…-x86_64-unknown-linux-gnu.tar.gz` | The desktop app, with the server for hosting from it. Linux only for now |
 
 Hosting on a server? [[docker|Docker]] has everything in one image, and [[choosing-a-setup|Choosing a setup]] compares the options.
+
+## With npm
+
+```bash
+npm install --global @srv-video/cli
+```
+
+This downloads `srv-host`, `srv-watch` and `srv-daemon`, ready to use. To [[running-as-a-service|keep a server running]], get them from the downloads instead, as npm can move them when it updates.
+
+## With cargo
+
+```bash
+cargo install srv-host srv-daemon srv-watch
+```
+
+This compiles them, which takes a few minutes. With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), `cargo binstall` and the same names downloads them instead.
+
+`srv-host` needs `srv-daemon` to run a server, so install both. If you only want to watch, `srv-watch` is enough.
+
+> [!NOTE]
+> Installing with npm or cargo works once srv's first release is out.
 
 ## Building from source
 The desktop app on macOS and Windows, and the very latest changes, need building from source. This needs [Rust](https://rustup.rs) and Git, and GStreamer's development files for the app:

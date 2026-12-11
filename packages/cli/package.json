@@ -1,0 +1,26 @@
+{
+  "name": "@srv-video/cli",
+  "version": "0.1.0",
+  "description": "srv's command line tools: srv-host to host videos, and srv-watch to watch them",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SatelliteDish/srv-video.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "srv-daemon": "bin/srv-daemon.js",
+    "srv-host": "bin/srv-host.js",
+    "srv-watch": "bin/srv-watch.js"
+  },
+  "files": [
+    "bin",
+    "run.js"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
+}

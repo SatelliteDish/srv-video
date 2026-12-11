@@ -5,7 +5,7 @@
 The first release.
 
 ### Run it your way
-- Downloadable programs for Linux, macOS and Windows, and a Docker image with ffmpeg included.
+- Downloadable programs for Linux, macOS and Windows, and a Docker image with ffmpeg included. The command line tools are on npm and crates.io too.
 - Built-in HTTPS, with a certificate from Let's Encrypt or your own files.
 - `srv-host server install` keeps the server running with systemd or launchd.
 - Hosts on AWS from a few lines of TypeScript, with `@srv-video/cdk`: serverless, or always running in containers.
