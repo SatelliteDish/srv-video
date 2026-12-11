@@ -309,6 +309,39 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter @srv-video/react...
       - run: pnpm test
 
+  # It's made of the docs and the spec, so a change to those can break it.
+  website:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local
+        ports: ["8000:8000"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            website/pnpm-lock.yaml
+      - name: Build the packages it uses
+        working-directory: .
+        run: |
+          pnpm install --frozen-lockfile --filter @srv-video/react... --filter @srv-video/cdk...
+          pnpm --filter @srv-video/react --filter @srv-video/cdk build
+      - run: pnpm install --frozen-lockfile
+      - name: Build it, which checks every link
+        run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+        env:
+          DYNAMODB: http://127.0.0.1:8000
+
   cdk:
     runs-on: ubuntu-latest
     defaults:

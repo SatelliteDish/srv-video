@@ -1,0 +1,16 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+/out/
+/cdk.out/
+/cdk.context.json
+# Copied from the rest of the repository by scripts/sync.ts.
+/content/
+# Made by demo/build.ts.
+/public/demo/
+# Your details. See infra/config.example.json.
+/infra/config.local.json
+/admin.pem
+# Where this copy's videos are, if not at the default. See README.md.
+/public/site.json

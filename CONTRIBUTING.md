@@ -16,7 +16,7 @@ pnpm build    # the Node addon too, which needs Rust
 pnpm test
 ```
 
-The phone app is a workspace of its own, so run these in `apps/mobile` for that. pnpm only lets a package run scripts when it's installed if `pnpm-workspace.yaml` says so, so a new one that needs to has to be added there.
+The phone app and [[website/README|the website]] are workspaces of their own, so run these in `apps/mobile` or `website` for those. pnpm only lets a package run scripts when it's installed if `pnpm-workspace.yaml` says so, so a new one that needs to has to be added there.
 
 Tests that need ffmpeg skip themselves with a notice if it's missing, so check they really ran when working on conversion.
 
@@ -70,7 +70,7 @@ Ask whether something written last year would still work. Adding something optio
 - **The UI thread doesn't block.** Run slow work through `ui::blocking` or a `Task`. Opening the first `Video` of a page is a known exception, marked with a TODO.
 
 ## Keeping the tools in step
-Anything a person can do in the GUI should also be possible from a CLI. `srv-host remote` manages a host somewhere else, and covers the basics rather than everything. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
+Anything a person can do in the GUI should also be possible from a CLI. `srv-host remote` manages a host somewhere else, and covers the basics rather than everything. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. A new page in it also goes in `website/lib/nav.ts`, or the website stops building. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
 
 [[apps/mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. See [[#Changing the format]].
 

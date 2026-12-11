@@ -90,6 +90,7 @@ To run a host, [choose a setup](for-users/choosing-a-setup.md): on your own mach
 | [`core/`](core), [`server/`](server) | What all of those are built on |
 | [`examples/`](examples) | Sites to start from |
 | [`for-users/`](for-users) | The user guide |
+| [`website/`](website/README.md) | [srv-video.org](https://srv-video.org), which shows the format and the user guide |
 
 ### Planned
 - **A longer buffer.** A paused video could download all the way to the end, so that it plays without interruptions even from a slow host. Until then, videos can be downloaded to watch offline.

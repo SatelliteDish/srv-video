@@ -3,6 +3,7 @@
 target
 dokt-out
 apps/mobile
+website
 # Only its programs are Rust.
 packages/cdk/*
 !packages/cdk/programs

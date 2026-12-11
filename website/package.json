@@ -1,0 +1,53 @@
+{
+  "name": "srv-website",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.28.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "prepare-content": "node scripts/sync.ts && node demo/build.ts",
+    "dev": "pnpm prepare-content && next dev",
+    "build": "pnpm prepare-content && next build && node scripts/check.ts",
+    "preview": "node scripts/preview.ts",
+    "relay": "node relay/local.ts",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "check-live": "node scripts/check-live.ts",
+    "publish-videos": "node scripts/publish-videos.ts",
+    "cdk": "cdk"
+  },
+  "dependencies": {
+    "@srv-video/react": "file:../packages/react",
+    "next": "^16.5.1",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.0.0",
+    "@aws-sdk/client-dynamodb": "^3.0.0",
+    "@aws-sdk/lib-dynamodb": "^3.0.0",
+    "@srv-video/cdk": "file:../packages/cdk",
+    "@types/aws-lambda": "^8.10.0",
+    "@types/hast": "^3.0.0",
+    "@types/mdast": "^4.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
+    "@types/ws": "^8.18.0",
+    "aws-cdk": "^2.1140.0",
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.5.0",
+    "esbuild": "^0.28.0",
+    "rehype-stringify": "^10.0.0",
+    "remark-gfm": "^4.0.0",
+    "remark-parse": "^11.0.0",
+    "remark-rehype": "^11.0.0",
+    "shiki": "^4.0.0",
+    "typescript": "~6.0.3",
+    "unified": "^11.0.0",
+    "unist-util-visit": "^5.0.0",
+    "ws": "^8.18.0"
+  }
+}

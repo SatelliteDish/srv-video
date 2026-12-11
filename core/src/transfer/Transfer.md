@@ -5,7 +5,7 @@
 
 Gives one of someone's devices what's on another: the feeds they follow, the host they manage and their accounts. **It isn't part of [[spec/README|the spec]]**, and hosts have nothing to do with it.
 
-Two devices meet through a transfer server, which passes encrypted messages between them. It's deployed along with the website, and its protocol is written up at <https://srv-video.org/transfer>.
+Two devices meet through a transfer server, which passes encrypted messages between them. It's deployed along with [[website/README|the website]], and its protocol is written up at <https://srv-video.org/transfer>.
 
 | File | What it does |
 |---|---|
@@ -16,7 +16,7 @@ Two devices meet through a transfer server, which passes encrypted messages betw
 | `mod.rs` | `Offer` and `receive`, which are the two ends |
 
 ## Other copies
-The phone app has the receiving end in TypeScript, in `apps/mobile/src/transfer`. The website has the server, and a reference client, in `website/relay`. All of them are tested against the same values, in `examples.json`. If those change, devices on different versions can't talk to each other, so it needs a new version in the link.
+The phone app has the receiving end in TypeScript, in `apps/mobile/src/transfer`. [[website/README|The website]] has the server, and a reference client, in `website/relay`. All of them are tested against the same values, in `examples.json`. If those change, devices on different versions can't talk to each other, so it needs a new version in the link.
 
 ## Decisions
 

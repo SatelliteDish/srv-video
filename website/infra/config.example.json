@@ -1,0 +1,5 @@
+{
+  "domain": "srv-video.org",
+  "admins": ["YOUR FINGERPRINT"],
+  "budget": { "email": "YOUR EMAIL", "monthlyUsd": 5 }
+}

@@ -18,6 +18,7 @@ New here? Read [[spec/README|the spec's overview]], then this, then [[CONTRIBUTI
 | `packages/` | What goes in other people's projects, published to npm or crates.io. What only one of them uses is inside it, such as the programs in `packages/cdk/programs` |
 | `examples/` | What's needed to try the examples, which are beside what they're examples of |
 | `for-users/` | The user guide |
+| `website/` | [srv-video.org](https://srv-video.org): the user guide and the spec as a site, and the [[Transfer\|transfer server]]. See [[website/README]] |
 | `packaging/` | Docker, and the scripts that make a release. See [[RELEASING]] |
 
 Folders don't have `srv-` in their names, and crates, programs and packages do.
