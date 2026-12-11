@@ -8,12 +8,14 @@ The first release.
 - Downloadable programs for Linux, macOS and Windows, and a Docker image with ffmpeg included.
 - Built-in HTTPS, with a certificate from Let's Encrypt or your own files.
 - `srv-host server install` keeps the server running with systemd or launchd.
-- A serverless option on AWS, with CloudFront, Lambda, S3, Aurora DSQL and Fargate.
+- Hosts on AWS from a few lines of TypeScript, with `@srv-video/cdk`: serverless, or always running in containers.
 - Postgres and S3-compatible storage, so more than one server can share a host.
 - srv can run inside your own Express, Next.js, Axum or Actix app, under any path.
+- Any website can show a host's public videos. `@srv-video/react` has a player and a feed viewer for React.
 
 ### Publishing and watching
 - Feeds, comments, ratings, private feeds and allow lists, with the desktop app, a phone app and command line tools.
+- Feeds say when each video was uploaded, which RSS readers show too.
 - Uploads carry on after a dropped connection.
 - Uploads are converted in the background, with lower qualities available as HLS.
 - ffmpeg now has limits on time and memory.

@@ -1,6 +1,6 @@
 # srv-host commands
 
-`srv-host` runs on the same machine as the host, and works whether or not the server is running. To manage a host on another computer, run it there over SSH, or use the [[hosting-in-the-app|desktop app]].
+`srv-host` runs on the same machine as the host, and works whether or not the server is running. To manage a host on another computer, use [[#Another computer's host|`srv-host remote`]], run `srv-host` there over SSH, or use the [[hosting-in-the-app|desktop app]].
 
 Add `--help` to any command for its options.
 
@@ -115,3 +115,14 @@ srv-host admin remove <fingerprint>
 ```
 
 See [[accounts|Accounts]] for more on these. `admin add` with no fingerprint adds your own account. Admins can see the host's status, stop it and create feeds. Feed owners can manage their own feeds without being admins.
+
+## Another computer's host
+`srv-host remote --host ADDRESS` manages a host over the internet, or one inside a website. It covers the basics, and your account has to be one of the host's admins. The address has to be exactly the host's public URL, including any path such as `/video`.
+
+| Command | What it does |
+|---|---|
+| `srv-host remote --host ADDRESS status` | Shows whether the host is answering, and what your account can do there |
+| `srv-host remote --host ADDRESS feeds` | Lists the feeds you can manage |
+| `srv-host remote --host ADDRESS create-feed cats "Cats"` | Creates a feed |
+| `srv-host remote --host ADDRESS upload cats clip.mp4 "My video"` | Uploads a video |
+| `srv-host remote --host ADDRESS videos cats` | Lists a feed's videos |

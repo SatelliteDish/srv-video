@@ -22,7 +22,7 @@ docker compose pull
 docker compose up -d
 ```
 
-**AWS:** run `deploy/aws/deploy.sh` again from the new version, with the same options.
+**AWS:** update `@srv-video/cdk` in your project, then run `npx cdk deploy`.
 
 **Inside a website:** update the package and redeploy your site. With several copies running, they can all be updated at once, as an update to the database is only applied by one of them.
 

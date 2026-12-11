@@ -21,6 +21,7 @@ flowchart TD
   host --> cli[srv-cli]
   watch --> cli
   mobile[srv-mobile] -- HTTP API --> daemon
+  react[srv-react] -- feeds and video --> daemon
 ```
 
 | Crate | Role | Docs |
@@ -30,7 +31,7 @@ flowchart TD
 | `srv-daemon` | That server as a program of its own | [[srv-daemon/README]] |
 | `srv-actix` | Mounts that server inside an Actix Web app | [[srv-actix/README]] |
 | `srv-node` | Mounts that server inside a Node app, for Express and Next.js | [[srv-node/README]] |
-| `srv-lambda`, `srv-convert` | That server on AWS Lambda, and conversions as a task of their own | [[deploy/aws/README]] |
+| `srv-aws`, `srv-convert` | That server on AWS, in Lambda or a container, and conversions as a task of their own | [[srv-cdk/README]] |
 | `srv-conformance` | Checks any host speaks the API, from outside | [[srv-conformance/README]] |
 | `srv-gui` | The iced desktop app, for watching and hosting | [[srv-gui/README]] |
 | `srv-host` | CLI working directly on a host's data | [[srv-host/README]] |
@@ -38,6 +39,10 @@ flowchart TD
 | `srv-cli` | What the two CLIs share, such as account commands | [[srv-cli/README]] |
 
 `srv-mobile` is the Android and iOS app. It isn't a crate: it's a TypeScript port of the client side of `srv-core`, and never hosts. See [[srv-mobile/README]].
+
+`srv-react` isn't a crate either: it's React components for showing videos and feeds on any website. It only watches, and never signs in. See [[srv-react/README]].
+
+`srv-cdk` is TypeScript too: AWS CDK constructs that set up everything `srv-aws` needs. See [[srv-cdk/README]].
 
 ## Decisions that shape everything
 

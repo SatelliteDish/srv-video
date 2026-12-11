@@ -21,6 +21,7 @@ srv lets creators publish video from their own server, and lets viewers follow t
 | Publish my own videos | [[getting-started|Start hosting]] |
 | Decide where to run a host | [[choosing-a-setup|Choosing a setup]] |
 | Run a host with Docker | [[docker|Running with Docker]] |
+| Show my videos on my website | [[choosing-a-setup#Showing videos on a website\|Showing videos on a website]] |
 | Put a host on the internet safely | [[https|HTTPS]] |
 | Keep a host running after a restart | [[running-as-a-service|Keeping the server running]] |
 | Move to a new version | [[upgrading|Upgrading]] |

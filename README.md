@@ -1,5 +1,6 @@
 # Self-Hosted Real-Time Video (srv)
-srv is a free, self-hosted method of streaming real-time video and interacting with viewers. Viewers can follow video feeds, rate and comment on videos, and more. You can interact with srv through a dedicated GUI (`srv-gui`), the CLI (`srv-host` and `srv-watch`), or the phone app (`srv-mobile`), which watches and manages hosts but never hosts itself. All data is stored on the server. There is no support for advertisements or tracking cookies, but there is planned monetization support.
+srv is a free, self-hosted method of streaming real-time video and interacting with viewers. Viewers can follow video feeds, rate and comment on videos, and more. You can interact with srv through a dedicated GUI (`srv-gui`), the CLI (`srv-host` and `srv-watch`), or the phone app (`srv-mobile`). All data is stored on the server or on-device. There is no support for advertisements or tracking cookies, but content can be payment-gated using an account whitelist.
+
 ***Warning***: This is a first release that hasn't had an outside security audit. See [Security](SECURITY.md) before exposing a host to the internet.
 
 ## Documentation
@@ -25,18 +26,19 @@ To browse them as a site, run `cargox dokt serve` in this repo. The rest of this
 ## Installation
 Downloads for Linux, macOS and Windows are on the [releases page](https://github.com/SatelliteDish/srv-video/releases), and there's a Docker image. To run a host, [choose a setup](for-users/choosing-a-setup.md): on your own machine, in Docker, on AWS, or inside your own Express, Next.js, Axum or Actix app.
 
-- `srv-gui` is the desktop app, for watching and hosting. It needs GStreamer.
+- `srv-gui` is the desktop app, for watching and hosting. It requires [GStreamer](https://gstreamer.freedesktop.org/download/) to be installed. Most Linux users will likely have it already.
 - `srv-watch` is a command line client for following feeds and watching videos.
 - `srv-host` is a command line tool for creating and managing feeds, and running the server.
 - `srv-daemon` is the server itself, which `srv-gui` and `srv-host` start for you.
+- `@srv-video/react` shows your videos on a website, for people without a srv app. See [its docs](srv-react/README.md).
 
 Hosts should also install [ffmpeg](https://ffmpeg.org), unless they use Docker or AWS. Without it videos are published exactly as uploaded, and only at their own resolution. See the [user guide](for-users/README.md) for more.
 
 ## How This Works
-None of the technology used in this project is new, but it's being connected in a novel way. This is a feature, as it means that protocols used are already battle-tested and have security built in. Video service and interactions are all a simple HTTPS API. Subscriptions and notifications are handled using RSS, so it will integrate with any existing RSS client. Data storage is all done locally, using SQLite for now with more options planned. `srv-watch` will also integrate with your preferred video player, as long as it supports streaming video from a URL. Identity management will be done using an RSA keypair to allow for users to have profiles and interact with each other like on other services. The GUI is not a web app, it's built using the `iced` crate, so you will not be running another Chrome browser by using it. This means that on systems with limited resources (particularly RAM), the `srv-gui` will probably perform *better than YouTube*.
+None of the technology used in this project is new, but it's being connected in a novel way. This is a feature, as it means that protocols used are already battle-tested and have security built in. Video service and interactions are all a simple HTTPS API. Subscriptions and notifications are handled using RSS, so you can get notifications from any RSS client. Data storage can be done locally or on cloud. `srv-watch` will also integrate with your preferred video player, as long as it supports streaming video from a URL. Identity management will be done using an RSA keypair to allow for users to have profiles and interact with each other like on other services. The GUI is not a web app, it's built using the `iced` crate, so you will not be running another Chrome browser by using it. This means that on systems with limited resources (particularly RAM), the `srv-gui` will probably perform *better than YouTube*.
 
 ### Links
-A video's link is its feed's URL, then `#`, then the video's id: `https://host/feeds/cats.xml#a1B2c3`. Sharing a video, recommending one and everything the tools print all use this one form, and it works anywhere a feed URL does. It also says everything a client needs: fetch the feed to see who runs it and how to play the video. To watch one from the terminal, use `srv-watch play <link>`.
+A video's link is its feed's URL, then `#`, then the video's id: `https://host/feeds/my-cats.xml#a1B2c3`. To watch one from the terminal, use `srv-watch play <link>`, or you can enter the link in the search box in `srv-gui`.
 
 ### Viewers
 Viewers will be able to subscribe to many different feeds (equivalent of a channel), and see the new videos from their subscriptions in chronological order. When one is selected it opens the video and starts playing, all without any ads or data harvesting. You can like or comment, and those will get sent to the host server and shown to other users. Even though each feed is on a different server, the client aggregates all of them into one convenient place.
@@ -49,7 +51,7 @@ srv will both work as a standalone server, or integrate with your existing serve
 The following will be an in-depth explanation for those who want to know.
 
 ### Integration
-srv can run as a server of its own, behind your existing server as a reverse proxy, or inside your existing server. Rust apps can mount it directly, under a path of your choosing: see [[srv-server/README|`srv-server`]] for Axum and [[srv-actix/README|`srv-actix`]] for Actix Web, and [[srv-node/README|`srv-node`]] for Node apps using Express or Next.js. It's a complete video streaming solution either way, and without one videos wouldn't support features like skipping ahead or scrubbing, and would break on many clients unless it was implemented manually by the host. You could also just integrate the spec yourself and not use the server at all, which is always going to be an option.
+srv can run as a server of its own, behind your existing server as a reverse proxy, or inside your existing server. Rust apps can mount it directly, under a path of your choosing: see [[srv-server/README|`srv-server`]] for Axum and [[srv-actix/README|`srv-actix`]] for Actix Web, and [[srv-node/README|`srv-node`]] for Node apps using Express or Next.js. However it's run, any website can show its videos, with the React components in [[srv-react/README|`srv-react`]] or a plain `<video>`. It's a complete video streaming solution either way, and without one videos wouldn't support features like skipping ahead or scrubbing, and would break on many clients unless it was implemented manually by the host. You could also just integrate the spec yourself and not use the server at all, which is always going to be an option.
 
 ### Optimization
 All videos are automatically optimized for you, so hosts don't need to learn the best practices of video encoding. Each upload is converted in the background to a single master copy, H.264 and AAC in an MP4 set up for streaming, which plays nearly everywhere. A video only appears in its feed once this is done. Files that already use those codecs are only rewrapped, which is fast and lossless, and metadata such as where a video was filmed is removed.

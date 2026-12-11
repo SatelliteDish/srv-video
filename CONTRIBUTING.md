@@ -5,7 +5,7 @@
 
 ## Setup
 
-You need Rust (edition 2024), plus ffmpeg and GStreamer with its plugins to exercise everything.
+You need Rust (edition 2024), plus ffmpeg and GStreamer with its plugins to exercise everything. `srv-node`, `srv-react`, `srv-cdk` and `srv-mobile` need Node, and each has its own `npm install` and `npm test`.
 
 ```bash
 cargo build --workspace
@@ -56,7 +56,9 @@ Then use `xdotool` for input and ImageMagick's `import` for screenshots. Things 
 ## Keeping the tools in step
 Anything a person can do in the GUI should also be possible from a CLI. `srv-host remote` manages a host somewhere else, and covers the basics rather than everything. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
 
-[[srv-mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too.
+[[srv-mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too. [[srv-react/README|`srv-react`]] has its own copy of the feed format, for the same reason.
+
+The examples are for people to start from, and `examples/seed.sh` gives each of them something to show. They're also what the conformance suite tests in CI, so they have to keep taking the `SRV_*` settings it gives them, with srv under `/video`.
 
 ## Writing docs
 

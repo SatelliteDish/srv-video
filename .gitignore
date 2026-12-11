@@ -6,3 +6,13 @@
 /srv-node/*.node
 /srv-node/examples/next/node_modules
 /srv-node/examples/next/.next
+/srv-react/node_modules
+/srv-react/dist
+srv-data/
+/srv-cdk/node_modules
+/srv-cdk/lib
+/srv-cdk/assets
+cdk.out/
+/srv-cdk/examples/starter/node_modules
+/srv-cdk/examples/starter/package-lock.json
+/srv-node/examples/next/AGENTS.md

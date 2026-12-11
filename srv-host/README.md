@@ -3,13 +3,14 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-The admin CLI for the machine a host runs on. It works on the host's data directly through `srv-core`, rather than the API, so it doesn't need the server running and works over SSH. That's also why it can't manage a remote host, which only the GUI can do.
+The admin CLI for the machine a host runs on. It works on the host's data directly through `srv-core`, rather than the API, so it doesn't need the server running and works over SSH. The exception is `remote`, which manages a host somewhere else over its API, and covers the basics.
 
 | File | Commands |
 |---|---|
 | `src/admin.rs` | `admin` |
 | `src/config.rs` | `config`, using `HostConfig::load_saved` and `save` so environment overrides never reach the file |
 | `src/feed.rs` | `feed`, including `feed edit` and `feed access` |
+| `src/remote.rs` | `remote`, using `ApiClient` |
 | `src/server.rs` | `server`, using `srv-core/src/host/daemon.rs` |
 | `src/video.rs` | `video`, including `video edit` |
 
