@@ -12,6 +12,7 @@ use iced::{
 mod account;
 mod host;
 mod icon;
+mod theme;
 mod top_bar;
 mod ui;
 mod watch;
@@ -33,6 +34,7 @@ struct App {
     /// Set while asking whether to quit during an upload.
     confirm_close: Option<window::Id>,
     sidebar_open: bool,
+    theme: Theme,
 }
 
 #[derive(Debug, Clone)]
@@ -49,7 +51,7 @@ fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .subscription(App::subscription)
         .exit_on_close_request(false)
-        .theme(Theme::Dracula)
+        .theme(App::theme)
         .title("srv")
         .font(icon::FONT)
         .run()
@@ -65,6 +67,7 @@ impl App {
             host: host::HostMode::new(),
             confirm_close: None,
             sidebar_open: true,
+            theme: theme::load(),
         };
         let warm = app.watch.start().map(Message::Watch);
         (app, Task::batch([account::load().map(Message::Account), warm]))
@@ -75,8 +78,18 @@ impl App {
             Message::TopBar(TopBarAction::Close) => {
                 window::latest().and_then(|id| Task::done(Message::CloseRequested(id)))
             }
+            Message::TopBar(TopBarAction::Minimize) => window::latest().and_then(|id| window::minimize(id, true)),
+            Message::TopBar(TopBarAction::ToggleMaximize) => window::latest().and_then(window::toggle_maximize),
             Message::TopBar(TopBarAction::ToggleSidebar) => {
                 self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::TopBar(TopBarAction::ChangeTheme(theme)) => {
+                // The theme still applies to this run if it can't be saved.
+                if let Err(e) = theme::save(&theme) {
+                    eprintln!("Could not save the theme: {e}");
+                }
+                self.theme = theme;
                 Task::none()
             }
             Message::TopBar(TopBarAction::ChangeAppMode(mode)) => {
@@ -124,6 +137,10 @@ impl App {
                 _ => Task::none(),
             },
         }
+    }
+
+    fn theme(&self) -> Theme {
+        self.theme.clone()
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -186,6 +203,6 @@ impl App {
         }
 
         let body = if self.sidebar_open { row![sidebar, main] } else { row![main] };
-        column![self.top_bar.view(&self.mode, self.sidebar_open).map(Message::TopBar), body.height(Fill)].into()
+        column![self.top_bar.view(&self.mode, self.sidebar_open, &self.theme).map(Message::TopBar), body.height(Fill)].into()
     }
 }

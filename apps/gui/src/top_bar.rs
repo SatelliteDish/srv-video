@@ -1,9 +1,10 @@
-//! The bar across the top: the mode switch on the left, close on the right.
+//! The bar across the top: the mode switch on the left, the theme and window buttons on the right.
 use iced::{
     Alignment::Center,
     Element,
     Length::{Fill, Fixed},
-    widget::{button, container, row, space, text, tooltip},
+    Theme,
+    widget::{button, container, pick_list, row, space, text, tooltip},
 };
 
 use crate::{AppMode, icon, ui};
@@ -11,8 +12,12 @@ use crate::{AppMode, icon, ui};
 #[derive(Debug, Clone)]
 pub enum TopBarAction {
     Close,
+    Minimize,
+    /// Fills the screen, or goes back to the size before.
+    ToggleMaximize,
     ChangeAppMode(AppMode),
     ToggleSidebar,
+    ChangeTheme(Theme),
 }
 
 #[derive(Debug)]
@@ -23,7 +28,7 @@ impl TopBar {
         Self
     }
 
-    pub fn view(&self, mode: &AppMode, sidebar_open: bool) -> Element<'_, TopBarAction> {
+    pub fn view(&self, mode: &AppMode, sidebar_open: bool, theme: &Theme) -> Element<'_, TopBarAction> {
         let (mode_label, switch_hint) = match mode {
             AppMode::Watch => ("Watching", "Switch to host mode"),
             AppMode::Host => ("Hosting", "Switch to watch mode"),
@@ -46,7 +51,17 @@ impl TopBar {
                 space().width(Fill),
                 text("srv").size(16).color(ui::GRAY),
                 space().width(Fill),
-                button(ui::glyph(icon::x())).style(button::danger).on_press(TopBarAction::Close),
+                tooltip(
+                    pick_list(Theme::ALL, Some(theme.clone()), TopBarAction::ChangeTheme).text_size(13),
+                    container(text("Theme").size(13)).padding(6).style(container::rounded_box),
+                    tooltip::Position::Left,
+                ),
+                row![
+                    button(ui::glyph(icon::minus())).style(button::secondary).on_press(TopBarAction::Minimize),
+                    button(ui::glyph(icon::square())).style(button::secondary).on_press(TopBarAction::ToggleMaximize),
+                    button(ui::glyph(icon::x())).style(button::danger).on_press(TopBarAction::Close),
+                ]
+                .spacing(6),
             ]
             .spacing(12)
             .align_y(Center),

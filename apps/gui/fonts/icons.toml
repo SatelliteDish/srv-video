@@ -3,6 +3,7 @@ module = "icon"
 [icons]
 plus = "plus"
 x = "x"
+minus = "minus"
 play = "play"
 pause = "pause"
 eye = "eye"

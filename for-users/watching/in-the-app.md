@@ -2,6 +2,8 @@
 
 Start `srv-gui`. The button at the top left switches between **Watching** and **Hosting**, and it opens on Watching.
 
+The menu at the top right changes the colour theme. Your choice is remembered, and is the same for every account.
+
 ## Finding videos
 Paste an address into the box at the top and press **Open**. It takes a feed address or a [[concepts#Video links|video link]], and you can leave off `https://`.
 

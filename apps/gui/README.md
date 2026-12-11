@@ -9,7 +9,8 @@ The desktop app, built with `iced` for good performance on modest machines witho
 
 ```text
 src/main.rs       the app: routes messages, chooses the layout
-src/top_bar.rs    the mode switch
+src/top_bar.rs    the mode switch and theme picker
+src/theme.rs      the chosen theme, saved between runs
 src/account.rs    the account panel and pages, in both modes
 src/ui.rs         shared widgets and helpers
 src/watch/        watch mode

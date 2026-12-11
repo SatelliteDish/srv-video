@@ -1,6 +1,6 @@
 // Generated automatically by iced_lucide at build time.
 // Do not edit manually.
-// a6ffc1e3e53117f1d1c74d7c63c23c3c6c120efdb561f616566ceddd5b2b22e7
+// 0c7ccc647c8c251a00be21782306aa982a637362bb8f289414254e01f6f8c8d0
 use iced::Font;
 use iced::widget::{Text, text};
 
@@ -30,6 +30,7 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("maximize", "\u{E112}"),
     ("message", "\u{E117}"),
     ("minimize", "\u{E11A}"),
+    ("minus", "\u{E11C}"),
     ("muted", "\u{E1AC}"),
     ("panel_left", "\u{E12A}"),
     ("pause", "\u{E12E}"),
@@ -133,6 +134,10 @@ pub fn message<'a>() -> Text<'a> {
 
 pub fn minimize<'a>() -> Text<'a> {
     icon("\u{E11A}")
+}
+
+pub fn minus<'a>() -> Text<'a> {
+    icon("\u{E11C}")
 }
 
 pub fn muted<'a>() -> Text<'a> {
