@@ -6,7 +6,8 @@
 set -euo pipefail
 [ "${CI:-}" = true ] || { echo "This installs a real service, so it only runs in CI" >&2; exit 1; }
 
-export PATH="$(cd "$1" && pwd):$PATH"
+programs=$(cd "$1" && pwd)
+export PATH="$programs:$PATH"
 trap 'srv-host server log -n 30 || true' ERR
 
 until_status() { # want, seconds
