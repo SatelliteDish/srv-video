@@ -10,6 +10,14 @@ There are two sets of docs, so pick the one for what you're doing:
 
 To browse them as a site, run `cargox dokt serve` in this repo. The rest of this page explains the project and the thinking behind it.
 
+| Folder | What's in it |
+|---|---|
+| [`apps/`](apps) | Programs people run: the desktop app, phone app, command line tools and server |
+| [`packages/`](packages) | What goes in other people's projects, from npm or crates.io |
+| [`core/`](core), [`server/`](server) | What all of those are built on |
+| [`examples/`](examples) | Sites to start from |
+| [`for-users/`](for-users) | The user guide |
+
 ## Table of Contents
 - [Installation](#installation)
 - [How This Works](#how-this-works)
@@ -31,6 +39,8 @@ Downloads for Linux, macOS and Windows are on the [releases page](https://github
 - `srv-host` is a command line tool for creating and managing feeds, and running the server.
 - `srv-daemon` is the server itself, which `srv-gui` and `srv-host` start for you.
 - `@srv-video/react` shows your videos on a website, for people without a srv app. See [its docs](packages/react/README.md).
+
+The command line tools are also on npm, as `@srv-video/cli`, and crates.io. See [Installing](for-users/installing.md).
 
 Hosts should also install [ffmpeg](https://ffmpeg.org), unless they use Docker or AWS. Without it videos are published exactly as uploaded, and only at their own resolution. See the [user guide](for-users/README.md) for more.
 

@@ -1,9 +1,9 @@
 # @srv-video/node
 
 > [!NOTE]
-> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../../for-users/README.md).
 
-Mounts a srv video host inside a Node app. It's [[server/README|`srv-server`]] running in your process as a native addon, rather than a separate server to run and proxy to.
+Mounts a srv video host inside a Node app. It's [`srv-server`](../../server/README.md) running in your process as a native addon, rather than a separate server to run and proxy to.
 
 ## Express
 
@@ -85,7 +85,7 @@ Then, with ffmpeg installed:
 node examples/express/server.js     # http://127.0.0.1:3000
 ```
 
-`examples/express` is an ordinary site with an API of its own, and a page showing the feed with no framework. `examples/next` is a creator's site, with its pages made from [[packages/react/README|`@srv-video/react`]]:
+`examples/express` is an ordinary site with an API of its own, and a page showing the feed with no framework. `examples/next` is a creator's site, with its pages made from [`@srv-video/react`](../react/README.md):
 
 ```bash
 cd examples/next
@@ -96,7 +96,7 @@ pnpm dev                            # http://127.0.0.1:3000
 To manage either from a srv app, or with `srv-host remote`, start it with your account as an admin: `SRV_ADMINS='["<fingerprint>"]'`.
 
 ## How it works
-`index.js` builds JavaScript's streams on a small pull API in `src/lib.rs`, rather than using what napi-rs provides, which loses cancellation during a pending read: see [[NodeBridgeSpike]]. Nothing is read from a response until JavaScript asks, which is what keeps a slow viewer from filling memory, and uploads go through a small bounded queue. A viewer going away stops whatever their request started.
+`index.js` builds JavaScript's streams on a small pull API in `src/lib.rs`, rather than using what napi-rs provides, which loses cancellation during a pending read: see [NodeBridgeSpike](research/NodeBridgeSpike.md). Nothing is read from a response until JavaScript asks, which is what keeps a slow viewer from filling memory, and uploads go through a small bounded queue. A viewer going away stops whatever their request started.
 
 ## Developing
 

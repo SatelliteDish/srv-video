@@ -1,7 +1,7 @@
 # @srv-video/cdk
 
 > [!NOTE]
-> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../../for-users/README.md).
 
 Runs a srv host in your own AWS account, with the [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html).
 
@@ -14,7 +14,7 @@ new SrvHostServerless(stack, 'Srv', { admins: ['<your account fingerprint>'] });
 ```
 
 > [!WARNING]
-> **This hasn't been deployed to a real AWS account yet.** The programs have been through the whole [[conformance/README|conformance suite]] on stand-ins for AWS, and the templates are checked, but some things only show up on the real thing. See [[#What's only been tested locally]] before relying on it.
+> **This hasn't been deployed to a real AWS account yet.** The programs have been through the whole [conformance suite](../../conformance/README.md) on stand-ins for AWS, and the templates are checked, but some things only show up on the real thing. See [What's only been tested locally](#whats-only-been-tested-locally) before relying on it.
 
 ## Which one
 
@@ -71,7 +71,7 @@ The region has to have Aurora DSQL, unless you bring another `database`. AWS has
 
 **A domain** managed in Route 53 needs only its zone, if the stack's in us-east-1. Anywhere else, CloudFront still needs a certificate from us-east-1, so make one there and pass it as `certificate`.
 
-Everything it makes is there to build on: `url`, `feedUrl(slug)`, `bucket`, `distribution`, `database`, `vpc`, `stateMachine`, and `handler` or `service`. For a website in the same app, give [[packages/react/README|`@srv-video/react`]] the `feedUrl`.
+Everything it makes is there to build on: `url`, `feedUrl(slug)`, `bucket`, `distribution`, `database`, `vpc`, `stateMachine`, and `handler` or `service`. For a website in the same app, give [`@srv-video/react`](../react/README.md) the `feedUrl`.
 
 ## Looking after it
 
@@ -85,7 +85,7 @@ Prices are from AWS's price list for us-east-1 in December 2026, before tax and 
 
 - **`SrvHost`** is $29.09 a month however much it's used: $16.43 for the load balancer, $9.01 for one container and $3.65 for its address. Each extra container is $12.66.
 - **Converting** is about 21 cents for each hour it takes, only while it does.
-- **Storing and watching** are the same for both. See [[packages/cdk/research/README#Cost|the estimate]]. Watching is free up to CloudFront's free 1 TB a month, and beyond that it's the biggest cost. Downloads made in a browser come straight from S3 instead, which has a smaller free allowance.
+- **Storing and watching** are the same for both. See [the estimate](research/README.md#cost). Watching is free up to CloudFront's free 1 TB a month, and beyond that it's the biggest cost. Downloads made in a browser come straight from S3 instead, which has a smaller free allowance.
 
 ## What it makes
 
@@ -125,7 +125,7 @@ pnpm test
 A version tag builds the image and packs the package, and attaches it to the draft release. Then:
 
 1. Make the `srv-aws` package public on GitHub. A new one starts out private, and AWS can't fetch it until then.
-2. Publish the package. See [[RELEASING]].
+2. Publish the package. See [RELEASING](../../RELEASING.md).
 
 ## What's only been tested locally
 In the order they'd show up:

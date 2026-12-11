@@ -330,6 +330,29 @@ jobs:
           # The CDK says some things twice (W3005), and makes up zones when there's no account to ask (W3010).
           cfn-lint --ignore-checks W3005 W3010 -- templates/*.template.json
 
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm --filter @srv-video/cli test
+
+  # What a release depends on, so it isn't found out then.
+  releasable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Every version is the same
+        run: packaging/version.py
+      - name: The crates could be published
+        run: packaging/publish.sh crates
+      - run: shellcheck packaging/*.sh examples/seed.sh
+
   docs:
     runs-on: ubuntu-latest
     steps:

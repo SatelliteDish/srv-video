@@ -1,9 +1,9 @@
 # srv-actix
 
 > [!NOTE]
-> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../../for-users/README.md).
 
-Mounts [[server/README|`srv-server`]] inside an Actix Web app, under a path of your choosing.
+Mounts [`srv-server`](../../server/README.md) inside an Actix Web app, under a path of your choosing.
 
 ```rust
 let engine = Engine::new(HostConfig::new("https://example.com/video", "/var/lib/srv"))?;
@@ -28,4 +28,4 @@ cargo run -p srv-actix --example actix_mounted        # http://127.0.0.1:3000
 
 Actix keeps a request's body to one thread, and a Tower service's has to be able to go anywhere, so it passes through a small bounded channel. That means a slow server slows the upload down rather than the upload piling up in memory. Responses are passed on as they arrive.
 
-The example is also what the [[conformance/README|conformance suite]] tests in CI.
+The example is also what the [conformance suite](../../conformance/README.md) tests in CI.

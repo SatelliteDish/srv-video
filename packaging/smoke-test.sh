@@ -8,6 +8,7 @@ home=$(mktemp -d)
 export HOME="$home" USERPROFILE="$home" APPDATA="$home" LOCALAPPDATA="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data"
 export SRV_DATA_DIR="$home/host" SRV_SERVER__PORT=18990
 "$folder/srv-host" --version
+"$folder/srv-watch" --version
 "$folder/srv-host" server start
 trap '"$folder/srv-host" server log -n 30 || true' ERR
 "$folder/srv-host" server status --quiet

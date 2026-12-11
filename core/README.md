@@ -1,7 +1,7 @@
 # srv-core
 
 > [!NOTE]
-> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../for-users/README.md).
 
 The spec, and the logic shared by every srv binary. Anything a host and client must agree on lives here, so this crate defines what it takes to interoperate with srv.
 
@@ -9,13 +9,13 @@ The spec, and the logic shared by every srv binary. Anything a host and client m
 
 | Module | Feature | What it is |
 |---|---|---|
-| `feed` | always | The feed format, a pure codec with no I/O. See [[FeedFormat]] |
+| `feed` | always | The feed format, a pure codec with no I/O. See [FeedFormat](src/feed/FeedFormat.md) |
 | `protocol` | always | Public routes and constants. Changing a value is a protocol change |
-| `account` | always | Keypairs and profiles. See [[AccountKeys]] |
+| `account` | always | Keypairs and profiles. See [AccountKeys](src/account/AccountKeys.md) |
 | `dirs`, `db`, `error` | always | Paths and atomic writes, SQLite and migrations, errors |
-| `host` | `host` | A host's store, videos, access rules and conversion. See [[Storage]], [[Transcoding]], [[AccessControl]] |
-| `api` | `host` (client calls need `client`) | The HTTP API's routes, types and `ApiClient`. See [[Api]] |
-| `watch` | `watch` | Viewer-side follows, fetching, [[Recommendations]] and [[Downloads]]. `load_feed` (with `client`) loads a feed signed in, for members-only feeds |
+| `host` | `host` | A host's store, videos, access rules and conversion. See [Storage](src/host/Storage.md), [Transcoding](src/host/Transcoding.md), [AccessControl](src/host/AccessControl.md) |
+| `api` | `host` (client calls need `client`) | The HTTP API's routes, types and `ApiClient`. See [Api](src/api/Api.md) |
+| `watch` | `watch` | Viewer-side follows, fetching, [Recommendations](src/watch/Recommendations.md) and [Downloads](src/watch/Downloads.md). `load_feed` (with `client`) loads a feed signed in, for members-only feeds |
 
 ## Features
 Each binary enables only what it needs: `srv-daemon` and `srv-host` use `host`, and `srv-gui` and `srv-watch` use `client` and `watch`. `client` implies `host`, since it shares the API's types.

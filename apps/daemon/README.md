@@ -1,9 +1,9 @@
 # srv-daemon
 
 > [!NOTE]
-> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../../for-users/README.md).
 
-The standalone server: [[server/README|`srv-server`]] listening on a port, with its background work running. It's kept minimal so it can sit behind an existing proxy.
+The standalone server: [`srv-server`](../../server/README.md) listening on a port, with its background work running. It's kept minimal so it can sit behind an existing proxy.
 
 It answers SIGINT, SIGTERM and the API's shutdown route the same way, by giving in-flight requests 30 seconds to finish.
 

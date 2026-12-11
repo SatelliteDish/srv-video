@@ -5,6 +5,20 @@
 
 How the pieces of srv fit together. New here? Read this, then [[CONTRIBUTING]].
 
+## The folders
+
+| Folder | What's in it |
+|---|---|
+| `core/`, `server/` | What everything else is built on: the spec and shared logic, and the host as a library |
+| `apps/` | Programs people run. `cli-common` isn't one: it's what `srv-host` and `srv-watch` share |
+| `packages/` | What goes in other people's projects, published to npm or crates.io. What only one of them uses is inside it, such as the programs in `packages/cdk/programs` |
+| `conformance/` | Checks any host speaks the API, from outside |
+| `examples/` | What's needed to try the examples, which are beside what they're examples of |
+| `for-users/` | The user guide |
+| `packaging/` | Docker, and the scripts that make a release. See [[RELEASING]] |
+
+Folders don't have `srv-` in their names, and crates, programs and packages do.
+
 ## The crates
 
 ```mermaid

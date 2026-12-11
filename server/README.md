@@ -1,9 +1,9 @@
 # srv-server
 
 > [!NOTE]
-> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../for-users/README.md).
 
-The server, as a library: feeds and video, the [[Api|HTTP API]], and conversions. `Engine` gives an Axum `Router`, which is a standard Tower service, so the one server can run by itself as [[apps/daemon/README|`srv-daemon`]], or inside something else.
+The server, as a library: feeds and video, the [HTTP API](../core/src/api/Api.md), and conversions. `Engine` gives an Axum `Router`, which is a standard Tower service, so the one server can run by itself as [`srv-daemon`](../apps/daemon/README.md), or inside something else.
 
 ```rust
 let engine = Engine::new(HostConfig::new("https://example.com/video", "/var/lib/srv"))?;
@@ -20,7 +20,7 @@ cargo build -p srv-host && examples/seed.sh teaser    # something to watch
 cargo run -p srv-server --example axum_mounted        # http://127.0.0.1:3000
 ```
 
-To show videos on the site's own pages with React, see [[packages/react/README|`@srv-video/react`]].
+To show videos on the site's own pages with React, see [`@srv-video/react`](../packages/react/README.md).
 
 ## Layout
 
@@ -28,8 +28,8 @@ To show videos on the site's own pages with React, see [[packages/react/README|`
 |---|---|
 | `src/lib.rs` | `Engine`, `with_host`, public routes |
 | `src/stream.rs` | Files with Range support, on-demand HLS, `SegmentEncoder` |
-| `src/cors.rs` | Lets other websites read what viewers can, see [[Api#Other websites]] |
-| `src/worker.rs` | Background conversion and cleanup, see [[Transcoding]] |
+| `src/cors.rs` | Lets other websites read what viewers can, see [Other websites](../core/src/api/Api.md#other-websites) |
+| `src/worker.rs` | Background conversion and cleanup, see [Transcoding](../core/src/host/Transcoding.md) |
 | `src/api/` | API handlers, mirroring `core/src/api/` |
 | `src/error.rs` | Turns core errors into JSON responses, and `JsonBody` |
 
@@ -51,8 +51,8 @@ Axum can't have anything else in a path segment with a parameter, so handlers ch
 
 ## Patterns
 - **`with_host(&state, |host| …)`** opens a `Host` on the blocking pool, because rusqlite is synchronous. Use it for all database work in handlers.
-- **`Viewer`** is an extractor for who's asking, by bearer token or `?access=` token. See [[AccessControl]].
+- **`Viewer`** is an extractor for who's asking, by bearer token or `?access=` token. See [AccessControl](../core/src/host/AccessControl.md).
 - **`JsonBody`** is for JSON request bodies, as Axum's own extractor rejects them with its own status codes and plain text.
 
 ## Tests
-`src/api/tests.rs` runs real requests against a real router. See [[CONTRIBUTING#Testing]]. They only cover what can't be checked from outside: [[conformance/README|`srv-conformance`]] is what says a host does the right thing.
+`src/api/tests.rs` runs real requests against a real router. See [Testing](../CONTRIBUTING.md#testing). They only cover what can't be checked from outside: [`srv-conformance`](../conformance/README.md) is what says a host does the right thing.

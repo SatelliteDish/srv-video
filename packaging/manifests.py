@@ -50,7 +50,7 @@ def main(version, repo, sums_file, out):
   depends_on "ffmpeg"
 
   def install
-    bin.install "srv-daemon", "srv-host"
+    bin.install "srv-daemon", "srv-host", "srv-watch"
   end
 
   test do
@@ -70,7 +70,7 @@ end
         f"License: MIT\nShortDescription: Self-hosted video platform\n"
         f"ManifestType: defaultLocale\nManifestVersion: 1.6.0\n",
         f"{package}.installer.yaml": f"{common}InstallerType: zip\nNestedInstallerType: portable\nNestedInstallerFiles:\n"
-        f"- RelativeFilePath: {folder}\\srv-host.exe\n- RelativeFilePath: {folder}\\srv-daemon.exe\n"
+        f"- RelativeFilePath: {folder}\\srv-host.exe\n- RelativeFilePath: {folder}\\srv-daemon.exe\n- RelativeFilePath: {folder}\\srv-watch.exe\n"
         f"Dependencies:\n  PackageDependencies:\n  - PackageIdentifier: Gyan.FFmpeg\n"
         f"Installers:\n- Architecture: x64\n  InstallerUrl: {url}\n  InstallerSha256: {digest.upper()}\n"
         f"ManifestType: installer\nManifestVersion: 1.6.0\n",

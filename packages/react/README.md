@@ -1,7 +1,7 @@
 # @srv-video/react
 
 > [!NOTE]
-> **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
+> **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../../for-users/README.md).
 
 Shows srv videos and feeds on your own website, for people who don't have a srv app. There are two components, and they don't know about each other: `FeedViewer` is for picking a video, and `VideoPlayer` is for watching one.
 
@@ -130,7 +130,7 @@ return <Videos feed={feed} />;
 - **Members-only feeds can't be watched here.** That needs the viewer's private key, which doesn't belong on a website. The components say so, and offer the link for a srv app.
 - **Content security policies** have to allow the host in `connect-src`, `img-src` and `media-src`, and `blob:` in `media-src` and `worker-src` for smaller sizes.
 - **A page on HTTPS can't show a host on plain HTTP.** Browsers don't allow it.
-- **Hosts using S3 without a CDN** need to let other sites read the bucket, or only the original size plays. See [[Storage#Elsewhere]].
+- **Hosts using S3 without a CDN** need to let other sites read the bucket, or only the original size plays. See [Elsewhere](../../core/src/host/Storage.md#elsewhere).
 - **Descriptions are plain text.** If you show one yourself, don't treat it as HTML, and check links with `isWebUrl`, as feeds can contain anything.
 
 ## How it's written
@@ -143,7 +143,7 @@ return <Videos feed={feed} />;
 | `src/playback.ts` | Choosing a source, changing quality, and what to try when one fails |
 | `src/FeedViewer.tsx`, `VideoPlayer.tsx`, `hooks.ts` | The React parts |
 
-- **The original plays first,** and other sizes are picked by hand, as in the other clients. There's no automatic quality because of [[Transcoding#Known limits|how segments are made]]. `hls.js` is only fetched when a smaller size is needed.
+- **The original plays first,** and other sizes are picked by hand, as in the other clients. There's no automatic quality because of [how segments are made](../../core/src/host/Transcoding.md#known-limits). `hls.js` is only fetched when a smaller size is needed.
 - **A busy host is slow on purpose.** A segment can take 30 seconds to start, and then be refused for 5, so `playback.ts` waits far longer than `hls.js` would by default.
 - **It's compiled with `tsc` alone**, so each file keeps its `'use client'`.
 

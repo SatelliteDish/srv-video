@@ -1,14 +1,19 @@
 name: Release
 
 # On a version tag, builds everything for each platform, on that platform, checks that it runs, and
-# prepares a draft release, which isn't public until someone publishes it. The Docker image is the
-# exception: pushing the tag publishes it, as `latest` too unless the version has a `-` in it.
+# prepares a draft release, which isn't public until someone publishes it. Packages for npm are attached to
+# it, ready to publish. Container images are the exception: pushing the tag publishes them, as `latest` too
+# unless the version has a `-` in it. See RELEASING.md.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: read
+
+# So these say which version they are, rather than which source they came from. See core/build.rs.
+env:
+  SRV_RELEASE: 1
 
 jobs:
   version:
@@ -20,8 +25,9 @@ jobs:
       - id: version
         run: |
           version="${GITHUB_REF_NAME#v}"
-          inCargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          [ "$version" = "$inCargo" ] || { echo "The tag says $version, and Cargo.toml says $inCargo"; exit 1; }
+          inFiles=$(packaging/version.py)
+          [ "$version" = "$inFiles" ] || { echo "The tag says $version, and everything else says $inFiles"; exit 1; }
+          packaging/notes.py "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   # Static, so they run on any Linux. Built in Alpine because musl needs to be what it's built on.
@@ -38,19 +44,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          docker run --rm -v "$PWD:/src" -w /src rust:1-alpine sh -c '
+          docker run --rm -v "$PWD:/src" -w /src -e SRV_RELEASE rust:1-alpine sh -c '
             apk add --no-cache musl-dev gcc g++ make perl cmake linux-headers &&
-            cargo build --release --locked -p srv-daemon -p srv-host &&
+            cargo build --release --locked -p srv-daemon -p srv-host -p srv-watch &&
             chown -R '"$(id -u):$(id -g)"' target'
       - name: Check that it's really static
         run: |
-          file target/release/srv-daemon target/release/srv-host
-          ! file target/release/srv-daemon target/release/srv-host | awk '/dynamically linked/ && !/static-pie/' | grep .
+          file target/release/srv-{daemon,host,watch}
+          ! file target/release/srv-{daemon,host,watch} | awk '/dynamically linked/ && !/static-pie/' | grep .
       - run: packaging/smoke-test.sh target/release
-      - run: packaging/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} tar.gz target/release srv-daemon srv-host
+      - run: packaging/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} tar.gz target/release srv-daemon srv-host srv-watch
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: release-${{ matrix.target }}
           path: dist/*
 
   native:
@@ -69,12 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked -p srv-daemon -p srv-host
+      - run: cargo build --release --locked -p srv-daemon -p srv-host -p srv-watch
       - run: packaging/smoke-test.sh target/release
-      - run: packaging/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} ${{ matrix.archive }} target/release srv-daemon${{ matrix.exe }} srv-host${{ matrix.exe }}
+      - run: packaging/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} ${{ matrix.archive }} target/release srv-daemon${{ matrix.exe }} srv-host${{ matrix.exe }} srv-watch${{ matrix.exe }}
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: release-${{ matrix.target }}
           path: dist/*
 
   # The desktop app. These need GStreamer installed, which they don't bring with them yet, and it
@@ -87,11 +93,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
-      - run: cargo build --release --locked -p srv-gui -p srv-watch
-      - run: packaging/archive.sh srv-desktop-${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu tar.gz target/release srv-gui srv-watch
+      - run: cargo build --release --locked -p srv-gui -p srv-daemon
+      - run: packaging/archive.sh srv-desktop-${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu tar.gz target/release srv-gui srv-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-x86_64-unknown-linux-gnu
+          name: release-desktop-x86_64-unknown-linux-gnu
           path: dist/*
 
   image:
@@ -127,8 +133,101 @@ jobs:
           [[ "$version" == *-* ]] || tags+=(-t "$image:latest")
           docker buildx imagetools create "${tags[@]}" "$image:$version-amd64" "$image:$version-arm64"
 
+  # The Node addon, on every platform, checking each one really loads there. A binary built for musl on a
+  # glibc machine can look right and then refuse to load, so nothing's cross-built.
+  addon:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported, so that the glibc it needs isn't newer than people have.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: packages/node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --filter @srv-video/node
+      - run: pnpm build:release
+      - run: pnpm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-${{ matrix.target }}
+          path: |
+            packages/node/*.node
+            packages/node/native.js
+
+  addon-musl:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test inside Alpine
+        run: |
+          pnpm=$(node -p 'require("./package.json").packageManager')
+          docker run --rm -v "$PWD:/src" -w /src/packages/node -e CI=1 -e RUSTFLAGS="-C target-feature=-crt-static" node:22-alpine sh -c "
+            apk add --no-cache rust cargo musl-dev gcc g++ make perl cmake linux-headers &&
+            npm install --global $pnpm &&
+            pnpm install --frozen-lockfile --filter @srv-video/node && pnpm build:release && pnpm test"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-${{ matrix.target }}
+          path: packages/node/*.node
+
+  # Packs everything for npm, then installs it as people will, from a registry that only has these.
+  npm:
+    needs: [version, linux, native, addon, addon-musl]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: archives
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: addon-*
+          path: addons
+          merge-multiple: true
+      - run: node packaging/npm.mjs cli archives npm
+      - run: node packaging/npm.mjs node addons npm
+      - run: |
+          pnpm install --frozen-lockfile --filter @srv-video/react...
+          pnpm --filter @srv-video/react test
+          pnpm --filter @srv-video/react pack --pack-destination "$PWD/npm"
+      - name: Install them
+        run: packaging/test-npm.sh npm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-npm
+          path: npm/*
+
   # What @srv-video/cdk needs: an image for containers, and a package with the Lambda function inside.
-  # The package is for someone to publish to npm. It asks for this version of the image.
+  # It asks for this version of the image.
   aws:
     needs: version
     runs-on: ubuntu-latest
@@ -139,24 +238,20 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Check the package's version
-        run: |
-          inPackage=$(node -p 'require("./packages/cdk/package.json").version')
-          [ "$VERSION" = "$inPackage" ] || { echo "The tag says $VERSION, and packages/cdk/package.json says $inPackage"; exit 1; }
       - run: docker build -f packages/cdk/programs/Dockerfile --target lambda --output type=local,dest=out .
       - working-directory: packages/cdk
         run: |
           node pack-lambda.js ../../out/bootstrap
-          npm ci
-          npm test
-          mkdir -p ../../dist
-          npm pack --pack-destination ../../dist
+          pnpm install --frozen-lockfile --filter @srv-video/cdk...
+          pnpm test
+          pnpm pack --pack-destination ../../dist
       - uses: actions/upload-artifact@v4
         with:
-          name: cdk
+          name: release-cdk
           path: dist/*
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - run: |
@@ -165,8 +260,8 @@ jobs:
           docker push "$image"
 
   draft:
-    needs: [version, linux, native, desktop, image-manifest, aws]
-    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.native.result == 'success' }}
+    needs: [version, linux, native, desktop, npm, image-manifest, aws]
+    if: ${{ !cancelled() && needs.npm.result == 'success' && needs.aws.result == 'success' && needs.image-manifest.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -174,6 +269,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: artifacts
           merge-multiple: true
       - name: Checksums and package manifests
@@ -184,4 +280,9 @@ jobs:
           tar czf package-manifests.tar.gz packages && rm -rf packages
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" artifacts/* --draft --verify-tag --title "srv ${{ needs.version.outputs.version }}" --notes-file CHANGELOG.md
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          packaging/notes.py "$VERSION" > notes.md
+          flags=()
+          [[ "$VERSION" != *-* ]] || flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" artifacts/* --draft --verify-tag --title "srv $VERSION" --notes-file notes.md "${flags[@]}"
