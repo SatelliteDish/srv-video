@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { FeedError, findVideo, isLocked, isWebUrl, parseFeed, parseVideoRef, videoLink } from '../dist/feed.js';
 import { downloadUrl, parseResolutions, playlistUrl, qualities } from '../dist/qualities.js';
-import { channel, item, owner, sources, video } from './feeds.js';
+import { channel, item, owner, video } from './feeds.js';
 
 test('reads a whole feed', () => {
   const feed = parseFeed(channel(`<image><url>https://h/i.png</url></image>${owner}<srv:access mode="teaser"/><srv:related url="https://o/a.xml"/>${item(
@@ -45,17 +45,57 @@ test("dates that can't be read don't matter", () => {
   }
 });
 
+const NS = 'https://srv-video.org/ns/1.0';
+const META = '<srv:Meta><srv:Title>A clip</srv:Title></srv:Meta>';
+const SOURCES = '<srv:sources><srv:source url="https://h/a.mp4" mime="video/mp4"/></srv:sources>';
+const plain = (inner) => `<item><title>Plain</title><description>Words</description><guid>g</guid>${inner}</item>`;
+const usual = channel(plain(META + SOURCES));
+const bare = usual.replace(` xmlns:srv="${NS}"`, '');
+const decl = ` xmlns:srv="${NS}"`;
+
+// The same feeds as the tests in core/src/feed/mod.rs, so that every client reads them alike.
+const SAME_FEED = {
+  'another prefix': usual.replaceAll('srv:', 'v:').replace('xmlns:srv', 'xmlns:v'),
+  'declared on the channel': bare.replace('<channel>', `<channel${decl}>`),
+  'declared on the item': bare.replace('<item>', `<item${decl}>`),
+  'declared on each element': bare.replace('<srv:Meta>', `<srv:Meta${decl}>`).replace('<srv:sources>', `<srv:sources${decl}>`),
+  'the default namespace': bare.replace('<srv:Meta>', `<Meta xmlns="${NS}">`).replace('<srv:sources>', `<sources xmlns="${NS}">`).replaceAll('srv:', ''),
+  'srv: meaning something else': usual.replaceAll('srv:', 'v:').replace('xmlns:srv', 'xmlns:srv="http://purl.org/dc/elements/1.1/" xmlns:v'),
+};
+const OTHER = 'xmlns:srv="https://elsewhere.example"';
+const NOT_SRV = usual.replace(`xmlns:srv="${NS}"`, OTHER);
+const MIXED = channel(plain(`<srv:Meta ${OTHER}><srv:Title>Not this</srv:Title></srv:Meta><srv:Meta><x:Title xmlns:x="https://elsewhere.example">Nor this <b/></x:Title><srv:Title>A clip</srv:Title></srv:Meta>${SOURCES}`));
+const SKIPPED = [META, `${META}<srv:sources></srv:sources>`, `${META}<srv:sources><srv:source mime="video/mp4"/></srv:sources>`, ''];
+
+test('finds srv elements by namespace, whatever the prefix', () => {
+  const expected = parseFeed(usual);
+  assert.equal(expected.videos[0].meta.title, 'A clip');
+  for (const [name, xml] of Object.entries(SAME_FEED)) assert.deepEqual(parseFeed(xml), expected, name);
+  assert.equal(parseFeed(MIXED).videos[0].meta.title, 'A clip');
+});
+
 test("rejects what isn't a srv feed", () => {
-  const bad = {
-    'no owner': channel(item()),
-    'no meta': channel(`${owner}<item><guid>g</guid>${sources}</item>`),
-    'no title': channel(`${owner}${item('<srv:Description>d</srv:Description>')}`),
-    'no sources': channel(`${owner}<item><srv:Meta><srv:Title>t</srv:Title></srv:Meta></item>`),
-    'width only': channel(`${owner}<item><srv:Meta><srv:Title>t</srv:Title></srv:Meta><srv:sources><srv:source url="u" mime="m" width="1"/></srv:sources></item>`),
-    'unknown access': channel(`${owner}<srv:access mode="secret"/>`),
-    'not RSS': '<html><body>hello</body></html>',
-  };
-  for (const [name, xml] of Object.entries(bad)) assert.throws(() => parseFeed(xml), FeedError, name);
+  for (const xml of [NOT_SRV, bare, '<html><body>hello</body></html>', '']) assert.throws(() => parseFeed(xml), FeedError, xml);
+});
+
+test("one bad video doesn't hide the rest", () => {
+  for (const bad of SKIPPED) assert.equal(parseFeed(channel(plain(bad) + plain(META + SOURCES))).videos.length, 1, bad);
+  assert.equal(parseFeed(channel(`<item>${SOURCES}</item>`)).videos.length, 0);
+});
+
+test('makes up for what a video is missing', () => {
+  for (const meta of ['', '<srv:Meta></srv:Meta>']) {
+    const { title, description } = parseFeed(channel(plain(meta + SOURCES))).videos[0].meta;
+    assert.deepEqual([title, description], ['Plain', 'Words']);
+  }
+  const [video] = parseFeed(channel(plain(`${META}<srv:comments/><srv:sources><srv:source url="https://h/x"/><srv:source url="https://h/a" mime="video/mp4" width="1"/></srv:sources>`))).videos;
+  assert.equal(video.commentUrl, null);
+  assert.deepEqual(video.sources, [{ url: 'https://h/a', mime: 'video/mp4', dimensions: null }]);
+});
+
+test("a channel's mistakes are left out, and unknown access is for members", () => {
+  assert.deepEqual(parseFeed(channel('<srv:related/><srv:related url="https://a"/>')).related, ['https://a']);
+  for (const access of ['<srv:access mode="secret"/>', '<srv:access/>']) assert.equal(parseFeed(channel(access)).access, 'teaser');
 });
 
 test('finds videos, and knows which are locked', () => {

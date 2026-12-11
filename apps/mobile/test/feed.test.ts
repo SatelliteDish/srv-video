@@ -9,6 +9,28 @@ const owner = '<srv:owner><srv:RSAKeyValue><srv:Modulus>2615</srv:Modulus><srv:E
 const sources = '<srv:sources><srv:source url="https://h/stream/a" mime="video/mp4" width="1920" height="1080"/><srv:source url="https://h/stream/a/hls" mime="application/vnd.apple.mpegurl"/></srv:sources>';
 const item = (meta = '<srv:Title>A clip</srv:Title>', extra = '') => `<item><title>A clip</title><guid isPermaLink="false">g1</guid><srv:Meta>${meta}</srv:Meta>${extra}${sources}</item>`;
 
+const NS = 'https://srv-video.org/ns/1.0';
+const META = '<srv:Meta><srv:Title>A clip</srv:Title></srv:Meta>';
+const SOURCES = '<srv:sources><srv:source url="https://h/a.mp4" mime="video/mp4"/></srv:sources>';
+const plain = (inner: string) => `<item><title>Plain</title><description>Words</description><guid>g</guid>${inner}</item>`;
+const usual = channel(plain(META + SOURCES));
+const bare = usual.replace(` xmlns:srv="${NS}"`, '');
+const decl = ` xmlns:srv="${NS}"`;
+
+// The same feeds as the tests in core/src/feed/mod.rs, so that every client reads them alike.
+const SAME_FEED = {
+  'another prefix': usual.replaceAll('srv:', 'v:').replace('xmlns:srv', 'xmlns:v'),
+  'declared on the channel': bare.replace('<channel>', `<channel${decl}>`),
+  'declared on the item': bare.replace('<item>', `<item${decl}>`),
+  'declared on each element': bare.replace('<srv:Meta>', `<srv:Meta${decl}>`).replace('<srv:sources>', `<srv:sources${decl}>`),
+  'the default namespace': bare.replace('<srv:Meta>', `<Meta xmlns="${NS}">`).replace('<srv:sources>', `<sources xmlns="${NS}">`).replaceAll('srv:', ''),
+  'srv: meaning something else': usual.replaceAll('srv:', 'v:').replace('xmlns:srv', 'xmlns:srv="http://purl.org/dc/elements/1.1/" xmlns:v'),
+};
+const OTHER = 'xmlns:srv="https://elsewhere.example"';
+const NOT_SRV = usual.replace(`xmlns:srv="${NS}"`, OTHER);
+const MIXED = channel(plain(`<srv:Meta ${OTHER}><srv:Title>Not this</srv:Title></srv:Meta><srv:Meta><x:Title xmlns:x="https://elsewhere.example">Nor this <b/></x:Title><srv:Title>A clip</srv:Title></srv:Meta>${SOURCES}`));
+const SKIPPED = [META, `${META}<srv:sources></srv:sources>`, `${META}<srv:sources><srv:source mime="video/mp4"/></srv:sources>`, ''];
+
 describe('parseFeed', () => {
   test('reads a whole feed', () => {
     const feed = parseFeed(channel(`<image><url>https://h/i.png</url></image>${owner}<srv:access mode="teaser"/><srv:related url="https://o/a.xml"/><srv:related url="https://o/b.xml"/>${item(
@@ -60,20 +82,40 @@ describe('parseFeed', () => {
     expect(meta.tags).toEqual(['1e5']);
   });
 
-  test('defaults to public, and rejects unknown modes', () => {
+  test('defaults to public, and takes unknown modes to be for members', () => {
     expect(parseFeed(channel(owner)).access).toBe('public');
-    expect(() => parseFeed(channel(`${owner}<srv:access mode="secret"/>`))).toThrow(FeedError);
+    for (const access of ['<srv:access mode="secret"/>', '<srv:access/>']) expect(parseFeed(channel(access)).access).toBe('teaser');
   });
 
-  test.each([
-    ['no owner', channel(item())],
-    ['no meta', channel(`${owner}<item><guid>g</guid>${sources}</item>`)],
-    ['no title', channel(`${owner}${item('<srv:Description>d</srv:Description>')}`)],
-    ['no sources', channel(`${owner}<item><srv:Meta><srv:Title>t</srv:Title></srv:Meta></item>`)],
-    ['bad modulus', channel('<srv:owner><srv:RSAKeyValue><srv:Modulus>abc</srv:Modulus><srv:Exponent>3</srv:Exponent></srv:RSAKeyValue></srv:owner>')],
-    ['width only', channel(`${owner}<item><srv:Meta><srv:Title>t</srv:Title></srv:Meta><srv:sources><srv:source url="u" mime="m" width="1"/></srv:sources></item>`)],
-    ['not RSS', '<html><body>hello</body></html>'],
-  ])('rejects %s', (_name, xml) => expect(() => parseFeed(xml)).toThrow(FeedError));
+  test('finds srv elements by namespace, whatever the prefix', () => {
+    const expected = parseFeed(usual);
+    expect(expected.videos[0].meta.title).toBe('A clip');
+    for (const xml of Object.values(SAME_FEED)) expect(parseFeed(xml)).toEqual(expected);
+    expect(parseFeed(MIXED).videos[0].meta.title).toBe('A clip');
+  });
+
+  test.each([NOT_SRV, bare, '<html><body>hello</body></html>', ''])("rejects what isn't a srv feed: %s", (xml) => expect(() => parseFeed(xml)).toThrow(FeedError));
+
+  test("one bad video doesn't hide the rest", () => {
+    for (const bad of SKIPPED) expect(parseFeed(channel(plain(bad) + plain(META + SOURCES))).videos).toHaveLength(1);
+    expect(parseFeed(channel(`<item>${SOURCES}</item>`)).videos).toEqual([]);
+  });
+
+  test('makes up for what a video is missing', () => {
+    for (const meta of ['', '<srv:Meta></srv:Meta>']) {
+      expect(parseFeed(channel(plain(meta + SOURCES))).videos[0].meta).toMatchObject({ title: 'Plain', description: 'Words' });
+    }
+    const [video] = parseFeed(channel(plain(`${META}<srv:comments/><srv:sources><srv:source url="https://h/x"/><srv:source url="https://h/a" mime="video/mp4" width="1"/></srv:sources>`))).videos;
+    expect(video.commentUrl).toBeNull();
+    expect(video.sources).toEqual([{ url: 'https://h/a', mime: 'video/mp4', dimensions: null }]);
+  });
+
+  test("a channel's mistakes are left out", () => {
+    expect(parseFeed(channel('<srv:related/><srv:related url="https://a"/>')).related).toEqual(['https://a']);
+    for (const bad of ['', '<srv:owner/>', '<srv:owner><srv:RSAKeyValue><srv:Modulus>abc</srv:Modulus><srv:Exponent>3</srv:Exponent></srv:RSAKeyValue></srv:owner>']) {
+      expect(parseFeed(channel(bad)).owner).toBeNull();
+    }
+  });
 
   test('a reference titled like an object key is only data', () => {
     const feed = parseFeed(channel(`${owner}${item('<srv:Title>t</srv:Title><srv:Reference title="__proto__">https://a</srv:Reference>')}`));

@@ -52,7 +52,8 @@ pub async fn feeds_name_their_owner(ctx: Arc<Ctx>) -> Result<()> {
     let res = ctx.get(&format!("/feeds/{slug}.xml")).send().await?.ok()?;
     ensure!(res.header("content-type").is_some_and(|t| t.starts_with("application/rss+xml")), "feed type: {:?}", res.header("content-type"));
     let feed = ctx.feed(&slug, None).await?;
-    check_eq!(account::fingerprint(&feed.owner), ctx.admin().fingerprint(), "the key in the feed");
+    let owner = feed.owner.as_ref().context("the feed has no owner")?;
+    check_eq!(account::fingerprint(owner), ctx.admin().fingerprint(), "the key in the feed");
     Ok(())
 }
 

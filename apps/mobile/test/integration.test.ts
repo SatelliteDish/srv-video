@@ -107,7 +107,7 @@ suite('against a real daemon', () => {
     expect(v.meta.title).toBe('First');
     expect(v.meta.tags).toEqual(['cats']);
     expect(v.sources[0].mime).toBe('video/mp4');
-    const hash = crypto.createHash('sha256').update(spkiDer(feed.owner.modulus, feed.owner.exponent)).digest('hex');
+    const hash = crypto.createHash('sha256').update(spkiDer(feed.owner!.modulus, feed.owner!.exponent)).digest('hex');
     expect(hash).toBe(admin.fingerprint);
   });
 

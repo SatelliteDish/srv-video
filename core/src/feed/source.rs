@@ -2,7 +2,7 @@ use rss::extension::Extension;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-use super::{FeedError, ext};
+use super::{FeedError, ext::{self, Problems}};
 use crate::protocol::HLS_MIME;
 
 pub(super) const SOURCE_KEY: &str = "source";
@@ -90,24 +90,24 @@ impl From<VideoSource> for Extension {
     }
 }
 
-impl TryFrom<&Extension> for VideoSource {
-    type Error = FeedError;
-
-    fn try_from(src: &Extension) -> Result<Self, Self::Error> {
-        let width = src.attrs.get(WIDTH_ATTR);
-        let height = src.attrs.get(HEIGHT_ATTR);
-        let dimensions = match (width, height) {
-            (Some(w), Some(h)) => Some((ext::parse(WIDTH_ATTR, w)?, ext::parse(HEIGHT_ATTR, h)?)),
-            (None, None) => None,
-            (Some(_), None) => return Err(FeedError::MissingRequiredField(HEIGHT_ATTR.into())),
-            (None, Some(_)) => return Err(FeedError::MissingRequiredField(WIDTH_ATTR.into())),
-        };
-
+impl VideoSource {
+    /// A size that doesn't make sense is the same as not knowing it, but a source can't be used
+    /// without its URL and type.
+    pub(super) fn read(src: &Extension, problems: &mut Problems) -> Result<Self, FeedError> {
         Ok(VideoSource {
             url: ext::required_attr(src, URL_ATTR)?,
             mime: ext::required_attr(src, MIME_ATTR)?,
-            dimensions,
+            dimensions: ext::noted(dimensions(src), problems).flatten(),
         })
+    }
+}
+
+fn dimensions(src: &Extension) -> Result<Option<(u64, u64)>, FeedError> {
+    match (src.attrs.get(WIDTH_ATTR), src.attrs.get(HEIGHT_ATTR)) {
+        (Some(w), Some(h)) => Ok(Some((ext::parse(WIDTH_ATTR, w)?, ext::parse(HEIGHT_ATTR, h)?))),
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(FeedError::MissingRequiredField(HEIGHT_ATTR.into())),
+        (None, Some(_)) => Err(FeedError::MissingRequiredField(WIDTH_ATTR.into())),
     }
 }
 
@@ -127,7 +127,9 @@ pub(super) mod tests {
     fn round_trips_with_and_without_dimensions() {
         for src in [sample(), VideoSource { dimensions: None, ..sample() }] {
             let ext: Extension = src.clone().into();
-            assert_eq!(src, VideoSource::try_from(&ext).unwrap());
+            let mut problems = Problems::new();
+            assert_eq!(src, VideoSource::read(&ext, &mut problems).unwrap());
+            assert!(problems.is_empty());
         }
     }
 
@@ -196,16 +198,24 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn rejects_half_specified_dimensions() {
-        let mut ext: Extension = sample().into();
-        ext.attrs.remove(HEIGHT_ATTR);
-        assert!(VideoSource::try_from(&ext).is_err());
+    fn sizes_that_dont_make_sense_are_unknown() {
+        let mut half: Extension = sample().into();
+        half.attrs.remove(HEIGHT_ATTR);
+        let mut wide: Extension = sample().into();
+        wide.attrs.insert(WIDTH_ATTR.into(), "wide".into());
+        for ext in [half, wide] {
+            let mut problems = Problems::new();
+            assert_eq!(VideoSource::read(&ext, &mut problems).unwrap(), VideoSource { dimensions: None, ..sample() });
+            assert_eq!(problems.len(), 1);
+        }
     }
 
     #[test]
-    fn rejects_non_numeric_dimensions() {
-        let mut ext: Extension = sample().into();
-        ext.attrs.insert(WIDTH_ATTR.into(), "wide".into());
-        assert!(matches!(VideoSource::try_from(&ext), Err(FeedError::InvalidField { .. })));
+    fn a_source_needs_its_url_and_type() {
+        for attr in [URL_ATTR, MIME_ATTR] {
+            let mut ext: Extension = sample().into();
+            ext.attrs.remove(attr);
+            assert!(VideoSource::read(&ext, &mut Problems::new()).is_err(), "{attr}");
+        }
     }
 }

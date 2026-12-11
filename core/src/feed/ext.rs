@@ -65,10 +65,17 @@ pub fn into_extension_map(exts: impl IntoIterator<Item = Extension>) -> Extensio
 
 // ---- Reading ----
 
-/// The srv elements of a `Channel`/`Item`.
-pub fn srv_elements(map: &ExtensionMap) -> Result<&Children, FeedError> {
+/// What was wrong with a feed, but not wrong enough to refuse it.
+pub type Problems = Vec<FeedError>;
+
+/// `result`'s value, or none if it's an error, which is noted in `problems`.
+pub fn noted<T>(result: Result<T, FeedError>, problems: &mut Problems) -> Option<T> {
+    result.map_err(|problem| problems.push(problem)).ok()
+}
+
+/// The srv elements of a `Channel`/`Item`, if it has any.
+pub fn srv_elements(map: &ExtensionMap) -> Option<&Children> {
     map.get(EXTENSION_PREFIX)
-        .ok_or_else(|| FeedError::MissingRequiredField(format!("{EXTENSION_PREFIX} namespace").into()))
 }
 
 pub fn first<'a>(map: &'a Children, local: &str) -> Option<&'a Extension> {
@@ -97,13 +104,13 @@ pub fn required_text(map: &Children, local: &str) -> Result<String, FeedError> {
 
 /// The element's text, if it has any. An empty optional element is the same as a missing one,
 /// so it can't make a whole feed unreadable.
-pub fn optional_text(map: &Children, local: &str) -> Result<Option<String>, FeedError> {
-    Ok(first(map, local).and_then(|e| e.value.clone()).filter(|v| !v.is_empty()))
+pub fn optional_text(map: &Children, local: &str) -> Option<String> {
+    first(map, local).and_then(|e| e.value.clone()).filter(|v| !v.is_empty())
 }
 
 /// The text of every such element, skipping empty ones.
-pub fn all_text(map: &Children, local: &str) -> Result<Vec<String>, FeedError> {
-    Ok(all(map, local).iter().filter_map(|e| e.value.clone()).filter(|v| !v.is_empty()).collect())
+pub fn all_text(map: &Children, local: &str) -> Vec<String> {
+    all(map, local).iter().filter_map(|e| e.value.clone()).filter(|v| !v.is_empty()).collect()
 }
 
 pub fn required_attr(ext: &Extension, key: &str) -> Result<String, FeedError> {

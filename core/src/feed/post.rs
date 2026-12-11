@@ -3,7 +3,8 @@ use rss::{Guid, Item};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    FeedError, VideoMetadata, VideoRef, VideoSource, ext,
+    FeedError, VideoMetadata, VideoRef, VideoSource,
+    ext::{self, Problems},
     metadata::METADATA_KEY,
     source::SOURCE_KEY,
 };
@@ -65,26 +66,42 @@ impl From<VideoPost> for Item {
     }
 }
 
-impl TryFrom<&Item> for VideoPost {
-    type Error = FeedError;
-
-    fn try_from(item: &Item) -> Result<Self, Self::Error> {
+impl VideoPost {
+    /// Reads what it can, or gives nothing if there's no video to show or nothing to call it. An
+    /// item with no srv elements is something else, such as a blog post, and isn't a problem.
+    pub(super) fn read(item: &Item, problems: &mut Problems) -> Option<Self> {
         let srv = ext::srv_elements(&item.extensions)?;
-        let url_of = |key| ext::first(srv, key).map(|e| ext::required_attr(e, URL_ATTR)).transpose();
 
-        let src_set = ext::all(&ext::require(srv, SOURCES_KEY)?.children, SOURCE_KEY)
+        let sources = ext::noted(ext::require(srv, SOURCES_KEY), problems)?;
+        let src_set: Vec<_> = ext::all(&sources.children, SOURCE_KEY)
             .iter()
-            .map(VideoSource::try_from)
-            .collect::<Result<_, _>>()?;
+            .filter_map(|source| {
+                let source = VideoSource::read(source, problems);
+                ext::noted(source, problems)
+            })
+            .collect();
+        if src_set.is_empty() {
+            problems.push(FeedError::MissingRequiredField(ext::qualified(SOURCE_KEY).into()));
+            return None;
+        }
 
-        Ok(VideoPost {
+        let mut meta = ext::noted(ext::require(srv, METADATA_KEY), problems)
+            .map(|meta| VideoMetadata::read(meta, problems))
+            .unwrap_or_default();
+        if meta.title.is_empty() {
+            meta.title = item.title.clone().filter(|title| !title.is_empty())?;
+            meta.description = meta.description.or_else(|| item.description.clone().filter(|d| !d.is_empty()));
+        }
+
+        let mut url_of = |key| ext::first(srv, key).and_then(|e| ext::noted(ext::required_attr(e, URL_ATTR), problems));
+        Some(VideoPost {
             guid: item.guid.as_ref().map(|g| g.value.clone()),
-            meta: VideoMetadata::try_from(ext::require(srv, METADATA_KEY)?)?,
-            // Nothing depends on it, so one that can't be read isn't worth refusing a feed over.
+            meta,
+            // Nothing depends on it, so one that can't be read isn't worth mentioning.
             published: item.pub_date.as_deref().and_then(|at| DateTime::parse_from_rfc2822(at.trim()).ok()?.timestamp().try_into().ok()),
-            comment_url: url_of(COMMENTS_KEY)?,
-            rating_url: url_of(RATINGS_KEY)?,
-            views_url: url_of(VIEWS_KEY)?,
+            comment_url: url_of(COMMENTS_KEY),
+            rating_url: url_of(RATINGS_KEY),
+            views_url: url_of(VIEWS_KEY),
             src_set,
         })
     }
@@ -112,7 +129,9 @@ pub(super) mod tests {
         let bare = VideoPost { guid: None, published: None, comment_url: None, rating_url: None, views_url: None, ..sample() };
         for post in [sample(), bare] {
             let item: Item = post.clone().into();
-            assert_eq!(post, VideoPost::try_from(&item).unwrap());
+            let mut problems = Problems::new();
+            assert_eq!(Some(post), VideoPost::read(&item, &mut problems));
+            assert!(problems.is_empty());
         }
     }
 
@@ -129,7 +148,7 @@ pub(super) mod tests {
             (None, None),
         ] {
             item.pub_date = date.map(Into::into);
-            assert_eq!(VideoPost::try_from(&item).unwrap().published, expected, "{date:?}");
+            assert_eq!(VideoPost::read(&item, &mut Problems::new()).unwrap().published, expected, "{date:?}");
         }
     }
 

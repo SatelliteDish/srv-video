@@ -3,7 +3,7 @@ import { checkLink } from '../src/host/links';
 import type { WatchDeps } from '../src/watch/fetch';
 
 const FEED = `<rss version="2.0" xmlns:srv="https://srv-video.org/ns/1.0"><channel><title>T</title><srv:owner><srv:RSAKeyValue><srv:Modulus>3</srv:Modulus><srv:Exponent>3</srv:Exponent></srv:RSAKeyValue></srv:owner>
-<item><guid>g</guid><srv:Meta><srv:Title>x</srv:Title></srv:Meta><srv:sources/></item></channel></rss>`;
+<item><guid>g</guid><srv:Meta><srv:Title>x</srv:Title></srv:Meta><srv:sources><srv:source url="https://h/a" mime="video/mp4"/></srv:sources></item></channel></rss>`;
 
 function deps(status: number, body: string): WatchDeps {
   const fetch = (async () => new Response(body, { status })) as unknown as Fetch;

@@ -49,7 +49,7 @@ pub async fn private_feeds_are_for_members(ctx: Arc<Ctx>) -> Result<()> {
     ctx.get(&feed_uri).token(&owner).send().await?.ok()?;
     let res = ctx.get(&feed_uri).token(&member_token).send().await?.ok()?;
     check_eq!(res.header("cache-control"), Some("private, no-store"), "the caching of a personal feed");
-    let feed = srv_core::feed::Feed::from_xml(&res.body)?;
+    let feed = crate::harness::parse_feed(&res.body)?;
     check_eq!(feed.access, Access::Private, "the feed's access");
     let post = &feed.videos[0];
     let stream = post.src_set[0].url.clone();

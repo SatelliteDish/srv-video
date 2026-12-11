@@ -243,7 +243,7 @@ impl Ctx {
         if let Some(token) = token {
             req = req.token(token);
         }
-        Ok(Feed::from_xml(&req.send().await?.ok()?.body)?)
+        parse_feed(&req.send().await?.ok()?.body)
     }
 
     pub async fn set_access(&self, token: &str, slug: &str, mode: &str) -> Result<Res> {
@@ -378,6 +378,14 @@ impl Ctx {
         let message = format!("{kind}\n{audience}\n{target}\n{at_ms}\n{}", vote.unwrap_or("none"));
         json!({ "public_key": pem(who), "audience": audience, "vote": vote, "rated_at_ms": at_ms, "signature": who.sign(message.as_bytes()) })
     }
+}
+
+/// Parses a feed, failing if there's anything wrong with it, even if clients would put up with it.
+pub fn parse_feed(xml: &[u8]) -> Result<Feed> {
+    let (feed, problems) = Feed::from_xml_with_problems(xml)?;
+    let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    ensure!(problems.is_empty(), "the feed has mistakes in it: {}", problems.join("; "));
+    Ok(feed)
 }
 
 pub fn pem(who: &Account) -> String {

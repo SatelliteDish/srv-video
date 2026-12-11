@@ -160,11 +160,9 @@ fn from_row(row: &Row) -> rusqlite::Result<FollowedFeed> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsa::RsaPrivateKey;
 
     fn feed(title: &str) -> Feed {
-        let key = RsaPrivateKey::new(&mut rand::thread_rng(), 512).unwrap().to_public_key();
-        Feed { description: format!("{title} description"), ..Feed::new(title.into(), key) }
+        Feed { description: format!("{title} description"), ..Feed::new(title.into()) }
     }
 
     #[test]

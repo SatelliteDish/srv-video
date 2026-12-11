@@ -366,7 +366,7 @@ impl WatchMode {
             }
             Message::OpenVideo(post) => {
                 let feed_title = self.feed.as_ref().map_or_else(String::new, |p| p.title().to_string());
-                let owner = self.feed.as_ref().and_then(|p| p.feed()).map(|f| account::fingerprint(&f.owner));
+                let owner = self.feed.as_ref().and_then(|p| p.feed()).and_then(|f| f.owner.as_ref()).map(account::fingerprint);
                 // A teaser's videos only play for members.
                 let locked = self.feed.as_ref().is_some_and(|p| !p.member && p.feed().is_some_and(|f| f.access.members_only()));
                 let feed_url = self.feed.as_ref().map_or_else(String::new, |p| p.url.clone());

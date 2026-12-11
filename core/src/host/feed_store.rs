@@ -309,7 +309,7 @@ pub fn render_for(host: &Host, slug: &str, access_token: Option<&str>) -> Result
         image,
         access: info.access,
         related,
-        owner: account::public_key_from_pem(&owner_key)?,
+        owner: Some(account::public_key_from_pem(&owner_key)?),
         videos: video::posts(host, slug, info.access, token)?,
     })
 }
@@ -412,7 +412,7 @@ pub(crate) mod tests {
 
         let feed = render(&host, "a").unwrap();
         assert_eq!(feed.title, "A");
-        assert_eq!(account::fingerprint(&feed.owner), owner.fingerprint());
+        assert_eq!(account::fingerprint(feed.owner.as_ref().unwrap()), owner.fingerprint());
         // Survives the trip viewers make.
         assert_eq!(Feed::from_xml(&feed.clone().to_xml().unwrap()).unwrap(), feed);
     }

@@ -3,6 +3,7 @@
 // ever produces plain data. All of it can be passed from a server component to a client one.
 import { XMLParser } from 'fast-xml-parser';
 
+import { type Node, isNode, normalize } from './namespace.js';
 import { formatVideoRef, parseVideoRef } from './url.js';
 
 export const HLS_MIME = 'application/vnd.apple.mpegurl';
@@ -61,8 +62,6 @@ export interface Feed {
 /** What's wrong with something that was meant to be a feed. */
 export class FeedError extends Error {}
 
-const REPEATED = new Set(['item', 'srv:related', 'srv:Tag', 'srv:Related', 'srv:Reference', 'srv:source']);
-
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@',
@@ -70,12 +69,8 @@ const parser = new XMLParser({
   parseTagValue: false,
   parseAttributeValue: false,
   trimValues: true,
-  isArray: (name) => REPEATED.has(name),
 });
 
-type Node = Record<string, unknown>;
-
-const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && !Array.isArray(v);
 const asNode = (v: unknown): Node => (isNode(v) ? v : {});
 const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
@@ -85,47 +80,39 @@ function text(v: unknown): string | null {
   return typeof raw === 'string' && raw !== '' ? raw : null;
 }
 
-function required(parent: Node, name: string): Node {
-  // An empty `<srv:sources/>` parses as '', and still counts as present.
-  if (parent[name] === undefined) throw new FeedError(`Missing required field "${name}"`);
-  return asNode(parent[name]);
+function attr(node: unknown, name: string): string | null {
+  const value = asNode(node)[`@${name}`];
+  return typeof value === 'string' ? value : null;
 }
 
-function requiredAttr(node: unknown, attr: string, element: string): string {
-  const value = asNode(node)[`@${attr}`];
-  if (typeof value !== 'string') throw new FeedError(`Missing required field "${attr}" on "${element}"`);
-  return value;
-}
+const present = <T,>(v: T | null): v is T => v !== null;
 
-const texts = (v: unknown): string[] => asList(v).map(text).filter((t): t is string => t !== null);
+const texts = (v: unknown): string[] => asList(v).map(text).filter(present);
 
-function parseSource(node: unknown): VideoSource {
-  const width = asNode(node)['@width'];
-  const height = asNode(node)['@height'];
-  if ((width === undefined) !== (height === undefined)) throw new FeedError('A source needs both width and height, or neither');
-  let dimensions: [number, number] | null = null;
-  if (typeof width === 'string' && typeof height === 'string') {
-    if (!/^\d+$/.test(width) || !/^\d+$/.test(height)) throw new FeedError(`Invalid source size "${width}x${height}"`);
-    dimensions = [Number(width), Number(height)];
-  }
-  return { url: requiredAttr(node, 'url', 'srv:source'), mime: requiredAttr(node, 'mime', 'srv:source'), dimensions };
+/** A source can't be used without its URL and type. A size that doesn't make sense is an unknown one. */
+function parseSource(node: unknown): VideoSource | null {
+  const url = attr(node, 'url');
+  const mime = attr(node, 'mime');
+  const width = attr(node, 'width');
+  const height = attr(node, 'height');
+  if (url === null || mime === null) return null;
+  const sized = width !== null && height !== null && /^\d+$/.test(width) && /^\d+$/.test(height);
+  return { url, mime, dimensions: sized ? [Number(width), Number(height)] : null };
 }
 
 function parseMeta(meta: Node): VideoMeta {
-  const title = text(meta['srv:Title']);
-  if (title === null) throw new FeedError('Missing required field "srv:Title"');
   // A list rather than an object, so that a heading like `__proto__` is only ever data.
   const references: Reference[] = [];
   for (const node of asList(meta['srv:Reference'])) {
-    const heading = requiredAttr(node, 'title', 'srv:Reference');
+    const heading = attr(node, 'title');
     const url = text(node);
-    if (url === null) continue;
+    if (heading === null || url === null) continue;
     const group = references.find((r) => r.title === heading);
     if (group) group.urls.push(url);
     else references.push({ title: heading, urls: [url] });
   }
   return {
-    title,
+    title: text(meta['srv:Title']) ?? '',
     thumbnail: text(meta['srv:Thumbnail']),
     description: text(meta['srv:Description']),
     tags: texts(meta['srv:Tag']),
@@ -134,54 +121,62 @@ function parseMeta(meta: Node): VideoMeta {
   };
 }
 
-const urlOf = (item: Node, name: string): string | null => (item[name] === undefined ? null : requiredAttr(item[name], 'url', name));
-
 /** An RSS date. Nothing depends on it, so one that can't be read isn't worth refusing a feed over. */
 function parseDate(value: string | null): number | null {
   const ms = value === null ? NaN : Date.parse(value);
   return ms >= 0 ? Math.floor(ms / 1000) : null;
 }
 
-function parseItem(item: Node): Video {
+/** Reads what it can, or gives nothing if there's no video to show or nothing to call it. */
+function parseItem(item: Node): Video | null {
+  const sources = asList(asNode(item['srv:sources'])['srv:source']).map(parseSource).filter(present);
+  if (sources.length === 0) return null;
+  const meta = parseMeta(asNode(item['srv:Meta']));
+  if (meta.title === '') {
+    const title = text(item.title);
+    if (title === null) return null;
+    meta.title = title;
+    meta.description ??= text(item.description);
+  }
   return {
     guid: text(item.guid),
     published: parseDate(text(item.pubDate)),
-    meta: parseMeta(required(item, 'srv:Meta')),
-    commentUrl: urlOf(item, 'srv:comments'),
-    ratingUrl: urlOf(item, 'srv:ratings'),
-    viewsUrl: urlOf(item, 'srv:views'),
-    sources: asList(required(item, 'srv:sources')['srv:source']).map(parseSource),
+    meta,
+    commentUrl: attr(item['srv:comments'], 'url'),
+    ratingUrl: attr(item['srv:ratings'], 'url'),
+    viewsUrl: attr(item['srv:views'], 'url'),
+    sources,
   };
 }
 
+/** A mode this doesn't know still means it isn't for everyone. */
 function parseAccess(channel: Node): Access {
   if (channel['srv:access'] === undefined) return 'public';
-  const mode = requiredAttr(channel['srv:access'], 'mode', 'srv:access').trim().toLowerCase();
-  if (mode === 'public' || mode === 'private' || mode === 'teaser') return mode;
-  throw new FeedError(`"srv:access" had an unexpected value of "${mode}"`);
+  const mode = attr(channel['srv:access'], 'mode')?.trim().toLowerCase();
+  return mode === 'public' || mode === 'private' ? mode : 'teaser';
 }
 
-/** Parses a feed's XML. A malformed video fails the whole feed, as in the other srv clients. */
+/** Parses a feed's XML. Parts of it that can't be used are left out, so one mistake doesn't hide everything else. */
 export function parseFeed(xml: string): Feed {
-  let doc: unknown;
+  let doc: Node;
+  let declared: boolean;
   try {
-    doc = parser.parse(xml);
+    ({ doc, declared } = normalize(asNode(parser.parse(xml))));
   } catch (e) {
     throw new FeedError(`Feed could not be parsed as RSS: ${(e as Error).message}`);
   }
-  const rss = asNode(doc).rss;
+  const rss = doc.rss;
   if (!isNode(rss) || !isNode(rss.channel)) throw new FeedError('Feed could not be parsed as RSS: no <rss><channel>');
+  if (!declared) throw new FeedError("This is an RSS feed, but not a srv one: it doesn't declare the srv namespace");
   const channel = rss.channel;
-  // Every srv feed names its owner. It isn't used here, but tells one apart from any other RSS.
-  required(channel, 'srv:owner');
   return {
     title: text(channel.title) ?? '',
     link: text(channel.link) ?? '',
     description: text(channel.description) ?? '',
     image: text(asNode(channel.image).url),
     access: parseAccess(channel),
-    related: asList(channel['srv:related']).map((r) => requiredAttr(r, 'url', 'srv:related')),
-    videos: asList(channel.item).map((i) => parseItem(asNode(i))),
+    related: asList(channel['srv:related']).map((r) => attr(r, 'url')).filter(present),
+    videos: asList(channel.item).map((i) => parseItem(asNode(i))).filter(present),
   };
 }
 

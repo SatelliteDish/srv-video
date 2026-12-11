@@ -511,8 +511,7 @@ mod tests {
     }
 
     fn feed(videos: Vec<VideoPost>) -> Arc<Feed> {
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 512).unwrap().to_public_key();
-        Arc::new(Feed { videos, ..Feed::new("f".into(), key) })
+        Arc::new(Feed { videos, ..Feed::new("f".into()) })
     }
 
     fn ids(chunk: &[Recommendation]) -> HashSet<String> {
@@ -623,8 +622,7 @@ mod tests {
     #[test]
     fn explore_ranks_the_most_recommended_first() {
         let with_related = |urls: &[&str]| {
-            let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 512).unwrap().to_public_key();
-            Arc::new(Feed { related: urls.iter().map(|u| u.to_string()).collect(), ..Feed::new("f".into(), key) })
+            Arc::new(Feed { related: urls.iter().map(|u| u.to_string()).collect(), ..Feed::new("f".into()) })
         };
         let frontier = [
             with_related(&["https://x/1.xml", "https://x/2.xml", "https://x/2.xml"]),

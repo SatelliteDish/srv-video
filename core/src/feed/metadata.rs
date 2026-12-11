@@ -2,7 +2,7 @@ use rss::extension::Extension;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use super::{FeedError, ext};
+use super::ext::{self, Problems};
 
 pub(super) const METADATA_KEY: &str = "Meta";
 const TITLE_KEY: &str = "Title";
@@ -54,28 +54,27 @@ impl From<VideoMetadata> for Extension {
     }
 }
 
-impl TryFrom<&Extension> for VideoMetadata {
-    type Error = FeedError;
-
-    fn try_from(meta: &Extension) -> Result<Self, Self::Error> {
+impl VideoMetadata {
+    /// Takes the `srv:Meta` element itself. The title is empty if there isn't one.
+    pub(super) fn read(meta: &Extension, problems: &mut Problems) -> Self {
         let fields = &meta.children;
 
         let mut references: HashMap<String, Vec<String>> = HashMap::new();
         for reference in ext::all(fields, REFERENCE_KEY) {
-            let title = ext::required_attr(reference, REFERENCE_TITLE_ATTR)?;
+            let Some(title) = ext::noted(ext::required_attr(reference, REFERENCE_TITLE_ATTR), problems) else { continue };
             if let Some(url) = reference.value.clone().filter(|url| !url.is_empty()) {
                 references.entry(title).or_default().push(url);
             }
         }
 
-        Ok(VideoMetadata {
-            title: ext::required_text(fields, TITLE_KEY)?,
-            thumbnail: ext::optional_text(fields, THUMBNAIL_KEY)?,
-            description: ext::optional_text(fields, DESCRIPTION_KEY)?,
-            tags: ext::all_text(fields, TAG_KEY)?,
-            related: ext::all_text(fields, RELATED_KEY)?,
+        VideoMetadata {
+            title: ext::noted(ext::required_text(fields, TITLE_KEY), problems).unwrap_or_default(),
+            thumbnail: ext::optional_text(fields, THUMBNAIL_KEY),
+            description: ext::optional_text(fields, DESCRIPTION_KEY),
+            tags: ext::all_text(fields, TAG_KEY),
+            related: ext::all_text(fields, RELATED_KEY),
             references,
-        })
+        }
     }
 }
 
@@ -102,22 +101,27 @@ pub(super) mod tests {
         let meta = sample();
         let ext: Extension = meta.clone().into();
         assert_eq!(ext.name, "srv:Meta");
-        assert_eq!(meta, VideoMetadata::try_from(&ext).unwrap());
+        assert_eq!(meta, read(&ext, 0));
     }
 
     #[test]
     fn optional_fields_may_be_absent() {
         let meta = VideoMetadata { title: "Only a title".into(), ..Default::default() };
         let ext: Extension = meta.clone().into();
-        assert_eq!(meta, VideoMetadata::try_from(&ext).unwrap());
+        assert_eq!(meta, read(&ext, 0));
     }
 
     #[test]
-    fn title_is_required() {
-        let ext = ext::parent(METADATA_KEY, []);
-        assert!(matches!(
-            VideoMetadata::try_from(&ext),
-            Err(FeedError::MissingRequiredField(_))
-        ));
+    fn what_cant_be_read_is_left_out() {
+        assert_eq!(read(&ext::parent(METADATA_KEY, []), 1), VideoMetadata::default());
+        let meta = ext::parent(METADATA_KEY, [ext::text(TITLE_KEY, "t"), ext::text(REFERENCE_KEY, "https://a")]);
+        assert_eq!(read(&meta, 1), VideoMetadata { title: "t".into(), ..Default::default() });
+    }
+
+    fn read(ext: &Extension, expected_problems: usize) -> VideoMetadata {
+        let mut problems = Problems::new();
+        let meta = VideoMetadata::read(ext, &mut problems);
+        assert_eq!(problems.len(), expected_problems, "{problems:?}");
+        meta
     }
 }

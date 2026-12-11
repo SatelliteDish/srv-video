@@ -25,6 +25,7 @@ const quietClient = (url: string, account: Account | null): ApiClient | null => 
 };
 
 export function ownerFingerprint(feed: Feed): string | null {
+  if (!feed.owner) return null;
   try { return sha256Hex(spkiDer(feed.owner.modulus, feed.owner.exponent)); } catch { return null; }
 }
 
