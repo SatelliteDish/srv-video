@@ -46,8 +46,8 @@ jobs:
         run: |
           file target/release/srv-daemon target/release/srv-host
           ! file target/release/srv-daemon target/release/srv-host | awk '/dynamically linked/ && !/static-pie/' | grep .
-      - run: deploy/packages/smoke-test.sh target/release
-      - run: deploy/packages/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} tar.gz target/release srv-daemon srv-host
+      - run: packaging/smoke-test.sh target/release
+      - run: packaging/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} tar.gz target/release srv-daemon srv-host
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -70,8 +70,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked -p srv-daemon -p srv-host
-      - run: deploy/packages/smoke-test.sh target/release
-      - run: deploy/packages/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} ${{ matrix.archive }} target/release srv-daemon${{ matrix.exe }} srv-host${{ matrix.exe }}
+      - run: packaging/smoke-test.sh target/release
+      - run: packaging/archive.sh srv-${{ needs.version.outputs.version }}-${{ matrix.target }} ${{ matrix.archive }} target/release srv-daemon${{ matrix.exe }} srv-host${{ matrix.exe }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -88,7 +88,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
       - run: cargo build --release --locked -p srv-gui -p srv-watch
-      - run: deploy/packages/archive.sh srv-desktop-${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu tar.gz target/release srv-gui srv-watch
+      - run: packaging/archive.sh srv-desktop-${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu tar.gz target/release srv-gui srv-watch
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-x86_64-unknown-linux-gnu
@@ -110,7 +110,7 @@ jobs:
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - run: |
           image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/srv"
-          docker build -f deploy/docker/Dockerfile -t "$image:${{ needs.version.outputs.version }}-${{ matrix.arch }}" .
+          docker build -f packaging/docker/Dockerfile -t "$image:${{ needs.version.outputs.version }}-${{ matrix.arch }}" .
           docker push "$image:${{ needs.version.outputs.version }}-${{ matrix.arch }}"
 
   image-manifest:
@@ -144,16 +144,16 @@ jobs:
           node-version: 22
       - name: Check the package's version
         run: |
-          inPackage=$(node -p 'require("./srv-cdk/package.json").version')
-          [ "$VERSION" = "$inPackage" ] || { echo "The tag says $VERSION, and srv-cdk/package.json says $inPackage"; exit 1; }
-      - run: docker build -f deploy/aws/Dockerfile --target lambda --output type=local,dest=out .
-      - working-directory: srv-cdk
+          inPackage=$(node -p 'require("./packages/cdk/package.json").version')
+          [ "$VERSION" = "$inPackage" ] || { echo "The tag says $VERSION, and packages/cdk/package.json says $inPackage"; exit 1; }
+      - run: docker build -f packages/cdk/programs/Dockerfile --target lambda --output type=local,dest=out .
+      - working-directory: packages/cdk
         run: |
-          node pack-lambda.js ../out/bootstrap
+          node pack-lambda.js ../../out/bootstrap
           npm ci
           npm test
-          mkdir -p ../dist
-          npm pack --pack-destination ../dist
+          mkdir -p ../../dist
+          npm pack --pack-destination ../../dist
       - uses: actions/upload-artifact@v4
         with:
           name: cdk
@@ -161,7 +161,7 @@ jobs:
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - run: |
           image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/srv-aws:$VERSION"
-          docker build -f deploy/aws/Dockerfile --target host -t "$image" .
+          docker build -f packages/cdk/programs/Dockerfile --target host -t "$image" .
           docker push "$image"
 
   draft:
@@ -180,7 +180,7 @@ jobs:
         working-directory: artifacts
         run: |
           sha256sum * > SHA256SUMS
-          python3 ../deploy/packages/manifests.py "${{ needs.version.outputs.version }}" "$GITHUB_REPOSITORY" SHA256SUMS packages
+          python3 ../packaging/manifests.py "${{ needs.version.outputs.version }}" "$GITHUB_REPOSITORY" SHA256SUMS packages
           tar czf package-manifests.tar.gz packages && rm -rf packages
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

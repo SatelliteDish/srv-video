@@ -3,7 +3,7 @@
 The image has everything a host needs, including ffmpeg, and keeps your data in one volume.
 
 ## With a domain
-Point your domain at this machine, make sure port 443 is reachable from the internet, then download [`compose.yaml`](https://github.com/SatelliteDish/srv-video/blob/main/deploy/docker/compose.yaml) and run:
+Point your domain at this machine, make sure port 443 is reachable from the internet, then download [`compose.yaml`](https://github.com/SatelliteDish/srv-video/blob/main/packaging/docker/compose.yaml) and run:
 
 ```bash
 SRV_DOMAIN=videos.example.com SRV_EMAIL=you@example.com docker compose up -d

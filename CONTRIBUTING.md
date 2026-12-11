@@ -15,15 +15,15 @@ cargo test --workspace
 Tests that need ffmpeg skip themselves with a notice if it's missing, so check they really ran when working on conversion.
 
 > [!WARNING]
-> Build the whole workspace before running anything. `cargo build -p srv-gui` doesn't rebuild `srv-daemon`, so you can end up testing a stale server. The daemon reports a hash of its source (`SRV_BUILD_ID`, from `srv-core/build.rs`) for the GUI to compare, for exactly this reason.
+> Build the whole workspace before running anything. `cargo build -p srv-gui` doesn't rebuild `srv-daemon`, so you can end up testing a stale server. The daemon reports a hash of its source (`SRV_BUILD_ID`, from `core/build.rs`) for the GUI to compare, for exactly this reason.
 
 ## Testing
 
 Tests are inline `#[cfg(test)]` modules, with no `tests/` directories.
 
 - **Core:** `Host::for_test()` gives a temp dir and in-memory database, and `watch::test_db()` the viewer equivalent.
-- **API:** `srv-server/src/api/tests.rs` drives a real app, with real logins, against a temp data dir. Transcoding is off in its default fixture, since most tests upload fake videos. Use `converting_fixture` for real clips.
-- **Any host:** [[srv-conformance/README|`srv-conformance`]] checks a running host from outside, over HTTP. It's the definition of the API that every backend has to pass, so changes to the API go here too.
+- **API:** `server/src/api/tests.rs` drives a real app, with real logins, against a temp data dir. Transcoding is off in its default fixture, since most tests upload fake videos. Use `converting_fixture` for real clips.
+- **Any host:** [[conformance/README|`srv-conformance`]] checks a running host from outside, over HTTP. It's the definition of the API that every backend has to pass, so changes to the API go here too.
 
 ### Testing the GUI
 Automated tests don't cover the widgets, so drive the app itself. To avoid touching your session, use a virtual display and point `HOME` at a temp directory so your real accounts and data aren't involved:
@@ -47,16 +47,16 @@ Then use `xdotool` for input and ImageMagick's `import` for screenshots. Things 
 ## Conventions
 
 - **One domain, one file.** A file holds its schema, queries and public API together. To add a domain, add a file and append its schema to `MIGRATIONS`.
-- **API files mirror each other.** `srv-core/src/api/<name>.rs` has the routes, types and client calls, and `srv-server/src/api/<name>.rs` has the handlers.
+- **API files mirror each other.** `core/src/api/<name>.rs` has the routes, types and client calls, and `server/src/api/<name>.rs` has the handlers.
 - **Migrations are append-only once shipped.** `every_earlier_schema_upgrades` checks that each past version upgrades cleanly. srv hasn't launched, so `video::SCHEMA_V1` has been edited in place. Databases from before that edit need recreating, and this should stop at the first release.
-- **Feeds are untrusted.** Only fetch and open `http(s)` URLs from them, cap what you download, and never build a file name from their contents. See `ui::open_link`, `fetch_limited` and `extension()` in `srv-core/src/watch/downloads.rs`.
+- **Feeds are untrusted.** Only fetch and open `http(s)` URLs from them, cap what you download, and never build a file name from their contents. See `ui::open_link`, `fetch_limited` and `extension()` in `core/src/watch/downloads.rs`.
 - **ffmpeg only reads local files.** Every invocation passes `-protocol_whitelist file`, and a test enforces that.
 - **The UI thread doesn't block.** Run slow work through `ui::blocking` or a `Task`. Opening the first `Video` of a page is a known exception, marked with a TODO.
 
 ## Keeping the tools in step
 Anything a person can do in the GUI should also be possible from a CLI. `srv-host remote` manages a host somewhere else, and covers the basics rather than everything. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
 
-[[srv-mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too. [[srv-react/README|`srv-react`]] has its own copy of the feed format, for the same reason.
+[[apps/mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too. [[packages/react/README|`srv-react`]] has its own copy of the feed format, for the same reason.
 
 The examples are for people to start from, and `examples/seed.sh` gives each of them something to show. They're also what the conformance suite tests in CI, so they have to keep taking the `SRV_*` settings it gives them, with srv under `/video`.
 
@@ -79,7 +79,7 @@ cargox dokt build --strict   # fails on broken links; run this before committing
 ```
 
 - The sidebar mirrors the folders, so a colocated page appears under its crate automatically.
-- Name colocated pages after their topic, in `PascalCase` (`Transcoding.md`), so bare links like `[[Transcoding]]` are unambiguous. Many folders have a `README.md`, so always link those with their folder: `[[srv-core/README]]`.
+- Name colocated pages after their topic, in `PascalCase` (`Transcoding.md`), so bare links like `[[Transcoding]]` are unambiguous. Many folders have a `README.md`, so always link those with their folder: `[[core/README]]`.
 - A `|` inside a table must be escaped: `[[Downloads\|downloads]]`.
 - Note embeds (`![[page]]`) aren't supported, and just become links.
 - A doc that restates a value from the code goes stale. Point at the constant where you can.

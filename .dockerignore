@@ -2,9 +2,11 @@
 .claude
 target
 dokt-out
-srv-mobile
-srv-react
-srv-cdk
+apps/mobile
+# Only its programs are Rust.
+packages/cdk/*
+!packages/cdk/programs
+packages/react
 **/node_modules
 **/.next
 **/*.node

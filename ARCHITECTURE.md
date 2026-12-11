@@ -26,23 +26,23 @@ flowchart TD
 
 | Crate | Role | Docs |
 |---|---|---|
-| `srv-core` | The spec and all shared logic: feed format, routes, host store, viewer logic | [[srv-core/README]] |
-| `srv-server` | The server as a library: public feeds and video, plus the API | [[srv-server/README]] |
-| `srv-daemon` | That server as a program of its own | [[srv-daemon/README]] |
-| `srv-actix` | Mounts that server inside an Actix Web app | [[srv-actix/README]] |
-| `srv-node` | Mounts that server inside a Node app, for Express and Next.js | [[srv-node/README]] |
-| `srv-aws`, `srv-convert` | That server on AWS, in Lambda or a container, and conversions as a task of their own | [[srv-cdk/README]] |
-| `srv-conformance` | Checks any host speaks the API, from outside | [[srv-conformance/README]] |
-| `srv-gui` | The iced desktop app, for watching and hosting | [[srv-gui/README]] |
-| `srv-host` | CLI working directly on a host's data | [[srv-host/README]] |
-| `srv-watch` | Viewer CLI | [[srv-watch/README]] |
-| `srv-cli` | What the two CLIs share, such as account commands | [[srv-cli/README]] |
+| `srv-core` | The spec and all shared logic: feed format, routes, host store, viewer logic | [[core/README]] |
+| `srv-server` | The server as a library: public feeds and video, plus the API | [[server/README]] |
+| `srv-daemon` | That server as a program of its own | [[apps/daemon/README]] |
+| `srv-actix` | Mounts that server inside an Actix Web app | [[packages/actix/README]] |
+| `srv-node` | Mounts that server inside a Node app, for Express and Next.js | [[packages/node/README]] |
+| `srv-aws`, `srv-convert` | That server on AWS, in Lambda or a container, and conversions as a task of their own | [[packages/cdk/README]] |
+| `srv-conformance` | Checks any host speaks the API, from outside | [[conformance/README]] |
+| `srv-gui` | The iced desktop app, for watching and hosting | [[apps/gui/README]] |
+| `srv-host` | CLI working directly on a host's data | [[apps/host/README]] |
+| `srv-watch` | Viewer CLI | [[apps/watch/README]] |
+| `srv-cli` | What the two CLIs share, such as account commands | [[apps/cli-common/README]] |
 
-`srv-mobile` is the Android and iOS app. It isn't a crate: it's a TypeScript port of the client side of `srv-core`, and never hosts. See [[srv-mobile/README]].
+`srv-mobile` is the Android and iOS app. It isn't a crate: it's a TypeScript port of the client side of `srv-core`, and never hosts. See [[apps/mobile/README]].
 
-`srv-react` isn't a crate either: it's React components for showing videos and feeds on any website. It only watches, and never signs in. See [[srv-react/README]].
+`srv-react` isn't a crate either: it's React components for showing videos and feeds on any website. It only watches, and never signs in. See [[packages/react/README]].
 
-`srv-cdk` is TypeScript too: AWS CDK constructs that set up everything `srv-aws` needs. See [[srv-cdk/README]].
+`srv-cdk` is TypeScript too: AWS CDK constructs that set up everything `srv-aws` needs. See [[packages/cdk/README]].
 
 ## Decisions that shape everything
 
@@ -50,7 +50,7 @@ flowchart TD
 - **The database is the source of truth.** Feed XML isn't stored: it's rendered on request, so it can't drift from the videos table and always reflects the current `public_url`.
 - **An account is a keypair.** There are no passwords or central identity. See [[AccountKeys]].
 - **Everything viewer-side is local.** Follows, recommendations and downloads live on the viewer's machine, and hosts aren't told who follows them. See [[Recommendations]].
-- **`feed#id` is the only link to a video.** Stream URLs exist for players, and aren't something to share or store: they can change, and can hold an access token. What follows `#` never reaches a server, so a link can't serve bytes itself: clients fetch the feed and look the guid up. See `srv-core/src/feed/reference.rs`.
+- **`feed#id` is the only link to a video.** Stream URLs exist for players, and aren't something to share or store: they can change, and can hold an access token. What follows `#` never reaches a server, so a link can't serve bytes itself: clients fetch the feed and look the guid up. See `core/src/feed/reference.rs`.
 
 ## Life of a video
 
@@ -74,7 +74,7 @@ sequenceDiagram
 
 ## Where data lives
 
-Directories come from `srv-core/src/dirs.rs`, one set per role. On Linux:
+Directories come from `core/src/dirs.rs`, one set per role. On Linux:
 
 | Role | Config | Data |
 |---|---|---|

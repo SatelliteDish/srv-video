@@ -6,7 +6,7 @@ There are four ways to run a host, and they all look the same to viewers. Pick t
 |---|---|---|---|
 | A computer or server you can leave running | [[installing|The programs]], run [[running-as-a-service|as a service]] | What you already pay | Updates and backups |
 | A server that runs Docker | [[docker|The Docker image]] | What you already pay | Updates and backups |
-| An AWS account, and uneven or light viewing | [[srv-cdk/README|srv on AWS]] | Almost nothing when idle, then by use. Or from about $29 a month, always running | Your AWS bill |
+| An AWS account, and uneven or light viewing | [[packages/cdk/README|srv on AWS]] | Almost nothing when idle, then by use. Or from about $29 a month, always running | Your AWS bill |
 | A website you want video inside | [[#Inside an existing website|A package for your site]] | What you already pay | Your site |
 
 **Not sure?** If you have a server, use Docker: it includes ffmpeg and gets its own HTTPS certificate. To try srv on your own computer first, start with the [[getting-started|quick start]].
@@ -23,12 +23,12 @@ There are four ways to run a host, and they all look the same to viewers. Pick t
 ## Inside an existing website
 srv can run inside a site you already have, under a path such as `/video`, instead of beside it. These guides are for developers:
 
-- [[srv-node/README|Express or Next.js]]
-- [[srv-server/README|Axum]]
-- [[srv-actix/README|Actix]]
+- [[packages/node/README|Express or Next.js]]
+- [[server/README|Axum]]
+- [[packages/actix/README|Actix]]
 
 ## Showing videos on a website
-However you run your host, any website can show its public videos, even one somewhere else. Visitors watch right on the page, without a srv app. With React, [[srv-react/README|the srv components]] give you a player and a list of your videos.
+However you run your host, any website can show its public videos, even one somewhere else. Visitors watch right on the page, without a srv app. With React, [[packages/react/README|the srv components]] give you a player and a list of your videos.
 
 Feeds that are for members can't be watched this way, as that needs the viewer's own account.
 

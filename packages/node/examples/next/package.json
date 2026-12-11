@@ -1,0 +1,19 @@
+{
+  "name": "srv-next-example",
+  "private": true,
+  "scripts": {
+    "setup": "node setup.js",
+    "predev": "node setup.js check",
+    "dev": "next dev --hostname 127.0.0.1",
+    "prebuild": "node setup.js check",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1"
+  },
+  "dependencies": {
+    "@srv-video/node": "file:../..",
+    "@srv-video/react": "file:../../../react",
+    "next": "^16.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

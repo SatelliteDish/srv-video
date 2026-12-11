@@ -30,7 +30,7 @@ Downloads for Linux, macOS and Windows are on the [releases page](https://github
 - `srv-watch` is a command line client for following feeds and watching videos.
 - `srv-host` is a command line tool for creating and managing feeds, and running the server.
 - `srv-daemon` is the server itself, which `srv-gui` and `srv-host` start for you.
-- `@srv-video/react` shows your videos on a website, for people without a srv app. See [its docs](srv-react/README.md).
+- `@srv-video/react` shows your videos on a website, for people without a srv app. See [its docs](packages/react/README.md).
 
 Hosts should also install [ffmpeg](https://ffmpeg.org), unless they use Docker or AWS. Without it videos are published exactly as uploaded, and only at their own resolution. See the [user guide](for-users/README.md) for more.
 
@@ -51,7 +51,7 @@ srv will both work as a standalone server, or integrate with your existing serve
 The following will be an in-depth explanation for those who want to know.
 
 ### Integration
-srv can run as a server of its own, behind your existing server as a reverse proxy, or inside your existing server. Rust apps can mount it directly, under a path of your choosing: see [[srv-server/README|`srv-server`]] for Axum and [[srv-actix/README|`srv-actix`]] for Actix Web, and [[srv-node/README|`srv-node`]] for Node apps using Express or Next.js. However it's run, any website can show its videos, with the React components in [[srv-react/README|`srv-react`]] or a plain `<video>`. It's a complete video streaming solution either way, and without one videos wouldn't support features like skipping ahead or scrubbing, and would break on many clients unless it was implemented manually by the host. You could also just integrate the spec yourself and not use the server at all, which is always going to be an option.
+srv can run as a server of its own, behind your existing server as a reverse proxy, or inside your existing server. Rust apps can mount it directly, under a path of your choosing: see [[server/README|`srv-server`]] for Axum and [[packages/actix/README|`srv-actix`]] for Actix Web, and [[packages/node/README|`srv-node`]] for Node apps using Express or Next.js. However it's run, any website can show its videos, with the React components in [[packages/react/README|`srv-react`]] or a plain `<video>`. It's a complete video streaming solution either way, and without one videos wouldn't support features like skipping ahead or scrubbing, and would break on many clients unless it was implemented manually by the host. You could also just integrate the spec yourself and not use the server at all, which is always going to be an option.
 
 ### Optimization
 All videos are automatically optimized for you, so hosts don't need to learn the best practices of video encoding. Each upload is converted in the background to a single master copy, H.264 and AAC in an MP4 set up for streaming, which plays nearly everywhere. A video only appears in its feed once this is done. Files that already use those codecs are only rewrapped, which is fast and lossless, and metadata such as where a video was filmed is removed.

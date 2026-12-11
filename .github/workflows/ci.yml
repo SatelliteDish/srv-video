@@ -120,12 +120,12 @@ jobs:
           for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user srvtest:srvtestsecret -X PUT http://127.0.0.1:9000/srv && break; sleep 3; done
           openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt > admin.pem
           fingerprint=$(openssl pkey -in admin.pem -pubout -outform DER | sha256sum | cut -d' ' -f1)
-          python3 deploy/aws/local-stack.py --admin "$fingerprint" --database-url "postgres://postgres@127.0.0.1/stack?sslmode=disable" --s3-endpoint http://127.0.0.1:9000 --s3-key srvtest --s3-secret srvtestsecret &
+          python3 packages/cdk/programs/local-stack.py --admin "$fingerprint" --database-url "postgres://postgres@127.0.0.1/stack?sslmode=disable" --s3-endpoint http://127.0.0.1:9000 --s3-key srvtest --s3-secret srvtestsecret &
           sleep 5
           target/debug/srv-conformance --host http://127.0.0.1:18600 --admin-key admin.pem --signed-media --jobs 4
           echo "The same, in containers"
           curl -sf -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user srvtest:srvtestsecret -X PUT http://127.0.0.1:9000/servers
-          python3 deploy/aws/local-stack.py --server --port 18700 --bucket servers --admin "$fingerprint" --database-url "postgres://postgres@127.0.0.1/servers?sslmode=disable" --s3-endpoint http://127.0.0.1:9000 --s3-key srvtest --s3-secret srvtestsecret &
+          python3 packages/cdk/programs/local-stack.py --server --port 18700 --bucket servers --admin "$fingerprint" --database-url "postgres://postgres@127.0.0.1/servers?sslmode=disable" --s3-endpoint http://127.0.0.1:9000 --s3-key srvtest --s3-secret srvtestsecret &
           sleep 5
           target/debug/srv-conformance --host http://127.0.0.1:18700 --admin-key admin.pem --signed-media --jobs 4
 
@@ -140,7 +140,7 @@ jobs:
         ports: ["9000:9000"]
     defaults:
       run:
-        working-directory: srv-node
+        working-directory: packages/node
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -155,9 +155,9 @@ jobs:
       - name: Conformance, inside an Express app
         run: |
           cargo build -p srv-conformance --locked
-          ../target/debug/srv-conformance --daemon --daemon-bin "$PWD/examples/express/server.js" --under /video
+          ../../target/debug/srv-conformance --daemon --daemon-bin "$PWD/examples/express/server.js" --under /video
       - name: Conformance, inside a Next.js app
-        working-directory: srv-node/examples/next
+        working-directory: packages/node/examples/next
         env:
           SRV_S3__BUCKET: srv
           SRV_S3__REGION: us-east-1
@@ -168,7 +168,7 @@ jobs:
           npm run setup
           npm run build
           for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user srvtest:srvtestsecret -X PUT http://127.0.0.1:9000/srv && break; sleep 3; done
-          ../../../target/debug/srv-conformance --daemon --daemon-bin "$PWD/start.sh" --under /video --signed-media
+          ../../../../target/debug/srv-conformance --daemon --daemon-bin "$PWD/start.sh" --under /video --signed-media
 
   host:
     strategy:
@@ -206,7 +206,7 @@ jobs:
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           until [ -S "/run/user/$(id -u)/bus" ]; do sleep 1; done
-      - run: deploy/test-service.sh target/debug
+      - run: packaging/test-service.sh target/debug
 
   # The real image, over plain HTTP and over HTTPS with a certificate that's really checked.
   docker:
@@ -215,7 +215,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: docker build -f deploy/docker/Dockerfile -t srv .
+      - run: docker build -f packaging/docker/Dockerfile -t srv .
       # The image has its own, and this is for making the test clips.
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: cargo build -p srv-conformance -p srv-host --locked
@@ -277,14 +277,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: srv-mobile
+        working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: srv-mobile/package-lock.json
+          cache-dependency-path: apps/mobile/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm test
@@ -293,14 +293,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: srv-react
+        working-directory: packages/react
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: srv-react/package-lock.json
+          cache-dependency-path: packages/react/package-lock.json
       - run: npm ci
       - run: npm test
       - run: npm pack --dry-run
@@ -309,14 +309,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: srv-cdk
+        working-directory: packages/cdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: srv-cdk/package-lock.json
+          cache-dependency-path: packages/cdk/package-lock.json
       - run: npm ci
       - run: npm test
       - name: Check the templates
