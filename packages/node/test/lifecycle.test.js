@@ -30,12 +30,12 @@ function run(body, timeout = 15000) {
 test('requests get answers, under the mount path', () => {
   const out = run(`
     const health = await srv.fetch(request('/api/v1/health'));
-    console.log(health.status, (await health.json()).features.server_control);
+    console.log(health.status, (await health.json()).error);
     const missing = await srv.fetch(request('/nothing-here'));
     console.log(missing.status);
     srv.close();
   `);
-  assert.strictEqual(out, '200 false\n404');
+  assert.strictEqual(out, '401 log in first\n404');
 });
 
 test('it needs to know where it is', () => {
@@ -124,5 +124,5 @@ test('it works in a worker thread, closing without taking the rest down', () => 
     await here.text();
     srv.close();
   `);
-  assert.strictEqual(out, '200 200');
+  assert.strictEqual(out, '401 401');
 });

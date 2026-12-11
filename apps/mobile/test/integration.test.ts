@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 import { ApiClient, type ClientOptions } from '../src/api/client';
 import { createJsCrypto } from '../src/crypto/jsCrypto';
-import { ApiError, errorMessage } from '../src/api/http';
+import { ApiError, checkIsHost, errorMessage } from '../src/api/http';
 import { hasAccessTokens } from '../src/protocol/feed';
 import { qualities } from '../src/protocol/qualities';
 import { spkiDer } from '../src/protocol/ownerKey';
@@ -292,7 +292,8 @@ suite('against a real daemon', () => {
     expect(await you.listFeeds()).toEqual([]);
     await expect(you.serverStatus()).rejects.toMatchObject({ kind: 'forbidden' });
     await expect(you.createFeed(slug('nope'), fields('x'))).rejects.toMatchObject({ kind: 'forbidden' });
-    expect((await you.health()).version).toBeTruthy();
+    await expect(you.health()).rejects.toMatchObject({ kind: 'forbidden' });
+    await expect(fetch(`${HOST}/api/v1/health`).then(checkIsHost)).resolves.toBe(true);
   });
 
   test('errors from the stream route become messages', async () => {

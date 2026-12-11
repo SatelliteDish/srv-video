@@ -40,7 +40,7 @@ macro_rules! scenarios {
 
 pub fn all() -> Vec<Scenario> {
     scenarios![
-        Anything auth::health_needs_no_login,
+        Anything auth::health_is_for_admins,
         Anything auth::logins_report_who_you_are,
         Anything auth::server_routes_are_for_admins,
         Anything auth::logins_for_another_host_are_refused,

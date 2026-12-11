@@ -45,6 +45,17 @@ export function errorMessage(status: number, body: string): string {
   return REASONS[status] ?? `Request failed (${status})`;
 }
 
+/**
+ * Checks that a srv host is what answered a request for `/api/v1/health` that had no login. It refuses
+ * those, as only admins are told about the server, but the way it does shows what it is.
+ */
+export async function checkIsHost(response: Response): Promise<true> {
+  const body = await response.text();
+  if (response.status === 401 && errorMessage(401, body) !== REASONS[401]) return true;
+  if (response.ok || response.status === 401) throw new ApiError(0, "That address isn't a srv host.");
+  throw new ApiError(response.status, errorMessage(response.status, body));
+}
+
 /** Empty bodies (204) decode as undefined. */
 export function parseJson<T>(body: string): T {
   return (body === '' ? undefined : JSON.parse(body)) as T;

@@ -1,7 +1,8 @@
 //! Server health, status and shutdown.
 use serde::{Deserialize, Serialize};
 
-/// Unauthenticated: is a srv host answering here?
+/// Admins only, so that a host doesn't tell everyone which version it runs. Being refused still shows
+/// that a srv host is answering, see [`is_answering`].
 pub const HEALTH: &str = "/api/v1/health";
 /// Admins only.
 pub const STATUS: &str = "/api/v1/server";
@@ -41,10 +42,17 @@ pub struct ServerStatus {
     pub videos: u64,
 }
 
+/// Whether a srv host is what answered a request for [`HEALTH`] that had no login. It refuses those,
+/// the way the API refuses anything.
+#[cfg(feature = "client")]
+pub async fn is_answering(response: reqwest::Response) -> bool {
+    response.status() == reqwest::StatusCode::UNAUTHORIZED && response.json::<super::ErrorBody>().await.is_ok()
+}
+
 #[cfg(feature = "client")]
 impl super::ApiClient {
     pub async fn health(&self) -> crate::Result<Health> {
-        super::client::parse(self.http().get(self.url(HEALTH)).send().await?).await
+        self.authed(|http| http.get(self.url(HEALTH))).await
     }
 
     pub async fn status(&self) -> crate::Result<ServerStatus> {

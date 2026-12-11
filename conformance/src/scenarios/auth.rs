@@ -6,8 +6,13 @@ use std::sync::Arc;
 
 use crate::{check_eq, harness::{Ctx, account}};
 
-pub async fn health_needs_no_login(ctx: Arc<Ctx>) -> Result<()> {
-    let health = ctx.get("/api/v1/health").send().await?.ok()?.json()?;
+pub async fn health_is_for_admins(ctx: Arc<Ctx>) -> Result<()> {
+    let refused = ctx.get("/api/v1/health").send().await?.expect(StatusCode::UNAUTHORIZED)?;
+    anyhow::ensure!(refused.json()?["error"].is_string(), "errors should be {{\"error\": ...}}, got {}", refused.text());
+    let bob = ctx.login(&account("Bob").await?).await?;
+    ctx.get("/api/v1/health").token(&bob).send().await?.expect(StatusCode::FORBIDDEN)?;
+
+    let health = ctx.get("/api/v1/health").token(&ctx.admin_token().await?).send().await?.ok()?.json()?;
     anyhow::ensure!(health["version"].is_string(), "no version in {health}");
     anyhow::ensure!(health["build"].is_string(), "no build in {health}");
     anyhow::ensure!(health["features"]["server_control"].is_boolean(), "no server_control in {health}");

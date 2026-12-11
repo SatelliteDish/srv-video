@@ -63,6 +63,7 @@ async fn run() -> io::Result<()> {
     let control = ControlFile {
         pid: std::process::id(),
         version: srv_server::VERSION.into(),
+        build: srv_core::BUILD_ID.into(),
         started_at: unix_now(),
         bind: bind.clone(),
         port,

@@ -9,7 +9,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAccounts } from '../accounts/store';
-import { useHostHealth, useSelectedFeed } from '../host/hooks';
+import { useHostAnswering, useSelectedFeed } from '../host/hooks';
 import { useHost } from '../host/store';
 import { useUpload } from '../host/upload';
 import { shortFingerprint } from '../protocol/ownerKey';
@@ -111,11 +111,11 @@ function HostMenu({ go }: { go(path: string, params?: Record<string, string>): v
   const t = useTheme();
   const url = useHost((s) => s.url);
   const select = useHost((s) => s.select);
-  const health = useHostHealth();
+  const answering = useHostAnswering();
   const { list, selected } = useSelectedFeed();
   const uploading = useUpload((s) => s.job);
   const [picking, setPicking] = useState(false);
-  const dot = !url ? t.colors.textMuted : health.isError ? t.colors.danger : health.isSuccess ? t.colors.success : t.colors.warning;
+  const dot = !url ? t.colors.textMuted : answering.isError ? t.colors.danger : answering.isSuccess ? t.colors.success : t.colors.warning;
   return (
     <>
       <SectionLabel style={{ paddingHorizontal: t.spacing.md, paddingTop: t.spacing.sm }}>POSTING TO</SectionLabel>

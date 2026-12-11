@@ -2,19 +2,19 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { appFetch, friendlyError, withHttpConfirm } from '../api/clients';
-import { checked, parseJson } from '../api/http';
+import { checkIsHost } from '../api/http';
 import { useAccounts } from '../accounts/store';
-import type { Health } from '../protocol/types';
 import { hostClient, useHost } from './store';
 
-export const useHostHealth = (enabled = true) => {
+/** Whether the host is answering. Needs no account. */
+export const useHostAnswering = (enabled = true) => {
   const url = useHost((s) => s.url);
   return useQuery({
-    queryKey: ['host-health', url],
+    queryKey: ['host-answering', url],
     enabled: enabled && !!url,
     refetchInterval: 5000,
     retry: false,
-    queryFn: async () => parseJson<Health>(await checked(await appFetch(`${url}/api/v1/health`))),
+    queryFn: async () => checkIsHost(await appFetch(`${url}/api/v1/health`)),
   });
 };
 
@@ -43,11 +43,11 @@ export type HostGate = 'ok' | 'no-account' | 'no-host' | 'unreachable' | 'no-fee
 export function useHostGate(needsFeed: boolean): { gate: HostGate; message: string | null } {
   const account = useAccounts((s) => s.account);
   const url = useHost((s) => s.url);
-  const health = useHostHealth();
+  const answering = useHostAnswering();
   const { feeds, list } = useSelectedFeed();
   if (!account) return { gate: 'no-account', message: null };
   if (!url) return { gate: 'no-host', message: null };
-  if (health.isError) return { gate: 'unreachable', message: friendlyError(health.error) };
+  if (answering.isError) return { gate: 'unreachable', message: friendlyError(answering.error) };
   if (!needsFeed) return { gate: 'ok', message: null };
   if (feeds.isError) return { gate: 'error', message: friendlyError(feeds.error) };
   if (feeds.isLoading) return { gate: 'loading', message: null };

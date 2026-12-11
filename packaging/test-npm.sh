@@ -25,7 +25,8 @@ npm install --silent @srv-video/node
 node -e '
 const { createSrv } = require("@srv-video/node");
 const srv = createSrv({ publicUrl: "http://127.0.0.1/video", dataDir: process.argv[1], transcoding: false });
-srv.fetch(new Request("http://127.0.0.1/video/api/v1/health")).then(async (r) => { console.log(r.status, await r.json()); srv.close(); if (r.status !== 200) process.exit(1); });
+// Being told to log in means it works.
+srv.fetch(new Request("http://127.0.0.1/video/api/v1/health")).then(async (r) => { console.log(r.status, await r.json()); srv.close(); if (r.status !== 401) process.exit(1); });
 ' "$work/data"
 
 if compgen -G "$folder/srv-video-react-*" >/dev/null; then

@@ -115,7 +115,7 @@ async fn stop(config: &HostConfig) -> Result<()> {
             println!("The server had already stopped (cleaned up after it)");
             return Ok(());
         }
-        LocalStatus::Running { .. } => {}
+        LocalStatus::Running(_) => {}
     }
     let client = ApiClient::local(&daemon::local_url(config), Account::load_or_create()?, &config.public_url)?;
     client.shutdown().await?;
@@ -141,9 +141,11 @@ async fn status(config: &HostConfig, quiet: bool) -> Result<()> {
             println!("Stopped unexpectedly (pid {} left its control file behind; `server start` will clean up)", control.pid);
             std::process::exit(NOT_RUNNING);
         }
-        LocalStatus::Running { control, health } => {
-            let pid = control.map_or("?".into(), |c| c.pid.to_string());
-            println!("Running at {} (pid {pid}, version {}, up {}s)", daemon::local_url(config), health.version, health.uptime_secs);
+        LocalStatus::Running(control) => {
+            let details = control.map_or(String::new(), |c| {
+                format!(" (pid {}, version {}, up {}s)", c.pid, c.version, srv_core::unix_now().saturating_sub(c.started_at))
+            });
+            println!("Running at {}{details}", daemon::local_url(config));
             // Details need an admin login; show them when we can.
             if let Ok(client) = ApiClient::local(&daemon::local_url(config), Account::load_or_create()?, &config.public_url)
                 && let Ok(status) = client.status().await

@@ -12,15 +12,16 @@ use iced::{
     widget::{button, column, container, pick_list, row, rule},
 };
 use srv_core::{
+    Error,
     account::Account,
     api::{
         ApiClient,
         feeds::FeedInfo,
-        server::{Health, ServerStatus},
+        server::ServerStatus,
     },
     host::{
         HostConfig,
-        daemon::{self, LocalStatus},
+        daemon::{self, ControlFile, LocalStatus},
     },
 };
 use std::{fmt, path::PathBuf, time::Duration};
@@ -60,8 +61,8 @@ pub enum ServerState {
     Stopped,
     /// Crashed or was killed, leaving its control file behind.
     Stale,
-    /// `status` is only available to admins.
-    Running { health: Health, status: Option<ServerStatus> },
+    /// `control` is only for the local server, and `status` only for admins.
+    Running { control: Option<ControlFile>, status: Option<ServerStatus> },
     /// A remote host that isn't answering.
     Unreachable(String),
 }
@@ -74,7 +75,7 @@ impl ServerState {
     /// Running, but built from different code than this app (see `srv_core::BUILD_ID`).
     /// Only meaningful for the local server: remote hosts run whatever they run.
     pub fn is_other_build(&self) -> bool {
-        matches!(self, Self::Running { health, .. } if health.build != srv_core::BUILD_ID)
+        matches!(self, Self::Running { control: Some(control), .. } if control.build != srv_core::BUILD_ID)
     }
 
     fn color(&self) -> iced::Color {
@@ -475,21 +476,25 @@ fn check_image(path: &std::path::Path, what: &str) -> Result<(), String> {
 }
 
 async fn poll(connection: Connection, config: HostConfig, client: Option<ApiClient>) -> ServerState {
-    let details = async |client: &Option<ApiClient>| match client {
-        Some(c) => c.status().await.ok(),
-        None => None,
-    };
     match connection {
         Connection::Local => match daemon::local_status(&config).await {
             Ok(LocalStatus::Stopped) => ServerState::Stopped,
             Ok(LocalStatus::Stale(_)) => ServerState::Stale,
-            Ok(LocalStatus::Running { health, .. }) => ServerState::Running { health, status: details(&client).await },
+            Ok(LocalStatus::Running(control)) => {
+                let status = match &client {
+                    Some(c) => c.status().await.ok(),
+                    None => None,
+                };
+                ServerState::Running { control, status }
+            }
             Err(e) => ServerState::Unreachable(e.to_string()),
         },
         Connection::Remote(_) => match &client {
             None => ServerState::Unknown,
-            Some(c) => match c.health().await {
-                Ok(health) => ServerState::Running { health, status: details(&client).await },
+            Some(c) => match c.status().await {
+                Ok(status) => ServerState::Running { control: None, status: Some(status) },
+                // It's there, but only tells admins more than that.
+                Err(Error::Forbidden(_) | Error::Unauthorized(_)) => ServerState::Running { control: None, status: None },
                 Err(e) => ServerState::Unreachable(e.to_string()),
             },
         },

@@ -110,9 +110,15 @@ impl State {
         };
         let mut details = column![detail("Address", address)].spacing(6);
         match ctx.server {
-            ServerState::Running { health, status } => {
-                details = details.push(detail("Version", health.version.clone()));
-                details = details.push(detail("Uptime", ui::human_duration(health.uptime_secs)));
+            ServerState::Running { control, status } => {
+                let about = match (status, control) {
+                    (Some(s), _) => Some((&s.version, s.uptime_secs)),
+                    (None, Some(c)) => Some((&c.version, srv_core::unix_now().saturating_sub(c.started_at))),
+                    (None, None) => None,
+                };
+                if let Some((version, uptime_secs)) = about {
+                    details = details.push(detail("Version", version.clone())).push(detail("Uptime", ui::human_duration(uptime_secs)));
+                }
                 match status {
                     Some(s) => {
                         details = details

@@ -185,12 +185,21 @@ fn authed(req: test::TestRequest, token: &str) -> axum::http::Request<axum::body
 }
 
 #[tokio::test]
-async fn health_needs_no_login() {
+async fn health_is_for_admins() {
     let f = fixture();
     let app = app!(f);
-    let res = test::call_service(&app, test::TestRequest::get().uri(spec::server::HEALTH).to_request()).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    assert!(json_of(res).await["version"].is_string());
+    let health = || test::TestRequest::get().uri(spec::server::HEALTH);
+    // This is also how tools on the same machine tell that a server is running.
+    let res = test::call_service(&app, health().to_request()).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json_of(res).await, json!({ "error": "log in first" }));
+
+    let bob = login(&app, &account()).await;
+    assert_eq!(test::call_service(&app, authed(health(), &bob)).await.status(), StatusCode::FORBIDDEN);
+    let admin = login(&app, &f.admin).await;
+    let health = json_of(test::call_service(&app, authed(health(), &admin)).await).await;
+    assert!(health["version"].is_string());
+    assert_eq!(health["build"], srv_core::BUILD_ID);
 }
 
 #[tokio::test]
@@ -267,7 +276,7 @@ async fn hosts_inside_other_programs_only_answer_to_their_public_url() {
     let admin = login(&inside, &f.admin).await;
     let res = test::call_service(&inside, authed(test::TestRequest::post().uri(spec::server::SHUTDOWN), &admin)).await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
-    let health = json_of(test::call_service(&inside, test::TestRequest::get().uri(spec::server::HEALTH).to_request()).await).await;
+    let health = json_of(test::call_service(&inside, authed(test::TestRequest::get().uri(spec::server::HEALTH), &admin)).await).await;
     assert_eq!(health["features"]["server_control"], false);
 }
 
@@ -644,14 +653,6 @@ async fn replies() {
     let list = json_of(test::call_service(&app, test::TestRequest::get().uri(&uri).to_request()).await).await;
     let bodies: Vec<_> = list.as_array().unwrap().iter().map(|c| c["body"].as_str().unwrap()).collect();
     assert_eq!(bodies, ["top", "reply"]);
-}
-
-#[tokio::test]
-async fn health_reports_the_build() {
-    let f = fixture();
-    let app = app!(f);
-    let res = test::call_service(&app, test::TestRequest::get().uri(spec::server::HEALTH).to_request()).await;
-    assert_eq!(json_of(res).await["build"], srv_core::BUILD_ID);
 }
 
 /// Sets the feed's access mode as `token`'s account. Returns the status.

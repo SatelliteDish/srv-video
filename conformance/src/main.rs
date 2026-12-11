@@ -89,6 +89,9 @@ async fn main() -> Result<()> {
         None => fake_mp4(),
     };
     let host = Arc::new(Host { base, admin, transcoding, clip, http, large_upload_mib: args.large_upload_mib, signed_media: args.signed_media });
+    if let Some(daemon) = &spawned {
+        daemon.check_build(&host).await?;
+    }
     let failed = run_all(&host, &args).await?;
 
     if let Some(daemon) = &mut spawned {

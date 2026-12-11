@@ -105,7 +105,7 @@ export class ApiClient {
   }
 
   // ---- Server ----
-  health = (): Promise<Health> => this.fetch(this.url('/api/v1/health')).then(checked).then((b) => parseJson<Health>(b));
+  health = () => this.json<Health>(this.url('/api/v1/health'));
   serverStatus = () => this.json<ServerStatus>(this.url('/api/v1/server'));
 
   // ---- Feeds ----

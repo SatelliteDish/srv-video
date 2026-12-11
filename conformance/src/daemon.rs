@@ -70,14 +70,8 @@ impl Daemon {
                 bail!("the daemon stopped with {status} before starting:\n{}", self.log());
             }
             if let Ok(response) = http.get(&health).send().await
-                && response.status().is_success()
+                && response.status() == reqwest::StatusCode::UNAUTHORIZED
             {
-                let body: serde_json::Value = response.json().await.context("the daemon's health check isn't JSON")?;
-                // Cargo doesn't rebuild the daemon just because this did.
-                ensure!(
-                    body["build"] == srv_core::BUILD_ID,
-                    "the daemon is from a different build than this suite. Run: cargo build -p srv-daemon -p srv-conformance",
-                );
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -89,11 +83,22 @@ impl Daemon {
         std::fs::read_to_string(self.dir.path().join("daemon.log")).unwrap_or_default()
     }
 
+    /// Cargo doesn't rebuild the daemon just because this did.
+    pub async fn check_build(&self, host: &Arc<Host>) -> Result<()> {
+        let ctx = Ctx::new(host.clone());
+        let health = ctx.get("/api/v1/health").token(&ctx.admin_token().await?).send().await?.ok()?.json()?;
+        ensure!(
+            health["build"] == srv_core::BUILD_ID,
+            "the daemon is from a different build than this suite. Run: cargo build -p srv-daemon -p srv-conformance",
+        );
+        Ok(())
+    }
+
     /// Asks the daemon to stop, if it says it can. Only done to one this started, for obvious reasons.
     pub async fn check_shuts_down(&mut self, host: &Arc<Host>) -> Result<()> {
         let ctx = Ctx::new(host.clone());
         let token = ctx.admin_token().await?;
-        let health = ctx.get("/api/v1/health").send().await?.ok()?.json()?;
+        let health = ctx.get("/api/v1/health").token(&token).send().await?.ok()?.json()?;
         if health["features"]["server_control"] != true {
             ctx.post("/api/v1/server/shutdown").token(&token).send().await?.expect(reqwest::StatusCode::NOT_FOUND)?;
             println!("ok    a host inside another program can't be stopped over the API");

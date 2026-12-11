@@ -133,7 +133,7 @@ In the order they'd show up:
 1. **The stack creating at all.** `cfn-lint` and the tests only check a template's shape. Failures show in the CloudFormation console's events, and the first one is the one that matters. Permissions are the likeliest cause, then Aurora DSQL not being in the region.
 2. **The secrets being made.** If `Secrets` fails, its reason is in the event, and the log it names has more.
 3. **`SrvHost` only: CloudFront reaching the load balancer** through the VPC origin, and the container starting. Its log group has `ServerLogs` in its name. Some zones don't support VPC origins.
-4. **`/api/v1/health` answering at the address.** If not, look in the log group with `ApiLogs` or `ServerLogs` in its name. This is where a problem with connecting to DSQL would show: the Rust driver with IAM tokens is untested against the real thing.
+4. **`/api/v1/health` answering at the address.** It should say to log in, with a 401, as only admins can see more. If not, look in the log group with `ApiLogs` or `ServerLogs` in its name. This is where a problem with connecting to DSQL would show: the Rust driver with IAM tokens is untested against the real thing.
 5. **The database being set up.** This is the first time the schema runs on DSQL. Foreign keys and `CREATE INDEX ASYNC` are the ones to watch.
 6. **Creating a feed, then logging in again.** These run `ON CONFLICT`, and the `used_nonces` insert.
 7. **Rating and commenting.** `ON CONFLICT ... DO UPDATE ... WHERE` has no DSQL documentation showing it working. If it's refused, that's the one query likely to need rewriting.

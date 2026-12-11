@@ -16,6 +16,9 @@ const LOG_FILE: &str = "daemon.log";
 pub struct ControlFile {
     pub pid: u32,
     pub version: String,
+    /// The server's [`BUILD_ID`](crate::BUILD_ID).
+    #[serde(default)]
+    pub build: String,
     pub started_at: u64,
     pub bind: String,
     pub port: u16,
@@ -111,7 +114,7 @@ mod client {
     };
 
     use super::{ControlFile, HostConfig, local_url, log_path, log_tail};
-    use crate::{Error, Result, api::server::Health};
+    use crate::{Error, Result, api::server};
 
     const BINARY: &str = "srv-daemon";
     const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -120,21 +123,25 @@ mod client {
     #[derive(Debug, Clone, PartialEq)]
     pub enum LocalStatus {
         Stopped,
-        Running { control: Option<ControlFile>, health: Health },
+        /// Without a control file if it has another data dir.
+        Running(Option<ControlFile>),
         /// A control file is left over, but nothing answers: the daemon crashed or was killed.
         Stale(ControlFile),
     }
 
     impl LocalStatus {
         pub fn is_running(&self) -> bool {
-            matches!(self, Self::Running { .. })
+            matches!(self, Self::Running(_))
         }
     }
 
-    async fn health(config: &HostConfig) -> Option<Health> {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(1)).build().ok()?;
-        let url = format!("{}{}", local_url(config), crate::api::server::HEALTH);
-        client.get(url).send().await.ok()?.json().await.ok()
+    /// Needs no account, as there may not be one: Docker's health check comes through here.
+    async fn is_answering(config: &HostConfig) -> bool {
+        let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(1)).build() else { return false };
+        match client.get(format!("{}{}", local_url(config), server::HEALTH)).send().await {
+            Ok(response) => server::is_answering(response).await,
+            Err(_) => false,
+        }
     }
 
     /// Whether a daemon is serving `config`'s port on this machine. A daemon without a control
@@ -142,10 +149,10 @@ mod client {
     /// tries to start a second one on the same port.
     pub async fn local_status(config: &HostConfig) -> Result<LocalStatus> {
         let control = ControlFile::read(config)?;
-        Ok(match (health(config).await, control) {
-            (Some(health), control) => LocalStatus::Running { control, health },
-            (None, Some(control)) => LocalStatus::Stale(control),
-            (None, None) => LocalStatus::Stopped,
+        Ok(match (is_answering(config).await, control) {
+            (true, control) => LocalStatus::Running(control),
+            (false, Some(control)) => LocalStatus::Stale(control),
+            (false, None) => LocalStatus::Stopped,
         })
     }
 
@@ -171,7 +178,7 @@ mod client {
     /// Starts a detached daemon and waits until it answers, so it outlives this program.
     pub async fn start(config: &HostConfig) -> Result<()> {
         match local_status(config).await? {
-            LocalStatus::Running { .. } => {
+            LocalStatus::Running(_) => {
                 return Err(Error::Conflict(format!("a server is already running at {}", local_url(config))));
             }
             LocalStatus::Stale(_) => ControlFile::remove(config)?,
@@ -217,7 +224,7 @@ mod client {
                 LocalStatus::Stale(_) if tokio::time::Instant::now() > deadline => {
                     return ControlFile::remove(config);
                 }
-                LocalStatus::Running { .. } if tokio::time::Instant::now() > deadline => {
+                LocalStatus::Running(_) if tokio::time::Instant::now() > deadline => {
                     return Err(Error::Invalid("the server acknowledged the shutdown but is still running".into()));
                 }
                 _ => tokio::time::sleep(POLL_INTERVAL).await,
@@ -255,7 +262,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = config(dir.path());
         assert_eq!(ControlFile::read(&config).unwrap(), None);
-        let control = ControlFile { pid: 42, version: "0.1.0".into(), started_at: 1, bind: "127.0.0.1".into(), port: 8080 };
+        let control = ControlFile { pid: 42, version: "0.1.0".into(), build: "b".into(), started_at: 1, bind: "127.0.0.1".into(), port: 8080 };
         control.write(&config).unwrap();
         assert_eq!(ControlFile::read(&config).unwrap(), Some(control));
         ControlFile::remove(&config).unwrap();

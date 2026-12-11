@@ -10,13 +10,14 @@ use crate::{Engine, error::HttpError, with_host};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub async fn health(State(state): State<Engine>) -> Json<Health> {
-    Json(Health {
+pub async fn health(State(state): State<Engine>, authed: Authed) -> Result<Json<Health>, HttpError> {
+    authed.require_admin()?;
+    Ok(Json(Health {
         version: VERSION.into(),
         uptime_secs: state.started.elapsed().as_secs(),
         build: srv_core::BUILD_ID.into(),
         features: Features { server_control: state.shutdown.is_some(), transcoding: state.config.transcode.enabled },
-    })
+    }))
 }
 
 pub async fn status(State(state): State<Engine>, authed: Authed) -> Result<Json<ServerStatus>, HttpError> {

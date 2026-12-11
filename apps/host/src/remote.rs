@@ -47,10 +47,13 @@ pub fn run(host: &str, command: RemoteCommand) -> Result<()> {
 async fn run_command(client: &ApiClient, command: RemoteCommand) -> Result<()> {
     match command {
         RemoteCommand::Status => {
-            let health = client.health().await.context("the host isn't answering")?;
-            println!("{} is running srv {}", client.base_url(), health.version);
-            let session = client.session().await?;
+            let session = client.session().await.context("couldn't log in to the host")?;
+            println!("{} is running", client.base_url());
             println!("Logged in as {}{}", session.fingerprint, if session.is_admin { ", an admin" } else { "" });
+            // Only admins are told.
+            if session.is_admin {
+                println!("Version {}", client.health().await?.version);
+            }
         }
         RemoteCommand::Feeds => {
             for feed in client.list_feeds().await? {

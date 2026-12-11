@@ -4,10 +4,9 @@ import { useState } from 'react';
 import { Alert, ScrollView } from 'react-native';
 
 import { appFetch, clientForHost, friendlyError, withHttpConfirm } from '../../../src/api/clients';
-import { checked, parseJson } from '../../../src/api/http';
+import { checkIsHost } from '../../../src/api/http';
 import { useAccounts } from '../../../src/accounts/store';
 import { useHost } from '../../../src/host/store';
-import type { Health } from '../../../src/protocol/types';
 import { baseOf, withScheme } from '../../../src/protocol/url';
 import { useTheme } from '../../../src/theme/ThemeProvider';
 import { Button, Field, Heading, Input, Notice, Row, Subtle } from '../../../src/ui/kit';
@@ -38,10 +37,10 @@ export default function Connection() {
     try {
       // Refusing a public http:// address shouldn't depend on it answering.
       if (account) await withHttpConfirm(() => clientForHost(base, account));
-      const health = parseJson<Health>(await checked(await appFetch(`${base}/api/v1/health`)));
+      await checkIsHost(await appFetch(`${base}/api/v1/health`));
       // Signing in now finds an address mismatch or an HTTP refusal here, not on some later page.
       if (account) await withHttpConfirm(() => clientForHost(base, account).currentSession());
-      finish(base, `Connected to srv ${health.version}.`, true);
+      finish(base, 'Connected.', true);
     } catch (e) {
       const message = friendlyError(e);
       Alert.alert("Couldn't connect", `${message}\n\nSave this address anyway?`, [
@@ -58,7 +57,7 @@ export default function Connection() {
     <ScrollView contentContainerStyle={{ padding: t.spacing.lg, gap: t.spacing.lg }} keyboardShouldPersistTaps="handled">
       <Heading>Connection</Heading>
       <Subtle>The host you upload to and manage. It's started, stopped and configured on the machine it runs on. You don't need this just to watch: open any feed's link in Watching.</Subtle>
-      <Field label="Host address" hint="Use the address in the host's public_url setting, at the root of its domain. It needs https:// unless it's on your local network.">
+      <Field label="Host address" hint="Use the address in the host's public_url setting, including any path, such as https://example.com/video. It needs https:// unless it's on your local network.">
         <Input value={input} onChangeText={(v) => { setInput(v); setNotice(null); }} onSubmitEditing={() => void save()} placeholder="https://videos.example.com"
           accessibilityLabel="Host address" autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       </Field>
