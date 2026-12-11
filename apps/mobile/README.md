@@ -49,7 +49,7 @@ It's skipped without those. `SRV_TEST_CLIP` must be a real video of at least 720
 | `src/theme/` | Colour schemes and tokens |
 | `src/ui/` | Shared widgets, the drawer and the top bar |
 
-The logic in `src/protocol`, `src/api` and `src/watch` is ported from `srv-core`, so **changing the spec means changing both**. Sharing the Rust through FFI isn't worth it, as `srv-core`'s `client` feature pulls in `host`. The signing parameters in `src/crypto/account.ts` and the messages in `src/protocol/messages.ts` must match [[AccountKeys]] and [[Api]] exactly. The integration test is what catches drift.
+The logic in `src/protocol`, `src/api` and `src/watch` is ported from `srv-core`, so **changing the spec means changing both**. Sharing the Rust through FFI isn't worth it, as `srv-core`'s `client` feature pulls in `host`. The signing parameters in `src/crypto/account.ts` and the messages in `src/protocol/messages.ts` must match the spec exactly: [[spec/AccountsAndAccess|Accounts]] and [[spec/Interaction|Interaction]]. The integration test is what catches drift.
 
 ## Two crypto implementations
 

@@ -444,3 +444,18 @@ pub fn playlist_links(playlist_url: &str, playlist: &str) -> Result<Vec<String>>
         .map(|line| Ok(base.join(line)?.to_string()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_specs_own_feeds_follow_it() {
+        let page = include_str!("../../spec/Feeds.md");
+        let examples: Vec<_> = page.split("```xml\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
+        assert_eq!(examples.len(), 2);
+        for xml in examples {
+            assert_eq!(parse_feed(xml.as_bytes()).unwrap().videos.len(), 1, "{xml}");
+        }
+    }
+}

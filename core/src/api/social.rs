@@ -1,9 +1,8 @@
 //! Comments, likes/dislikes and view counts: what viewers do on a host.
 //!
 //! Feeds link each video to these routes (`srv:comments`, `srv:ratings`, `srv:views`), and
-//! clients use the URLs from the feed rather than building them, so other hosts can lay theirs
-//! out differently. Logging in (for posting and rating) happens on the same origin, see
-//! [`super::auth`].
+//! clients use the URLs from the feed rather than building them. Logging in (for posting and rating)
+//! happens on the same host, see [`super::auth`].
 //!
 //! Comments and ratings are signed by the author's key over a message that includes their
 //! content ([`comment_message`], [`rating_message`]). The host checks the signature when it

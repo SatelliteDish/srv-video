@@ -33,7 +33,7 @@ Transactions are limited to 3,000 rows on Aurora DSQL, so no code can rely on on
 Each domain keeps its schema beside its queries: `feed_store.rs`, `video.rs`, `social.rs` and `access.rs`. `MIGRATIONS` in `mod.rs` lists them in order, and `db::migrate` applies whatever is past `PRAGMA user_version`. See the migration rule in [[CONTRIBUTING#Conventions]].
 
 ## Upload pipeline
-Uploads over the API go through `upload.rs`, in parts (see [[Api#Uploads]]). `StagedUpload` in `video.rs` handles files on this machine for `publish_file`, which `srv-host` calls directly.
+Uploads over the API go through `upload.rs`, in parts (see [[spec/Management#Uploading a video|the spec]]). `StagedUpload` in `video.rs` handles files on this machine for `publish_file`, which `srv-host` calls directly.
 
 1. **Staging.** A session reserves `videos/.staging/{id}.upload`, and each part is written at its own offset. The first 64 bytes are sniffed for MP4, MOV, WebM or MKV, because a file's extension can't be trusted.
 2. **Finishing.** Once every part has arrived, the file is renamed into place and a row is recorded, as `pending` with ffmpeg available. Reading it properly is left to the conversion, as that can take a while, so an unreadable file ends up `failed`.

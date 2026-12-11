@@ -1,6 +1,8 @@
 # Choosing a setup
 
-There are four ways to run a host, and they all look the same to viewers. Pick the one that matches what you already have.
+There are four ways to run the host that comes with srv, and they all look the same to viewers. Pick the one that matches what you already have.
+
+You don't have to use this one. Anything that follows [[spec/README|the format]] works with the same apps, even [[spec/Feeds#The smallest host|a folder of files on a web server]].
 
 | You have… | Use | Cost | You look after |
 |---|---|---|---|

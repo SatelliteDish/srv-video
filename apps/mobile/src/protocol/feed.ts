@@ -1,4 +1,4 @@
-// The srv feed format: RSS 2.0 plus `srv:` elements. See core/src/feed/FeedFormat.md.
+// The srv feed format: RSS 2.0 plus `srv:` elements. See spec/Feeds.md.
 // Feeds are untrusted: callers cap the bytes, and this only ever produces plain data.
 import { XMLParser } from 'fast-xml-parser';
 

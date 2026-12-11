@@ -1,6 +1,6 @@
 [package]
 name = "srv-core"
-description = "Feed format, API types and clients, and host storage for srv, a self-hosted video platform"
+description = "Feed format, API types and clients, and host storage for srv, an open format for publishing and following video"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

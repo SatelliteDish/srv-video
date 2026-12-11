@@ -29,7 +29,7 @@ Tests are inline `#[cfg(test)]` modules, with no `tests/` directories.
 
 - **Core:** `Host::for_test()` gives a temp dir and in-memory database, and `watch::test_db()` the viewer equivalent.
 - **API:** `server/src/api/tests.rs` drives a real app, with real logins, against a temp data dir. Transcoding is off in its default fixture, since most tests upload fake videos. Use `converting_fixture` for real clips.
-- **Any host:** [[conformance/README|`srv-conformance`]] checks a running host from outside, over HTTP. It's the definition of the API that every backend has to pass, so changes to the API go here too.
+- **Any host:** [[conformance/README|`srv-conformance`]] checks a running host from outside, over HTTP. Every backend has to pass it, and so can anyone else's.
 
 ### Testing the GUI
 Automated tests don't cover the widgets, so drive the app itself. To avoid touching your session, use a virtual display and point `HOME` at a temp directory so your real accounts and data aren't involved:
@@ -50,6 +50,16 @@ Then use `xdotool` for input and ImageMagick's `import` for screenshots. Things 
 ### Checking individual commits
 `git archive` gives files old timestamps, so with a shared `CARGO_TARGET_DIR` cargo reuses the previous commit's build and quietly tests the wrong code. Run `find . -type f -exec touch {} +` after extracting, and check that the test counts change between commits.
 
+## Changing the format
+Other people's software depends on [[spec/README|the spec]], so it isn't just documentation. A change to the feed format, the API or a signed message has to be made everywhere in the same pull request:
+
+1. **[[spec/README|The spec]]**, first. If it's hard to explain there, it's probably not the right change.
+2. **[[conformance/README|The conformance suite]]**, so that hosts can be checked for it.
+3. **`srv-core`**, and `srv-server` if hosts do something new.
+4. **The copies in TypeScript:** [[apps/mobile/README|`srv-mobile`]]'s client logic, and [[packages/react/README|`@srv-video/react`]]'s feed parser.
+
+Ask whether something written last year would still work. Adding something optional is fine, as clients and hosts ignore what they don't know. Anything else needs a new [[spec/README#Versions|version]]. What's already planned is in [[OpenIssues|Open issues]].
+
 ## Conventions
 
 - **One domain, one file.** A file holds its schema, queries and public API together. To add a domain, add a file and append its schema to `MIGRATIONS`.
@@ -62,20 +72,20 @@ Then use `xdotool` for input and ImageMagick's `import` for screenshots. Things 
 ## Keeping the tools in step
 Anything a person can do in the GUI should also be possible from a CLI. `srv-host remote` manages a host somewhere else, and covers the basics rather than everything. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
 
-[[apps/mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too. [[packages/react/README|`@srv-video/react`]] has its own copy of the feed format, for the same reason.
+[[apps/mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. See [[#Changing the format]].
 
 The examples are for people to start from, and `examples/seed.sh` gives each of them something to show. They're also what the conformance suite tests in CI, so they have to keep taking the `SRV_*` settings it gives them, with srv under `/video`.
 
 ## Writing docs
 
-Docs are built with [dokt](https://github.com/SatelliteDish/dokt) and use Obsidian-flavored Markdown. There are two kinds, and they don't mix:
+Docs are built with [dokt](https://github.com/SatelliteDish/dokt) and use Obsidian-flavored Markdown. There are three kinds, and they don't mix:
 
-| | User docs | Developer docs |
-|---|---|---|
-| Where | `for-users/` | Next to the code they describe, or the repo root if they span crates |
-| Audience | People watching and hosting | People changing srv |
-| Talks about | Tools, what to click and type | Modules, types, schemas, reasons |
-| Must not | Mention crates, modules or source files | Repeat usage instructions |
+| | The spec | User docs | Developer docs |
+|---|---|---|---|
+| Where | `spec/` | `for-users/` | Next to the code they describe, or the repo root if they span crates |
+| Audience | People building anything that works with srv | People watching and hosting with the tools here | People changing the code here |
+| Talks about | What hosts and clients have to do | Tools, what to click and type | Modules, types, schemas, reasons |
+| Must not | Depend on the code here, or any language | Mention crates, modules or source files | Repeat the spec or usage instructions |
 
 Every developer page opens with the same banner pointing users to the guide, so nobody gets lost following a search result.
 

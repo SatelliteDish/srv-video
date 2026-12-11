@@ -2,7 +2,12 @@
 
 ## Unreleased: 0.1.0
 
-The first release.
+The first release of the srv format, as a draft, and of the first software that uses it.
+
+### The format
+- [The spec](spec/README.md) is for anyone building something that works with srv, in any language.
+- It's in layers, and only the first is required: a feed, and videos that play. A folder of files on a web server can be a host.
+- `srv-conformance` checks that a host follows it, whatever it's built with. For the first layer, all it needs is a feed's address.
 
 ### Run it your way
 - Downloadable programs for Linux, macOS and Windows, and a Docker image with ffmpeg included. The command line tools are on npm and crates.io too.
@@ -14,6 +19,7 @@ The first release.
 - Any website can show a host's public videos. `@srv-video/react` has a player and a feed viewer for React.
 
 ### Publishing and watching
+- The desktop app has a choice of themes.
 - Feeds, comments, ratings, private feeds and allow lists, with the desktop app, a phone app and command line tools.
 - Feeds say when each video was uploaded, which RSS readers show too.
 - Uploads carry on after a dropped connection.
@@ -21,6 +27,7 @@ The first release.
 - ffmpeg now has limits on time and memory.
 
 ### Known limits
+- The format can still change before 1.0. See [Open issues](spec/OpenIssues.md).
 - The AWS option hasn't been deployed to a real AWS account yet.
 - The desktop app needs GStreamer installed, and has only been packaged for Linux.
 - The phone app hasn't been built for iOS yet.

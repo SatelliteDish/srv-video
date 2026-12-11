@@ -1,6 +1,6 @@
 # @srv-video/cli
 
-Command line tools for [srv](https://github.com/SatelliteDish/srv-video), a self-hosted video platform.
+Command line tools for [srv](https://github.com/SatelliteDish/srv-video), an open format for publishing and following video.
 
 ```bash
 npm install --global @srv-video/cli

@@ -1,6 +1,8 @@
 # How srv works
 
-There's no srv website that everything lives on. Each creator runs their own server, and your app collects what you follow in one place. These few ideas are all you need.
+There's no srv website that everything lives on. Each creator publishes from a place of their own, and your app collects what you follow in one place. It's how podcasts work, for video.
+
+srv is the format that makes this possible, not one particular app. Any app that reads it can follow any creator who uses it. These few ideas are all you need.
 
 ## Feeds
 A **feed** is a creator's channel. It has an address like this:
@@ -21,7 +23,9 @@ https://videos.example.com/feeds/cats.xml#a1B2c3
 This is the one kind of link to a video. It's what Share copies and what the tools print, and you can paste it anywhere a feed address is accepted.
 
 ## Hosts
-A **host** is a server that publishes feeds. If you only watch, you never need to run one. If you publish, you run your own, on your own computer or a server you rent.
+A **host** is whatever publishes feeds. If you only watch, you never need to run one. If you publish, you can run your own with the tools here, on your own computer or a server you rent.
+
+Hosts don't all offer the same things. Some have no comments, for example, and your app only shows what's there.
 
 ## Accounts
 An **account** is a pair of cryptographic keys stored on your computer, with no email or password. Each one has a long **fingerprint**, which is how hosts recognise you. You can watch public feeds with no account at all. See [[accounts|Accounts]].

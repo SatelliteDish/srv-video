@@ -23,6 +23,6 @@ It's a thin layer over `srv_core`, sharing its followed feeds, downloads and acc
 - **All feed loading goes through `remote::load`,** so members-only feeds work everywhere. It uses `load_feed` with the active account, and watching never creates an account.
 - **Teasers load for anyone,** so anything that plays must call `ensure_watchable`, or it would hand a player a URL with no access token.
 - **Views:** `play` counts one, as the GUI does, ignoring failures. `--print-url` doesn't, so scripts resolving a URL don't inflate counts.
-- **`play` opens `src_set.first()` by default,** which [the format guarantees](../../core/src/feed/FeedFormat.md#sources) is the full video, through the OS's default opener. Lower qualities are HLS, so they depend on what that player supports.
+- **`play` opens `src_set.first()` by default,** which [the format guarantees](../../spec/Feeds.md#sources) is the full video, through the OS's default opener. Lower qualities are HLS, so they depend on what that player supports.
 
 Commands are documented for users in [Watching from the command line](../../for-users/watching/on-the-command-line.md).

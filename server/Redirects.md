@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-Hosts can redirect players to object storage or a CDN, as [[Api#Delivering files]] describes. Before relying on that, these were tried on 2026-12-10.
+Hosts can redirect players to object storage or a CDN, as [[spec/Feeds#Video|the spec]] allows. Before relying on that, these were tried on 2026-12-10.
 
 Measured with a stand-in: one origin checks access and sends a 302, and a second, on another port, serves byte ranges and refuses unsigned requests. HLS media playlists list absolute signed URLs.
 

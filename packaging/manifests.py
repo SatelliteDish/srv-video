@@ -29,7 +29,7 @@ def main(version, repo, sums_file, out):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "srv.rb"), "w") as f:
         f.write(f'''class Srv < Formula
-  desc "Self-hosted video platform"
+  desc "Publish and follow video in an open format"
   homepage "https://github.com/{repo}"
   version "{version}"
   license "MIT"
@@ -67,7 +67,7 @@ end
     files = {
         f"{package}.yaml": f"{common}DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.6.0\n",
         f"{package}.locale.en-US.yaml": f"{common}PackageLocale: en-US\nPublisher: SatelliteDish\nPackageName: srv\n"
-        f"License: MIT\nShortDescription: Self-hosted video platform\n"
+        f"License: MIT\nShortDescription: Publish and follow video in an open format\n"
         f"ManifestType: defaultLocale\nManifestVersion: 1.6.0\n",
         f"{package}.installer.yaml": f"{common}InstallerType: zip\nNestedInstallerType: portable\nNestedInstallerFiles:\n"
         f"- RelativeFilePath: {folder}\\srv-host.exe\n- RelativeFilePath: {folder}\\srv-daemon.exe\n- RelativeFilePath: {folder}\\srv-watch.exe\n"

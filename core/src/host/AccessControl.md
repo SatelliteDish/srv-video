@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-`access.rs` decides who may see and interact with each feed. What each mode means for users is in [[access|Who can see your feed]].
+`access.rs` decides who may see and interact with each feed. The modes are part of the spec: [[spec/AccountsAndAccess#Feeds for members|Feeds for members]]. What they mean for users is in [[access|Who can see your feed]].
 
 ## The model
 Each feed has an `Access` mode (`Public`, `Private`, `Teaser`) and two lists of fingerprints with notes (`block`, `allow`). Both lists are kept whatever the mode, and only the one matching it applies, so switching modes can't turn a ban list into an allow list.

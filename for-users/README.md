@@ -1,9 +1,11 @@
 # User guide
 
 > [!NOTE]
-> This guide is for people **using** srv: watching videos or publishing your own. You don't need to know any programming. If you want to work on srv itself, the [[ARCHITECTURE|developer docs]] are separate.
+> This guide is for people **using** srv: watching videos or publishing your own. You don't need to know any programming. If you want to build something that works with srv, see [[spec/README|the format]]. To work on the code here, see the [[ARCHITECTURE|developer docs]].
 
-srv lets creators publish video from their own server, and lets viewers follow them from an app, with no central platform, ads or tracking.
+srv is an open format for video, like the one podcasts use. Creators publish from wherever they like, and viewers follow them from any app that understands it, with no central platform, ads or tracking.
+
+This guide is about the apps and tools that come from the same people as the format. Others can work with them too: you can follow a creator who uses something else, and people with other apps can follow you.
 
 > [!WARNING]
 > This is a first release, and it hasn't had an outside security audit. Read [[SECURITY|Security]] before exposing a host to the internet.
@@ -33,6 +35,7 @@ srv lets creators publish video from their own server, and lets viewers follow t
 | Fix something that isn't working | [[troubleshooting|Troubleshooting]] |
 
 ## The tools
+You only need one of these to watch, and they all work with any srv feed.
 
 | Tool | What it's for | Who needs it |
 |---|---|---|

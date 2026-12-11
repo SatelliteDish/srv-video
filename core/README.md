@@ -3,13 +3,13 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../for-users/README.md).
 
-The spec, and the logic shared by every srv binary. Anything a host and client must agree on lives here, so this crate defines what it takes to interoperate with srv.
+[The srv format](../spec/README.md) in Rust, and the logic shared by every srv program. A Rust project can use it to read feeds or talk to hosts. It follows the spec and doesn't define it, so anything a host and client must agree on changes there first.
 
 ## Modules
 
 | Module | Feature | What it is |
 |---|---|---|
-| `feed` | always | The feed format, a pure codec with no I/O. See [FeedFormat](src/feed/FeedFormat.md) |
+| `feed` | always | Reads and writes [feeds](../spec/Feeds.md), with no I/O. See [FeedFormat](src/feed/FeedFormat.md) |
 | `protocol` | always | Public routes and constants. Changing a value is a protocol change |
 | `account` | always | Keypairs and profiles. See [AccountKeys](src/account/AccountKeys.md) |
 | `dirs`, `db`, `error` | always | Paths and atomic writes, SQLite and migrations, errors |

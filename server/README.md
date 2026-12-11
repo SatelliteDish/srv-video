@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../for-users/README.md).
 
-The server, as a library: feeds and video, the [HTTP API](../core/src/api/Api.md), and conversions. `Engine` gives an Axum `Router`, which is a standard Tower service, so the one server can run by itself as [`srv-daemon`](../apps/daemon/README.md), or inside something else.
+A host that follows every layer of [the srv format](../spec/README.md), as a library: feeds and video, the [HTTP API](../core/src/api/Api.md), and conversions. `Engine` gives an Axum `Router`, which is a standard Tower service, so the one server can run by itself as [`srv-daemon`](../apps/daemon/README.md), or inside something else.
 
 ```rust
 let engine = Engine::new(HostConfig::new("https://example.com/video", "/var/lib/srv"))?;
@@ -28,13 +28,13 @@ To show videos on the site's own pages with React, see [`@srv-video/react`](../p
 |---|---|
 | `src/lib.rs` | `Engine`, `with_host`, public routes |
 | `src/stream.rs` | Files with Range support, on-demand HLS, `SegmentEncoder` |
-| `src/cors.rs` | Lets other websites read what viewers can, see [Other websites](../core/src/api/Api.md#other-websites) |
+| `src/cors.rs` | Lets other websites read what viewers can, see [Other websites](../spec/Feeds.md#other-websites) |
 | `src/worker.rs` | Background conversion and cleanup, see [Transcoding](../core/src/host/Transcoding.md) |
 | `src/api/` | API handlers, mirroring `core/src/api/` |
 | `src/error.rs` | Turns core errors into JSON responses, and `JsonBody` |
 
 ## Public routes
-Defined in `core/src/protocol.rs`:
+Defined in `core/src/protocol.rs`. Only the feed's is part of the spec: clients get the others from the feed.
 
 | Route | What it serves | Access action |
 |---|---|---|

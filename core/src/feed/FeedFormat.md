@@ -1,72 +1,28 @@
-# Feed format
+# Feed codec
 
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-A feed is RSS 2.0 plus elements in the `srv:` namespace (`https://srv-video.org/ns/1.0`). Core fields stay in standard RSS, so plain RSS readers still work, and the extensions add what video clients need. This module is a pure codec: each type converts to and from its `rss` form beside its own definition.
+How this crate reads and writes feeds. **What a feed has to contain is in the spec: [[spec/Feeds|Feeds]].** Change that first, then this.
 
-## Example
+This module is a pure codec, with no files or network. Each type converts to and from its `rss` form beside its own definition, and everything in srv's namespace goes through `ext.rs`.
 
-```xml
-<rss version="2.0" xmlns:srv="https://srv-video.org/ns/1.0">
-  <channel>
-    <title>Cats</title>
-    <link></link>
-    <description></description>
-    <srv:owner>
-      <srv:RSAKeyValue>
-        <srv:Exponent>65537</srv:Exponent>
-        <srv:Modulus>2615…</srv:Modulus>
-      </srv:RSAKeyValue>
-    </srv:owner>
-    <item>
-      <title>A clip</title>
-      <guid isPermaLink="false">a1B2c3</guid>
-      <pubDate>Tue, 14 Nov 2023 22:13:20 +0000</pubDate>
-      <srv:Meta>
-        <srv:Title>A clip</srv:Title>
-      </srv:Meta>
-      <srv:comments url="https://host/api/v1/videos/a1B2c3/comments"></srv:comments>
-      <srv:ratings url="https://host/api/v1/videos/a1B2c3/rating"></srv:ratings>
-      <srv:sources>
-        <srv:source url="https://host/stream/a1B2c3" mime="video/mp4" width="1280" height="720"></srv:source>
-        <srv:source url="https://host/stream/a1B2c3/hls" mime="application/vnd.apple.mpegurl"></srv:source>
-      </srv:sources>
-      <srv:views url="https://host/api/v1/videos/a1B2c3/views"></srv:views>
-    </item>
-  </channel>
-</rss>
-```
+## Reading
+1. **`namespace.rs`** goes over the XML and gives srv's elements the prefix `srv:`, whatever the feed called them. The `rss` crate groups extensions by prefix, and forgets any namespace declared below `<rss>`, so it can't do this itself.
+2. **`rss`** parses the result.
+3. **Each type's `read`** takes what it can, and notes anything wrong in a list of `Problems`.
 
-## Dates
-`<pubDate>` is when a video was uploaded. It's plain RSS, so any reader can use it. It's optional: feeds made before hosts wrote it don't have one, and a date that can't be read counts as none rather than failing the feed.
+`Feed::from_xml` ignores the problems, which is what clients want. `Feed::from_xml_with_problems` gives them too, and is what `srv-conformance` uses, so that being lenient here doesn't hide mistakes in what a host writes.
 
-## Video metadata
-Listed in `srv:Meta`.
-
-
-| Element | Required | Notes |
-|---|---|---|
-| `Title` | Yes | Mirrored to the item's `<title>` |
-| `Description` | No | Mirrored to the item's `<description>` |
-| `Thumbnail` | No | A URL |
-| `Tag` | No, repeatable | Recommendations match on these |
-| `Related` | No, repeatable | `feed#id` links, see below |
-| `Reference` | No, repeatable | A URL, with a `title` attribute grouping them |
-
-### Empty elements
-An element with empty text comes back from the XML parser with no value. Hosts don't write these, and the parser treats optional and repeated ones as absent. It matters that readers tolerate them: one failed post makes `Feed::from_xml` reject the whole feed. `Title` stays required.
+## Writing
+Empty text doesn't survive XML: it comes back as an element with no value. So optional elements are left out when they're empty.
 
 ## Sources
-Listed in `srv:sources`.
-
-
-- **The first source is always the full video.** Simple clients take `src_set.first()`, so it has to be directly playable.
-- **A source with the HLS MIME type is dynamic.** See `VideoSource::is_dynamic`. It has no dimensions, and it takes a `d=<WIDTH>x<HEIGHT>` query (`at_dimensions`) to pick a size. Without `d` it returns a multivariant playlist listing the sizes on offer. Clients read it with `fetch_resolutions` and build their options with `qualities`.
-- **URLs may carry `?access=<token>`.** Members-only feeds get them per account. Never store or share these.
+- `VideoSource::is_dynamic` is whether a source is HLS, and `at_dimensions` asks it for a size.
+- `fetch_resolutions` in `core/src/watch/fetch.rs` reads the sizes on offer, and `qualities` turns them into what people pick from.
 
 ## Links
-A video's link is `<feed URL>#<guid>` (`VideoRef`). `Related` uses this form and clients accept it wherever a feed URL goes, and `VideoPost::link` builds one. A post needs a guid without whitespace to have a link. Hosts always set the guid to the video id, but other feeds might not, and such posts simply can't be linked to.
+`VideoRef` is a link to a video, and `VideoPost::link` makes one. A post whose guid is missing or has spaces in it can't be linked to.
 
-## Access mode
-The channel carries `<srv:access mode="…"/>`, absent when public, so clients know when to sign in. See [[AccessControl]].
+## Other copies
+The phone app and the React package each have this in TypeScript: `feed.ts` and `namespace.ts` in `apps/mobile/src/protocol`, and `parse.ts` and `namespace.ts` in `packages/react/src`. Their tests use the same feeds as the ones here, so keep those in step.

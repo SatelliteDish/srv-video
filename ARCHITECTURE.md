@@ -3,16 +3,19 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [[for-users/README|user guide]].
 
-How the pieces of srv fit together. New here? Read this, then [[CONTRIBUTING]].
+srv is a format first: [[spec/README|the spec]] says what hosts and clients have to do to work together, whatever they're built with. Everything else in this repository is one implementation of it, and this page is how that fits together.
+
+New here? Read [[spec/README|the spec's overview]], then this, then [[CONTRIBUTING]].
 
 ## The folders
 
 | Folder | What's in it |
 |---|---|
-| `core/`, `server/` | What everything else is built on: the spec and shared logic, and the host as a library |
+| `spec/` | The format, for anyone implementing it in any language. It doesn't mention the code here |
+| `conformance/` | Checks that any host follows the spec, from outside |
+| `core/`, `server/` | What everything else is built on: the spec in Rust and shared logic, and the host as a library |
 | `apps/` | Programs people run. `cli-common` isn't one: it's what `srv-host` and `srv-watch` share |
 | `packages/` | What goes in other people's projects, published to npm or crates.io. What only one of them uses is inside it, such as the programs in `packages/cdk/programs` |
-| `conformance/` | Checks any host speaks the API, from outside |
 | `examples/` | What's needed to try the examples, which are beside what they're examples of |
 | `for-users/` | The user guide |
 | `packaging/` | Docker, and the scripts that make a release. See [[RELEASING]] |
@@ -40,13 +43,13 @@ flowchart TD
 
 | Crate | Role | Docs |
 |---|---|---|
-| `srv-core` | The spec and all shared logic: feed format, routes, host store, viewer logic | [[core/README]] |
+| `srv-core` | The spec in Rust, and all shared logic: feed format, routes, host store, viewer logic | [[core/README]] |
 | `srv-server` | The server as a library: public feeds and video, plus the API | [[server/README]] |
 | `srv-daemon` | That server as a program of its own | [[apps/daemon/README]] |
 | `srv-actix` | Mounts that server inside an Actix Web app | [[packages/actix/README]] |
 | `srv-node` | Mounts that server inside a Node app, for Express and Next.js | [[packages/node/README]] |
 | `srv-aws`, `srv-convert` | That server on AWS, in Lambda or a container, and conversions as a task of their own | [[packages/cdk/README]] |
-| `srv-conformance` | Checks any host speaks the API, from outside | [[conformance/README]] |
+| `srv-conformance` | Checks that any host follows the spec, from outside | [[conformance/README]] |
 | `srv-gui` | The iced desktop app, for watching and hosting | [[apps/gui/README]] |
 | `srv-host` | CLI working directly on a host's data | [[apps/host/README]] |
 | `srv-watch` | Viewer CLI | [[apps/watch/README]] |
@@ -60,9 +63,10 @@ flowchart TD
 
 ## Decisions that shape everything
 
-- **Hosts and clients only share a spec.** All a client needs is a feed's URL. Feeds contain every other URL (streams, comments, ratings), and clients use those rather than building them, so other hosts can lay theirs out differently. See [[FeedFormat]].
+- **Hosts and clients only share a spec.** Nothing here gets to rely on being talked to by something else from here. All a client needs is a feed's URL. Feeds contain the others (streams, comments, ratings), and clients use those rather than building them. See [[spec/Feeds|Feeds]].
+- **Only the feed is required.** Accounts, comments and management are layers a host can leave out, so clients can't assume any of them. See [[spec/README#Layers|Layers]].
 - **The database is the source of truth.** Feed XML isn't stored: it's rendered on request, so it can't drift from the videos table and always reflects the current `public_url`.
-- **An account is a keypair.** There are no passwords or central identity. See [[AccountKeys]].
+- **An account is a keypair.** There are no passwords or central identity. See [[spec/AccountsAndAccess|Accounts]].
 - **Everything viewer-side is local.** Follows, recommendations and downloads live on the viewer's machine, and hosts aren't told who follows them. See [[Recommendations]].
 - **`feed#id` is the only link to a video.** Stream URLs exist for players, and aren't something to share or store: they can change, and can hold an access token. What follows `#` never reaches a server, so a link can't serve bytes itself: clients fetch the feed and look the guid up. See `core/src/feed/reference.rs`.
 

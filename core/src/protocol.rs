@@ -1,5 +1,5 @@
-//! Constants that hosts and clients must agree on. Everything here is part of the srv spec,
-//! so changing a value is a protocol change.
+//! Constants that hosts and clients must agree on, from the spec in `spec/`. Changing a value is a
+//! protocol change.
 //!
 //! These are the public routes any viewer uses. The authenticated management API lives in
 //! [`crate::api`].

@@ -1,4 +1,4 @@
-// The srv feed format: RSS 2.0 plus `srv:` elements. See core/src/feed/FeedFormat.md. Ported
+// The srv feed format: RSS 2.0 plus `srv:` elements. See spec/Feeds.md. Ported
 // from apps/mobile/src/protocol/feed.ts. Feeds are untrusted: callers cap the bytes, and this only
 // ever produces plain data. All of it can be passed from a server component to a client one.
 import { XMLParser } from 'fast-xml-parser';
