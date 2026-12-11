@@ -19,6 +19,7 @@ This guide is about the apps and tools that come from the same people as the for
 | Watch videos in the desktop app | [[in-the-app|Watching in the app]] |
 | Watch videos from a terminal | [[on-the-command-line|Watching from the command line]] |
 | Watch or upload from my phone | [[on-your-phone|Using srv on your phone]] |
+| Set up srv on my phone or another computer | [[other-devices|Moving to another device]] |
 | Comment, rate or watch members-only videos | [[accounts|Accounts]] |
 | Publish my own videos | [[getting-started|Start hosting]] |
 | Decide where to run a host | [[choosing-a-setup|Choosing a setup]] |

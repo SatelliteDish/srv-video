@@ -11,6 +11,7 @@ use crate::{Result, db};
 pub mod access;
 pub mod blob;
 pub mod config;
+pub mod connection;
 pub mod conversion_result;
 pub mod daemon;
 pub mod feed_store;

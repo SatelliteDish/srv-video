@@ -3,6 +3,7 @@
 //!
 //! Following is entirely local: hosts aren't told who follows them.
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
+use serde::{Deserialize, Serialize};
 
 use super::fetch_feed;
 use crate::{Result, feed::Feed, unix_now};
@@ -28,7 +29,7 @@ pub(super) const SCHEMA_V3: &str = "
 ";
 
 /// What the DB remembers about a followed feed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FeedSummary {
     pub title: String,
     pub description: String,
@@ -117,6 +118,16 @@ pub fn follow(db: &Connection, url: String, feed: Feed) -> Result<FollowedFeed> 
         params![url, title, description, link, image],
     )?;
     Ok(FollowedFeed { url, state: FeedState::fresh(feed) })
+}
+
+/// Follows `url` with only its summary, such as one from another device. Leaves it alone if it's already
+/// followed. Returns whether it's new.
+pub fn follow_summary(db: &Connection, url: &str, FeedSummary { title, description, link, image }: &FeedSummary) -> Result<bool> {
+    let added = db.execute(
+        "INSERT INTO follows (url, title, description, link, image) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (url) DO NOTHING",
+        params![url, title, description, link, image],
+    )?;
+    Ok(added > 0)
 }
 
 /// Returns whether `url` was followed.

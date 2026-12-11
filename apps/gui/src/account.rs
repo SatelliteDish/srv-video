@@ -1,5 +1,5 @@
 //! Your accounts: the panel at the bottom of the sidebar (in both modes), the profile menu it
-//! opens, and the account pages (settings, new account, import).
+//! opens, and the account pages (settings, new account, import, and setting up another device).
 //!
 //! An account is an RSA keypair; its fingerprint is your id on every host. You can keep
 //! several on this computer and switch between them. Watching needs none; hosting,
@@ -14,13 +14,14 @@ use iced::{
 use srv_core::account::{self, ANONYMOUS, Account, Profiles, profiles::Added};
 use std::path::PathBuf;
 
-use crate::{icon, ui};
+use crate::{icon, transfer, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Settings,
     New,
     Import,
+    Transfer,
 }
 
 #[derive(Debug, Default)]
@@ -39,6 +40,7 @@ pub struct AccountState {
     /// A key is being generated.
     busy: bool,
     status: Option<Result<String, String>>,
+    transfer: transfer::State,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +62,7 @@ pub enum Message {
     Copy(String),
     Export,
     Exported(Result<Option<PathBuf>, String>),
+    Transfer(transfer::Message),
 }
 
 /// Reads the stored accounts; run off the UI thread.
@@ -88,6 +91,8 @@ impl AccountState {
 
     pub fn close_page(&mut self) {
         self.page = None;
+        // Whatever it was doing, nobody can see it any more.
+        self.transfer = transfer::State::default();
     }
 
     /// Opens the profile menu, e.g. when something needs an account.
@@ -145,9 +150,14 @@ impl AccountState {
             Message::OpenPage(page) => {
                 self.menu_open = false;
                 self.status = None;
+                self.close_page();
                 self.page = Some(page);
+                if page == Page::Transfer {
+                    return self.transfer.open().map(Message::Transfer);
+                }
             }
-            Message::ClosePage => self.page = None,
+            Message::Transfer(msg) => return self.transfer.update(msg).map(Message::Transfer),
+            Message::ClosePage => self.close_page(),
             Message::Username(v) => self.username = v,
             Message::Save => {
                 let Some(account) = &mut self.active else { return Task::none() };
@@ -298,7 +308,8 @@ impl AccountState {
         if !self.profiles.is_empty() {
             menu = menu.push(rule::horizontal(1));
         }
-        menu = menu.push(item(icon::user_plus(), "New account…", Page::New)).push(item(icon::key(), "Import account…", Page::Import));
+        menu = menu.push(item(icon::user_plus(), "New account…", Page::New)).push(item(icon::key(), "Import account…", Page::Import))
+            .push(item(icon::smartphone(), "Other devices…", Page::Transfer));
         if self.active.is_some() {
             menu = menu.push(item(icon::settings(), "Account settings", Page::Settings));
         }
@@ -309,6 +320,7 @@ impl AccountState {
         let content = match self.page {
             Some(Page::New) => self.new_page(),
             Some(Page::Import) => self.import_page(),
+            Some(Page::Transfer) => column![Self::header("Other devices"), self.transfer.view().map(Message::Transfer)],
             _ => self.settings_page(),
         };
         let status = self.status.as_ref().map(|s| match s {

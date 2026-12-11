@@ -21,13 +21,13 @@ use srv_core::{
     },
     host::{
         HostConfig,
+        connection::Connection,
         daemon::{self, ControlFile, LocalStatus},
     },
 };
 use std::{fmt, path::PathBuf, time::Duration};
 
 mod access;
-pub mod connection;
 mod feed;
 mod links;
 mod server;
@@ -35,7 +35,6 @@ mod settings;
 mod upload;
 mod videos;
 
-use connection::Connection;
 
 use crate::{icon, ui};
 
@@ -218,6 +217,13 @@ impl HostMode {
 
     pub fn set_account(&mut self, account: Option<Account>) -> Task<Message> {
         self.shared.account = account;
+        Task::done(Message::Reconnect)
+    }
+
+    /// The host to manage was chosen somewhere other than on the settings page.
+    pub fn connection_changed(&mut self) -> Task<Message> {
+        self.shared.connection = Connection::load();
+        self.settings_page = settings::State::new(&self.shared.connection);
         Task::done(Message::Reconnect)
     }
 

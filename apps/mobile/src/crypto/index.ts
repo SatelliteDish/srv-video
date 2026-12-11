@@ -32,3 +32,6 @@ export const generateKey: CryptoImpl['generateKey'] = () => impl().generateKey()
 export const importKey: CryptoImpl['importKey'] = (pem) => impl().importKey(pem);
 export const signPss: CryptoImpl['signPss'] = (pem, message) => impl().signPss(pem, message);
 export const sha256Hex: CryptoImpl['sha256Hex'] = (data) => impl().sha256Hex(data);
+export const hkdfSha256: CryptoImpl['hkdfSha256'] = (key, salt, info) => impl().hkdfSha256(key, salt, info);
+export const gcmEncrypt: CryptoImpl['gcmEncrypt'] = (key, nonce, plain) => impl().gcmEncrypt(key, nonce, plain);
+export const gcmDecrypt: CryptoImpl['gcmDecrypt'] = (key, nonce, data) => impl().gcmDecrypt(key, nonce, data);

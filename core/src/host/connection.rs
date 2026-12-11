@@ -1,11 +1,12 @@
-//! Which host the GUI manages: the one on this computer, or a remote one by URL. Saved in the
-//! user's config so it's remembered between runs.
+//! Which host this person manages from the GUI: the one on this computer, or a remote one by URL.
+//! Saved in the user's config so it's remembered between runs.
 use serde::{Deserialize, Serialize};
-use srv_core::{
+use std::fs;
+
+use crate::{
     Result,
     dirs::{self, Role},
 };
-use std::fs;
 
 const FILE: &str = "gui.json";
 
@@ -34,6 +35,11 @@ impl Connection {
             Ok(Some(serde_json::from_slice(&fs::read(path)?)?))
         };
         read().ok().flatten().unwrap_or_default()
+    }
+
+    /// Whether someone chose which host to manage, rather than it being the default.
+    pub fn is_chosen() -> bool {
+        dirs::config_dir(Role::User).is_ok_and(|dir| dir.join(FILE).exists())
     }
 
     pub fn save(&self) -> Result<()> {

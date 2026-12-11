@@ -14,6 +14,8 @@ interface FollowsState {
   load(): void;
   isFollowing(url: string): boolean;
   follow(url: string, feed: Feed): void;
+  /** Follows feeds from another device, leaving alone any that are followed already. Returns how many are new. */
+  add(follows: Follow[]): number;
   unfollow(url: string): void;
   /** Keeps a followed feed's details current whenever it loads. */
   refresh(url: string, feed: Feed): void;
@@ -30,6 +32,16 @@ export const useFollows = create<FollowsState>((set, get) => ({
   load: () => set({ follows: load() }),
   isFollowing: (url) => get().follows.some((f) => f.url === url),
   follow(url, feed) { save(url, feed); set({ follows: load() }); },
+  add(follows) {
+    let added = 0;
+    db().withTransactionSync(() => {
+      for (const { url, title, description, link, image } of follows) {
+        added += db().runSync('INSERT INTO follows (url, title, description, link, image) VALUES (?, ?, ?, ?, ?) ON CONFLICT (url) DO NOTHING', url, title, description, link, image).changes;
+      }
+    });
+    set({ follows: load() });
+    return added;
+  },
   unfollow(url) { db().runSync('DELETE FROM follows WHERE url = ?', url); set({ follows: load() }); },
   refresh(url, feed) {
     const known = get().follows.find((f) => f.url === url);

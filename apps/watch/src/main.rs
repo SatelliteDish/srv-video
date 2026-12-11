@@ -1,4 +1,4 @@
-//! The viewer's command line. Nothing here prompts, so it can be scripted. Lists are plain,
+//! The viewer's command line. Only `transfer` asks anything, and not with `--yes`, so it can all be scripted. Lists are plain,
 //! aligned text with links in the last column.
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -10,6 +10,7 @@ mod following;
 mod output;
 mod play;
 mod remote;
+mod transfer;
 mod video;
 
 #[derive(Debug, Parser)]
@@ -47,6 +48,9 @@ enum CliCommand {
     Next(discover::NextArgs),
     /// Suggested feeds, from the ones you follow
     Explore(discover::LimitArgs),
+    /// Send the feeds you follow, and more if you like, to your phone or another computer
+    #[command(subcommand)]
+    Transfer(transfer::TransferCommand),
 }
 
 #[tokio::main]
@@ -65,6 +69,7 @@ async fn main() -> Result<()> {
         CliCommand::Home(args) => discover::home(args).await,
         CliCommand::Next(args) => discover::next(args).await,
         CliCommand::Explore(args) => discover::explore(args).await,
+        CliCommand::Transfer(cmd) => transfer::run(cmd).await,
     }
 }
 

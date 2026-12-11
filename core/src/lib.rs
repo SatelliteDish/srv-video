@@ -5,6 +5,7 @@
 //! - [`host`] (feature `host`): a host's feed store, videos and config
 //! - [`api`] (feature `host`; client with `client`): the host management API
 //! - [`watch`] (feature `watch`): a viewer's follows and feed fetching
+//! - [`transfer`] (feature `transfer`): passing settings between someone's own devices
 //! - [`dirs`], [`db`], [`error`]: plumbing shared by both roles
 pub mod account;
 #[cfg(feature = "sqlite")]
@@ -18,6 +19,8 @@ pub mod protocol;
 pub mod api;
 #[cfg(feature = "host")]
 pub mod host;
+#[cfg(feature = "transfer")]
+pub mod transfer;
 #[cfg(feature = "watch")]
 pub mod watch;
 

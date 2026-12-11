@@ -25,7 +25,7 @@ Press **Follow** on a feed to add it to **Following** in the menu. The home page
 Some video formats don't play on iPhones. If a host doesn't convert its uploads, you may see a message saying so.
 
 ## Accounts
-Tap the account at the bottom of the menu to make one, or to import one you exported from the desktop app so that you keep the same identity. See [[accounts|Accounts]].
+Tap the account at the bottom of the menu to make one. If you already use srv on a computer, choose **Get from another device** to bring over your accounts and the feeds you follow. See [[other-devices|Moving to another device]] and [[accounts|Accounts]].
 
 > [!WARNING]
 > Removing an account from your phone deletes its key. Export it first if you might want it again.

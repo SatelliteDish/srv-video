@@ -1,6 +1,6 @@
 // Generated automatically by iced_lucide at build time.
 // Do not edit manually.
-// 0c7ccc647c8c251a00be21782306aa982a637362bb8f289414254e01f6f8c8d0
+// 3cbdf5e30037be8432173c17c8ec583a7d8cf0cfdeaee52609e53333e792db2d
 use iced::Font;
 use iced::widget::{Text, text};
 
@@ -45,6 +45,7 @@ pub const ALL_ICONS: &[(&str, &str)] = &[
     ("server", "\u{E153}"),
     ("settings", "\u{E154}"),
     ("shield", "\u{E158}"),
+    ("smartphone", "\u{E163}"),
     ("square", "\u{E167}"),
     ("thumbs_down", "\u{E189}"),
     ("thumbs_up", "\u{E18A}"),
@@ -194,6 +195,10 @@ pub fn settings<'a>() -> Text<'a> {
 
 pub fn shield<'a>() -> Text<'a> {
     icon("\u{E158}")
+}
+
+pub fn smartphone<'a>() -> Text<'a> {
+    icon("\u{E163}")
 }
 
 pub fn square<'a>() -> Text<'a> {

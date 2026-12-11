@@ -34,6 +34,8 @@ interface AccountsState {
   activate(fingerprint: string | null): Promise<void>;
   create(username: string): Promise<Profile>;
   importPem(pem: string): Promise<Profile>;
+  /** Adds an account from another device, without switching to it unless there's none. Returns whether it's new. */
+  keep(pem: string, username: string | null): Promise<boolean>;
   rename(fingerprint: string, username: string): Promise<void>;
   remove(fingerprint: string): Promise<void>;
   exportPem(fingerprint: string): Promise<string>;
@@ -95,6 +97,18 @@ export const useAccounts = create<AccountsState>((set, get) => ({
     set({ profiles: loadProfiles() });
     await get().activate(profile.fingerprint);
     return profile;
+  },
+
+  async keep(pem, username) {
+    const pair = importKey(pem);
+    const isNew = !get().profiles.some((p) => p.fingerprint === pair.fingerprint);
+    // One that's already here keeps its name.
+    if (isNew) {
+      await add(pair, username);
+      set({ profiles: loadProfiles() });
+    }
+    if (!get().active) await get().activate(pair.fingerprint);
+    return isNew;
   },
 
   async rename(fingerprint, username) {

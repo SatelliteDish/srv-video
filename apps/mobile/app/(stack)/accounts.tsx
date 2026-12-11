@@ -1,7 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { File as FsFile, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { Copy, Download, Plus, Trash2, Upload } from 'lucide-react-native';
+import { Copy, Download, Plus, QrCode, Trash2, Upload } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 
@@ -73,6 +74,7 @@ function Details({ profile, onNotice }: { profile: Profile; onNotice(message: st
 
 export default function Accounts() {
   const t = useTheme();
+  const router = useRouter();
   const profiles = useAccounts((s) => s.profiles);
   const active = useAccounts((s) => s.active);
   const { activate, create, importPem } = useAccounts.getState();
@@ -123,9 +125,10 @@ export default function Accounts() {
           <Row style={{ flexWrap: 'wrap' }}>
             <Button kind="primary" icon={Plus} label="New account" busy={busy} onPress={() => void makeNew()} />
             <Button icon={Download} label="Import a .pem file" onPress={() => void importKey()} />
+            <Button icon={QrCode} label="Get from another device" onPress={() => router.navigate('/transfer')} />
           </Row>
           {usingJsCrypto ? <Text style={{ color: t.colors.textMuted, fontSize: t.type.caption }}>Creating an account can take a few minutes in Expo Go. You can keep using the app meanwhile, or import a key instead.</Text> : null}
-          <Text style={{ color: t.colors.textMuted, fontSize: t.type.caption }}>Exported an account from the desktop app? Import it here to use the same identity.</Text>
+          <Text style={{ color: t.colors.textMuted, fontSize: t.type.caption }}>Use srv on a computer? Get your accounts and the feeds you follow from there.</Text>
         </Card>
       </View>
     </ScrollView>

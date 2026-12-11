@@ -18,9 +18,10 @@ pkg-fmt = "zip"
 
 [dependencies]
 srv-cli.workspace = true
-srv-core = { workspace = true, features = ["client", "watch"] }
+srv-core = { workspace = true, features = ["client", "transfer", "watch"] }
 
 anyhow.workspace = true
 clap.workspace = true
 open = "5.3.5"
+qrcode = { version = "0.13", default-features = false }
 tokio.workspace = true

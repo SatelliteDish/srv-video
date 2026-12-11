@@ -14,6 +14,7 @@ mod host;
 mod icon;
 mod theme;
 mod top_bar;
+mod transfer;
 mod ui;
 mod watch;
 
@@ -106,6 +107,13 @@ impl App {
             }
             Message::Watch(msg) => self.watch.update(msg).map(Message::Watch),
             Message::Host(msg) => self.host.update(msg).map(Message::Host),
+            // Feeds, accounts or a host arrived from another device, so everything looks again.
+            Message::Account(account::Message::Transfer(transfer::Message::Saved(Ok(saved)))) => {
+                let shown = self.account.update(account::Message::Transfer(transfer::Message::Saved(Ok(saved)))).map(Message::Account);
+                let watch = self.watch.follows_changed().map(Message::Watch);
+                let host = if saved.host { self.host.connection_changed().map(Message::Host) } else { Task::none() };
+                Task::batch([shown, account::load().map(Message::Account), watch, host])
+            }
             Message::Account(msg) => {
                 let before = self.account.active().map(|a| (a.fingerprint(), a.username.clone()));
                 let task = self.account.update(msg).map(Message::Account);

@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Developer docs.** This is about how srv is built. If you just want to use it, see the [user guide](../../for-users/README.md).
 
-The viewer CLI. It's built to be script-capable, so it never prompts and failures use exit codes. Lists are plain aligned text (`output::table`), with links in the last column.
+The viewer CLI. It's built to be script-capable, so failures use exit codes and nothing prompts except `transfer`, which doesn't with `--yes`. Lists are plain aligned text (`output::table`), with links in the last column.
 
 It's a thin layer over `srv_core`, sharing its followed feeds, downloads and accounts with the GUI.
 
@@ -16,6 +16,7 @@ It's a thin layer over `srv_core`, sharing its followed feeds, downloads and acc
 | `src/video.rs` | `qualities`, `info`, `rate`, `comments` |
 | `src/downloads.rs` | `downloads`, see [Downloads](../../core/src/watch/Downloads.md) |
 | `src/discover.rs` | `home`, `next`, `explore`, see [Recommendations](../../core/src/watch/Recommendations.md) |
+| `src/transfer.rs` | `transfer`, see [Transfer](../../core/src/transfer/Transfer.md) |
 
 `account` comes from [README](../cli-common/README.md).
 

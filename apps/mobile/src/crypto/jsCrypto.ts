@@ -24,7 +24,25 @@ export interface CryptoImpl {
   importKey(pem: string): KeyPair;
   signPss(privateKeyPem: string, message: string): string;
   sha256Hex(data: Uint8Array | string): string;
+  /** 32 bytes. */
+  hkdfSha256(key: Uint8Array, salt: string, info: string): Uint8Array;
+  /** AES-256-GCM. The result ends with the 16-byte tag. */
+  gcmEncrypt(key: Uint8Array, nonce: Uint8Array, plain: Uint8Array): Uint8Array;
+  /** Throws if it wasn't encrypted with this key and nonce, or has been changed. */
+  gcmDecrypt(key: Uint8Array, nonce: Uint8Array, data: Uint8Array): Uint8Array;
 }
+
+/** How long AES-GCM's tag is. */
+export const TAG_BYTES = 16;
+
+const fromBinary = (binary: string): Uint8Array => Uint8Array.from(binary, (c) => c.charCodeAt(0));
+
+const hmac = (key: string, data: string): string => {
+  const mac = forge.hmac.create();
+  mac.start('sha256', key);
+  mac.update(data);
+  return mac.digest().getBytes();
+};
 
 const toBinary = (bytes: Uint8Array): string => {
   let out = '';
@@ -47,7 +65,7 @@ function describe(privateKeyPem: string, key: forge.pki.rsa.PrivateKey): KeyPair
   return {
     privateKeyPem,
     publicKeyPem: lf(pki.publicKeyToPem(pub)),
-    fingerprint: sha256Hex(Uint8Array.from(asn1.toDer(pki.publicKeyToAsn1(pub)).getBytes(), (c) => c.charCodeAt(0))),
+    fingerprint: sha256Hex(fromBinary(asn1.toDer(pki.publicKeyToAsn1(pub)).getBytes())),
   };
 }
 
@@ -104,6 +122,26 @@ export function createJsCrypto(randomBytes: (count: number) => Uint8Array): Cryp
       digest.update(message, 'utf8');
       const scheme = pss.create({ md: md.sha256.create(), mgf: mgf.mgf1.create(md.sha256.create()), saltLength: PSS_SALT_BYTES, prng });
       return util.encode64(parse(privateKeyPem).sign(digest, scheme));
+    },
+
+    // One round is enough, as a SHA-256 hash is as long as what's wanted.
+    hkdfSha256: (key, salt, info) => fromBinary(hmac(hmac(util.encodeUtf8(salt), toBinary(key)), `${util.encodeUtf8(info)}\x01`)),
+
+    gcmEncrypt(key, nonce, plain) {
+      const cipher = forge.cipher.createCipher('AES-GCM', util.createBuffer(toBinary(key)));
+      cipher.start({ iv: toBinary(nonce), tagLength: TAG_BYTES * 8 });
+      cipher.update(util.createBuffer(toBinary(plain)));
+      cipher.finish();
+      return fromBinary(cipher.output.getBytes() + cipher.mode.tag.getBytes());
+    },
+
+    gcmDecrypt(key, nonce, data) {
+      if (data.length < TAG_BYTES) throw new Error('Too short to be encrypted');
+      const decipher = forge.cipher.createDecipher('AES-GCM', util.createBuffer(toBinary(key)));
+      decipher.start({ iv: toBinary(nonce), tagLength: TAG_BYTES * 8, tag: util.createBuffer(toBinary(data.subarray(-TAG_BYTES))) });
+      decipher.update(util.createBuffer(toBinary(data.subarray(0, -TAG_BYTES))));
+      if (!decipher.finish()) throw new Error("This can't be decrypted");
+      return fromBinary(decipher.output.getBytes());
     },
   };
 }

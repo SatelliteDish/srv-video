@@ -6,10 +6,10 @@ use iced::{
     Task,
     widget::{button, column, radio, row, scrollable, text, text_input},
 };
-use srv_core::{account, host::HostConfig};
+use srv_core::{account, host::{HostConfig, connection::Connection}};
 use std::path::PathBuf;
 
-use super::{Ctx, connection::Connection};
+use super::Ctx;
 use crate::{icon, ui};
 
 const MIB: u64 = 1024 * 1024;

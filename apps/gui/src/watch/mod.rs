@@ -161,6 +161,12 @@ impl WatchMode {
         }
     }
 
+    /// Feeds were followed somewhere other than here.
+    pub fn follows_changed(&mut self) -> Task<Message> {
+        self.reload_following();
+        self.discover()
+    }
+
     /// Switches accounts, refreshing the open video's ratings so yours are shown.
     pub fn set_account(&mut self, account: Option<Account>) -> Task<Message> {
         self.clients.set_account(account);

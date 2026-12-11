@@ -93,6 +93,9 @@ srv-watch account                    # shows your fingerprint
 
 See [[accounts|Accounts]] for managing them.
 
+## Moving to another device
+`srv-watch transfer send` shows a code that gives your phone or another computer the feeds you follow, and your accounts if you add `--accounts`. See [[other-devices|Moving to another device]].
+
 ## Scripting
 Lists are plain text, with the link in the last column:
 

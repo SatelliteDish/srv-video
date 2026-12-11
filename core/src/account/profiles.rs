@@ -101,6 +101,22 @@ impl Profiles {
         Ok(added)
     }
 
+    /// Stores `account` without switching to it, unless there's no account to switch from. One that's
+    /// already here keeps its name.
+    pub fn keep(&self, account: &Account) -> Result<Added> {
+        let fingerprint = account.fingerprint();
+        let added = if self.get(&fingerprint)?.is_some() {
+            Added::Existing
+        } else {
+            self.save(account)?;
+            Added::New
+        };
+        if self.active()?.is_none() {
+            self.set_active(&fingerprint)?;
+        }
+        Ok(added)
+    }
+
     /// Writes `account` (e.g. after a rename).
     pub fn save(&self, account: &Account) -> Result<()> {
         account.save_to(&self.path_of(&account.fingerprint())?)

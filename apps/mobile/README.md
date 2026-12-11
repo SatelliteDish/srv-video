@@ -46,10 +46,25 @@ It's skipped without those. `SRV_TEST_CLIP` must be a real video of at least 720
 | `src/api/` | `ApiClient`: sessions, token refresh and the same-host rule |
 | `src/crypto/` | The `Account` interface, and signing: native, or JavaScript in Expo Go |
 | `src/watch/`, `src/host/` | Logic and components for each mode |
+| `src/transfer/` | Getting settings from another device, see [[Transfer]]. Opened by `srv://transfer` links |
 | `src/theme/` | Colour schemes and tokens |
 | `src/ui/` | Shared widgets, the drawer and the top bar |
 
 The logic in `src/protocol`, `src/api` and `src/watch` is ported from `srv-core`, so **changing the spec means changing both**. Sharing the Rust through FFI isn't worth it, as `srv-core`'s `client` feature pulls in `host`. The signing parameters in `src/crypto/account.ts` and the messages in `src/protocol/messages.ts` must match the spec exactly: [[spec/AccountsAndAccess|Accounts]] and [[spec/Interaction|Interaction]]. The integration test is what catches drift.
+
+## Links to the app
+
+The app opens `srv://` links, which is how a QR code on a computer sets up a phone (see [[Transfer]]). `"scheme": "srv"` in `app.json` is all this needs: nothing on a website, and no signing keys. `expo-router` takes `srv://transfer?code=…` to `app/(stack)/transfer.tsx`.
+
+To open one on an emulator, with whatever `srv-watch transfer send` shows:
+
+```bash
+adb shell "am start -a android.intent.action.VIEW -d 'srv://transfer?code=…'"
+```
+
+To test scanning, start the emulator with `-camera-back imagefile:/path/to/code.png`. It crops the picture, so repeat the code across it.
+
+**Links starting with `https://` would be different.** They need files on that site naming the app: `/.well-known/assetlinks.json` with the fingerprint of the key Android builds are signed with, and `/.well-known/apple-app-site-association` with the Apple team's id. They also need `intentFilters` and `associatedDomains` in `app.json`. Their advantage is opening a page when the app isn't installed. Don't use them for transfers, as that page would get the key.
 
 ## Two crypto implementations
 

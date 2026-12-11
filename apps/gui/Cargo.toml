@@ -10,11 +10,12 @@ publish = false
 iced_lucide = "0.1.0"
 
 [dependencies]
-srv-core = { workspace = true, features = ["client", "watch"] }
+srv-core = { workspace = true, features = ["client", "transfer", "watch"] }
 
 iced = { version = "0.14.0", features = ["tokio", "image"] }
 iced_video_player = "0.6.0"
 open = "5.3.5"
+qrcode = { version = "0.13", default-features = false }
 rfd = "0.18"
 serde.workspace = true
 serde_json.workspace = true

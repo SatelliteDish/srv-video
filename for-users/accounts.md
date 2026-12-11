@@ -16,6 +16,7 @@ The account panel is at the bottom of the sidebar. Click it to open the menu:
 
 - **New account…** creates one. Give it a name, which is what appears beside your comments.
 - **Import account…** adds one from a private key file.
+- **Other devices…** [[other-devices|moves your accounts and the feeds you follow]] to your phone or another computer.
 - **Account settings** shows your fingerprint, lets you rename yourself and exports your key.
 
 You can keep several accounts and switch between them.

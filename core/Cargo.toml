@@ -31,6 +31,9 @@ client = [
   "dep:futures-util",
 ]
 
+# Passing settings between someone's own devices. Not part of the spec.
+transfer = ["client", "watch", "dep:aes-gcm", "dep:gethostname", "dep:hkdf", "dep:rustls", "dep:tokio-tungstenite", "dep:webpki-roots"]
+
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
@@ -70,6 +73,12 @@ bytes = { version = "1", optional = true }
 futures-util = { version = "0.3", optional = true }
 tokio = { workspace = true, optional = true }
 tokio-util = { version = "0.7", features = ["io"], optional = true }
+
+# transfer. The versions that work with the sha2 above.
+aes-gcm = { version = "0.10", optional = true }
+gethostname = { version = "1", optional = true }
+hkdf = { version = "0.12", optional = true }
+tokio-tungstenite = { version = "0.30", optional = true, features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 figment = { version = "0.10", features = ["json", "env", "test"] }

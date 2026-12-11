@@ -22,6 +22,7 @@ The first release of the srv format, as a draft, and of the first software that 
 - The desktop app has a choice of themes.
 - Feeds, comments, ratings, private feeds and allow lists, with the desktop app, a phone app and command line tools.
 - Feeds say when each video was uploaded, which RSS readers show too.
+- Set up your phone or another computer by scanning a code. It's encrypted between your devices, and your private keys only go if you choose to send them.
 - Uploads carry on after a dropped connection.
 - Uploads are converted in the background, with lower qualities available as HLS.
 - ffmpeg now has limits on time and memory.

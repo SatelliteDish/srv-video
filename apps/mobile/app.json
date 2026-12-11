@@ -50,8 +50,16 @@
         "expo-image-picker",
         {
           "photosPermission": "srv lets you choose videos and thumbnails to upload.",
-          "cameraPermission": false,
+          "cameraPermission": "srv uses the camera to scan a code from your other device.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "srv uses the camera to scan a code from your other device.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       [
