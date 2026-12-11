@@ -1,6 +1,6 @@
 [package]
-name = "srv-lambda"
-description = "A srv host on AWS Lambda"
+name = "srv-aws"
+description = "A srv host on AWS, in Lambda or a container"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

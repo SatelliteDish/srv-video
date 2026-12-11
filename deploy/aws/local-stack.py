@@ -3,13 +3,14 @@
 
 Plays API Gateway (with its event format and size limits), the Lambda runtime API (with several
 instances of the function, as Lambda runs), Parameter Store, and Step Functions (which runs
-srv-convert, then tells the results function). The database and object storage are real ones you
+srv-convert, then tells the results function). With --server, the host runs as it does in a container
+instead of API Gateway and Lambda, with several copies of it and credentials from its "task". The database and object storage are real ones you
 point it at, and everything else is the same programs that run on AWS.
 
 What this can't tell you is whether anything works on AWS itself: IAM, CloudFront, Fargate and Aurora
-DSQL are all left out. See deploy/aws/README.md.
+DSQL are all left out. See srv-cdk/README.md.
 """
-import argparse, base64, http.client, http.server, json, os, queue, subprocess, sys, threading, time, uuid
+import argparse, base64, http.client, http.server, itertools, json, os, queue, subprocess, sys, threading, time, uuid
 
 MAX_GATEWAY_BYTES = 10 * 1024 * 1024  # API Gateway's limit on a request
 MAX_LAMBDA_BYTES = 6 * 1024 * 1024  # Lambda's limit on an invocation or its response
@@ -144,14 +145,50 @@ def gateway(port, function, origin_secret):
             pairs += [(k, v) for k, values in (answer.get("multiValueHeaders") or {}).items() for v in values if k.lower() != "content-length"]
             self.answer(answer.get("statusCode", 200), data, pairs)
 
-        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = handle_any
+        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_OPTIONS = handle_any
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Gateway)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
+def load_balancer(port, targets, origin_secret):
+    """CloudFront and a load balancer: adds the secret header, and takes turns between servers."""
+    turns = itertools.cycle(targets)
+
+    class Balancer(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def handle_any(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else None
+            server = http.client.HTTPConnection("127.0.0.1", next(turns), timeout=60)
+            try:
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in ("connection", "x-srv-origin")}
+                server.request(self.command, self.path, body, dict(headers, **{"x-srv-origin": origin_secret}))
+                answer = server.getresponse()
+                data = answer.read()
+                self.send_response(answer.status)
+                for name, value in answer.getheaders():
+                    if name.lower() not in ("connection", "transfer-encoding", "content-length", "date"):
+                        self.send_header(name, value)
+                size = answer.getheader("Content-Length") if self.command == "HEAD" else str(len(data))
+                if size is not None:
+                    self.send_header("Content-Length", size)
+                self.end_headers()
+                self.wfile.write(data)
+            finally:
+                server.close()
+
+        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_OPTIONS = handle_any
+
+    threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", port), Balancer).serve_forever, daemon=True).start()
+
+
 def aws_services(port, parameters, args, env, results):
-    """Parameter Store, and a state machine that does what deploy/aws/template.yaml's does."""
+    """Parameter Store, a state machine that does what srv-cdk's does, and credentials for containers."""
 
     def convert(video):
         task = dict(env, SRV_VIDEO_ID=video["id"], SRV_INPUT_KEY=video["input_key"])
@@ -167,6 +204,14 @@ def aws_services(port, parameters, args, env, results):
 
         def log_message(self, *args):
             pass
+
+        def do_GET(self):
+            reply = {"AccessKeyId": args.s3_key, "SecretAccessKey": args.s3_secret, "Token": "", "Expiration": "2099-01-01T00:00:00Z"}
+            body = json.dumps(reply).encode()
+            self.send_response(200 if self.path == "/credentials" else 404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def do_POST(self):
             target = self.headers.get("X-Amz-Target", "")
@@ -194,10 +239,11 @@ def aws_services(port, parameters, args, env, results):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--lambda-bin", default="target/debug/srv-lambda")
+    parser.add_argument("--aws-bin", default="target/debug/srv-aws")
+    parser.add_argument("--server", action="store_true", help="run the host as a server in containers, rather than in Lambda")
     parser.add_argument("--convert", default="target/debug/srv-convert")
     parser.add_argument("--port", type=int, default=18600, help="where to listen, as API Gateway; the next three are used too")
-    parser.add_argument("--instances", type=int, default=4, help="how many instances of the API function to run")
+    parser.add_argument("--instances", type=int, default=4, help="how many instances of the API function to run, or of the server")
     parser.add_argument("--admin", required=True, help="the fingerprint of an admin")
     parser.add_argument("--database-url", required=True)
     parser.add_argument("--s3-endpoint", required=True)
@@ -207,11 +253,15 @@ def main():
     args = parser.parse_args()
 
     origin_secret = uuid.uuid4().hex
-    parameters = {"/srv/public-url": f"http://127.0.0.1:{args.port}", "/srv/secret": uuid.uuid4().hex, "/srv/origin-secret": origin_secret}
+    parameters = {"/srv/public-url": f"http://127.0.0.1:{args.port}", "/srv/secret": uuid.uuid4().hex, "/srv/origin-secret": origin_secret, "/srv/database-url": args.database_url}
     api, results = Function(), Function()
-    api.server(args.port + 1)
     results.server(args.port + 2)
-    gateway(args.port, api, origin_secret)
+    servers = [args.port + 10 + n for n in range(args.instances)]
+    if args.server:
+        load_balancer(args.port, servers, origin_secret)
+    else:
+        api.server(args.port + 1)
+        gateway(args.port, api, origin_secret)
 
     env = {
         "PATH": os.environ.get("PATH", ""),
@@ -230,17 +280,23 @@ def main():
         "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
         "SRV_BUCKET": args.bucket,
         "SRV_S3_ENDPOINT": args.s3_endpoint,
-        "SRV_DATABASE_URL": args.database_url,
+        "SRV_DATABASE_URL_PARAM": "/srv/database-url",
         "SRV_ADMINS": json.dumps([args.admin]),
         "SRV_STATE_MACHINE_ARN": "arn:aws:states:us-east-1:000000000000:stateMachine:local",
         "SRV_PUBLIC_URL_PARAM": "/srv/public-url",
         "SRV_SECRET_PARAM": "/srv/secret",
         "SRV_ORIGIN_SECRET_PARAM": "/srv/origin-secret",
     }
-    aws_services(args.port + 3, parameters, args, env, results)
+    # A container has a role, with no keys in its environment.
+    container = {k: v for k, v in env.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY") and not k.startswith("AWS_LAMBDA")}
+    container["AWS_CONTAINER_CREDENTIALS_FULL_URI"] = f"http://127.0.0.1:{args.port + 3}/credentials"
+    aws_services(args.port + 3, parameters, args, container, results)
 
-    instances = [subprocess.Popen([args.lambda_bin], env=dict(env, SRV_LAMBDA_ROLE="api", AWS_LAMBDA_RUNTIME_API=f"127.0.0.1:{args.port + 1}")) for _ in range(args.instances)]
-    instances.append(subprocess.Popen([args.lambda_bin], env=dict(env, SRV_LAMBDA_ROLE="results", AWS_LAMBDA_RUNTIME_API=f"127.0.0.1:{args.port + 2}")))
+    if args.server:
+        instances = [subprocess.Popen([args.aws_bin], env=dict(container, SRV_AWS_ROLE="server", SRV_BIND="127.0.0.1", SRV_PORT=str(port))) for port in servers]
+    else:
+        instances = [subprocess.Popen([args.aws_bin], env=dict(env, SRV_AWS_ROLE="api", AWS_LAMBDA_RUNTIME_API=f"127.0.0.1:{args.port + 1}")) for _ in range(args.instances)]
+    instances.append(subprocess.Popen([args.aws_bin], env=dict(env, SRV_AWS_ROLE="results", AWS_LAMBDA_RUNTIME_API=f"127.0.0.1:{args.port + 2}")))
     print(f"ready at http://127.0.0.1:{args.port}", flush=True)
     try:
         while all(instance.poll() is None for instance in instances):

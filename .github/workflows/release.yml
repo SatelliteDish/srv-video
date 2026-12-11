@@ -127,8 +127,45 @@ jobs:
           [[ "$version" == *-* ]] || tags+=(-t "$image:latest")
           docker buildx imagetools create "${tags[@]}" "$image:$version-amd64" "$image:$version-arm64"
 
+  # What @srv-video/cdk needs: an image for containers, and a package with the Lambda function inside.
+  # The package is for someone to publish to npm. It asks for this version of the image.
+  aws:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the package's version
+        run: |
+          inPackage=$(node -p 'require("./srv-cdk/package.json").version')
+          [ "$VERSION" = "$inPackage" ] || { echo "The tag says $VERSION, and srv-cdk/package.json says $inPackage"; exit 1; }
+      - run: docker build -f deploy/aws/Dockerfile --target lambda --output type=local,dest=out .
+      - working-directory: srv-cdk
+        run: |
+          node pack-lambda.js ../out/bootstrap
+          npm ci
+          npm test
+          mkdir -p ../dist
+          npm pack --pack-destination ../dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cdk
+          path: dist/*
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: |
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/srv-aws:$VERSION"
+          docker build -f deploy/aws/Dockerfile --target host -t "$image" .
+          docker push "$image"
+
   draft:
-    needs: [version, linux, native, desktop, image-manifest]
+    needs: [version, linux, native, desktop, image-manifest, aws]
     if: ${{ !cancelled() && needs.linux.result == 'success' && needs.native.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:

@@ -1,0 +1,23 @@
+{
+  "name": "my-videos",
+  "private": true,
+  "scripts": {
+    "setup": "node setup.js",
+    "predeploy": "node setup.js check",
+    "deploy": "cdk deploy",
+    "prediff": "node setup.js check",
+    "diff": "cdk diff",
+    "destroy": "cdk destroy"
+  },
+  "dependencies": {
+    "@srv-video/cdk": "file:../..",
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "aws-cdk": "^2.1150.0",
+    "tsx": "^4.20.0",
+    "typescript": "~6.0.3"
+  }
+}

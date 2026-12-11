@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "srv-actix",
+  "srv-aws",
   "srv-cli",
   "srv-conformance",
   "srv-convert",
@@ -9,7 +10,6 @@ members = [
   "srv-core",
   "srv-gui",
   "srv-host",
-  "srv-lambda",
   "srv-node",
   "srv-server",
   "srv-watch",

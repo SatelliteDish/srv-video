@@ -13,8 +13,6 @@ srv-core = { workspace = true, features = ["s3"] }
 srv-server = { workspace = true, default-features = false, features = ["s3"] }
 
 anyhow.workspace = true
-reqwest = { workspace = true, features = ["json"] }
-serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 tokio.workspace = true

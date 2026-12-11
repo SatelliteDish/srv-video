@@ -2,7 +2,6 @@
 //! anyone with an upload could have made, so this has no way into the host's database: everything
 //! it does is in object storage, and it leaves a note there saying how it went.
 use anyhow::{Context as _, Result};
-use serde::Deserialize;
 use srv_core::host::{
     config::{S3Config, TranscodeConfig},
     conversion_result::{ConversionResult, result_key},
@@ -15,49 +14,17 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::{sync::Mutex, task::spawn_blocking};
+use tokio::task::spawn_blocking;
 use tracing::info;
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct TaskCredentials {
-    access_key_id: String,
-    secret_access_key: String,
-    token: String,
-}
-
-/// Object storage, with credentials kept fresh, as a conversion can outlast them.
-struct Storage {
-    config: S3Config,
-    /// Where a container's task role's credentials are, if it has one. Otherwise the environment's.
-    credentials_url: Option<String>,
-    current: Mutex<Option<(std::time::Instant, TaskCredentials)>>,
-}
-
-/// How long to use credentials before getting new ones. They last for hours.
-const CREDENTIALS_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// Object storage. Asked for anew each time, as a conversion can outlast its credentials.
+struct Storage(S3Config);
 
 impl Storage {
-    async fn store(&self) -> Result<S3Store> {
-        let mut config = self.config.clone();
-        if let Some(url) = &self.credentials_url {
-            let mut current = self.current.lock().await;
-            if current.as_ref().is_none_or(|(at, _)| at.elapsed() > CREDENTIALS_FOR) {
-                let fresh = reqwest::get(url).await?.error_for_status()?.json().await.context("the task's credentials")?;
-                *current = Some((std::time::Instant::now(), fresh));
-            }
-            let (_, credentials) = current.as_ref().expect("just set");
-            config.access_key = Some(credentials.access_key_id.clone());
-            config.secret_key = Some(credentials.secret_access_key.clone());
-            config.session_token = Some(credentials.token.clone());
-        }
-        Ok(S3Store::new(&config)?)
-    }
-
     /// Runs something that uses object storage, which blocks.
     async fn with_store<T: Send + 'static>(&self, f: impl FnOnce(&S3Store) -> srv_core::Result<T> + Send + 'static) -> Result<T> {
-        let store = self.store().await?;
-        Ok(spawn_blocking(move || f(&store)).await??)
+        let config = self.0.clone();
+        Ok(spawn_blocking(move || f(&S3Store::new(&config)?)).await??)
     }
 }
 
@@ -108,20 +75,16 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_target(false).with_ansi(false).init();
     let id = required("SRV_VIDEO_ID")?;
     let input_key = required("SRV_INPUT_KEY")?;
-    let storage = Arc::new(Storage {
-        config: S3Config {
-            bucket: required("SRV_BUCKET")?,
-            region: std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".into()),
-            endpoint: std::env::var("SRV_S3_ENDPOINT").ok(),
-            access_key: None,
-            secret_key: None,
-            session_token: None,
-            cdn: None,
-            path_style: None,
-        },
-        credentials_url: std::env::var("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI").ok().map(|path| format!("http://169.254.170.2{path}")),
-        current: Mutex::default(),
-    });
+    let storage = Arc::new(Storage(S3Config {
+        bucket: required("SRV_BUCKET")?,
+        region: std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".into()),
+        endpoint: std::env::var("SRV_S3_ENDPOINT").ok(),
+        access_key: None,
+        secret_key: None,
+        session_token: None,
+        cdn: None,
+        path_style: None,
+    }));
 
     let scratch = tempfile::tempdir()?;
     // Anything going wrong with the video is the result, for the owner to see. Only not being able

@@ -1,10 +1,11 @@
-//! A srv host on AWS Lambda. One program with two jobs, chosen by `SRV_LAMBDA_ROLE`:
+//! A srv host on AWS. One program with three jobs, chosen by `SRV_AWS_ROLE`:
 //!
-//! - `api` answers HTTP requests, through API Gateway.
+//! - `api` answers HTTP requests in Lambda, through API Gateway.
+//! - `server` answers them in a container, through a load balancer.
 //! - `results` hears from the state machine that runs conversions, and from a schedule that keeps
 //!   things tidy, as nothing's running in between to do it.
 //!
-//! Settings are in the environment, with secrets in Parameter Store: see `deploy/aws/template.yaml`.
+//! Settings are in the environment, with secrets in Parameter Store: see `srv-cdk`, which sets all of this up.
 use anyhow::{Context as _, Result};
 use aws_config::SdkConfig;
 use aws_sdk_dsql::auth_token::{AuthTokenGenerator, Config as TokenConfig};
@@ -15,6 +16,7 @@ use axum::{
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse as _, Response as AxumResponse},
+    routing::get,
 };
 use http_body_util::BodyExt as _;
 use lambda_http::{Body as LambdaBody, Error as LambdaError, Request as LambdaRequest, Response as LambdaResponse};
@@ -98,7 +100,7 @@ async fn host_config(aws: &SdkConfig) -> Result<(HostConfig, PoolOptions)> {
     });
 
     let mut database = PoolOptions::default();
-    match (optional("SRV_DATABASE_URL"), optional("SRV_DSQL_ENDPOINT")) {
+    match (setting(aws, "SRV_DATABASE_URL").await?, optional("SRV_DSQL_ENDPOINT")) {
         (Some(url), _) => config.database_url = Some(url),
         (None, Some(endpoint)) => {
             config.database_url = Some(format!("postgres://admin@{endpoint}/postgres?sslmode=require"));
@@ -123,8 +125,8 @@ struct ConversionInput {
 }
 
 impl Conversions {
-    fn new(aws: &SdkConfig) -> Result<Self> {
-        Ok(Self { client: aws_sdk_sfn::Client::new(aws), state_machine: required("SRV_STATE_MACHINE_ARN")? })
+    async fn new(aws: &SdkConfig) -> Result<Self> {
+        Ok(Self { client: aws_sdk_sfn::Client::new(aws), state_machine: needed(aws, "SRV_STATE_MACHINE_ARN").await? })
     }
 
     /// Starts converting a video, if it's still waiting. If that can't be done, the schedule tries
@@ -180,9 +182,10 @@ async fn answer(router: Router, request: LambdaRequest) -> Result<LambdaResponse
     Ok(LambdaResponse::from_parts(parts, body))
 }
 
-async fn run_api(aws: SdkConfig) -> Result<()> {
-    let (config, database) = host_config(&aws).await?;
-    let conversions = Conversions::new(&aws)?;
+/// Everything the host serves, only for requests that came through CloudFront.
+async fn router(aws: &SdkConfig) -> Result<Router> {
+    let (config, database) = host_config(aws).await?;
+    let conversions = Conversions::new(aws).await?;
     let engine_slot: Arc<std::sync::OnceLock<Engine>> = Arc::default();
     let on_video_waiting = {
         let (conversions, engine_slot) = (conversions.clone(), engine_slot.clone());
@@ -199,9 +202,42 @@ async fn run_api(aws: SdkConfig) -> Result<()> {
     let _ = engine_slot.set(engine.clone());
 
     let mut router = engine.router();
-    if let Some(secret) = setting(&aws, "SRV_ORIGIN_SECRET").await? {
+    if let Some(secret) = setting(aws, "SRV_ORIGIN_SECRET").await? {
         router = router.layer(middleware::from_fn_with_state(Arc::new(secret), require_origin));
     }
+    Ok(router)
+}
+
+/// What a load balancer asks, to know this is running. Outside of what needs to come through
+/// CloudFront, so it says nothing else.
+const HEALTH_PATH: &str = "/healthy";
+
+fn with_health(router: Router) -> Router {
+    Router::new().route(HEALTH_PATH, get(|| async { "ok" })).merge(router)
+}
+
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    {
+        let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signals can be listened for");
+        tokio::select! { _ = tokio::signal::ctrl_c() => (), _ = terminate.recv() => () }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+async fn run_server(aws: SdkConfig) -> Result<()> {
+    let port: u16 = optional("SRV_PORT").map_or(Ok(8080), |port| port.parse()).context("SRV_PORT should be a number")?;
+    let router = with_health(router(&aws).await?);
+    let listener = tokio::net::TcpListener::bind((optional("SRV_BIND").as_deref().unwrap_or("0.0.0.0"), port)).await?;
+    info!("Listening on {}", listener.local_addr()?);
+    axum::serve(listener, router).with_graceful_shutdown(asked_to_stop()).await?;
+    info!("Stopped");
+    Ok(())
+}
+
+async fn run_api(aws: SdkConfig) -> Result<()> {
+    let router = router(&aws).await?;
     lambda_http::run(lambda_http::service_fn(move |request| answer(router.clone(), request))).await.map_err(|e| anyhow::anyhow!("{e}"))
 }
 
@@ -241,7 +277,7 @@ async fn record_conversion(engine: &Engine, id: String, input_key: String, crash
 
 async fn run_results(aws: SdkConfig) -> Result<()> {
     let (config, database) = host_config(&aws).await?;
-    let conversions = Conversions::new(&aws)?;
+    let conversions = Conversions::new(&aws).await?;
     let engine = Engine::with_options(config, EngineOptions { database, ..Default::default() })?;
     lambda_runtime::run(lambda_runtime::service_fn(move |event: lambda_runtime::LambdaEvent<ResultEvent>| {
         let (engine, conversions) = (engine.clone(), conversions.clone());
@@ -270,20 +306,24 @@ async fn main() -> Result<()> {
     let filter = tracing_subscriber::EnvFilter::new("info,tokio_postgres=warn,postgres=warn");
     tracing_subscriber::fmt().with_env_filter(filter).with_target(false).with_ansi(false).without_time().init();
     let aws = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    match required("SRV_LAMBDA_ROLE")?.as_str() {
+    match required("SRV_AWS_ROLE")?.as_str() {
         "api" => run_api(aws).await,
+        "server" => run_server(aws).await,
         "results" => run_results(aws).await,
-        other => anyhow::bail!("unknown SRV_LAMBDA_ROLE \"{other}\""),
+        other => anyhow::bail!("unknown SRV_AWS_ROLE \"{other}\""),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::routing::get;
 
     async fn status(router: &Router, header: Option<&str>) -> StatusCode {
-        let mut request = axum::http::Request::builder().uri("/");
+        status_of(router, "/", header).await
+    }
+
+    async fn status_of(router: &Router, path: &str, header: Option<&str>) -> StatusCode {
+        let mut request = axum::http::Request::builder().uri(path);
         if let Some(header) = header {
             request = request.header(ORIGIN_HEADER, header);
         }
@@ -296,6 +336,12 @@ mod tests {
         assert_eq!(status(&router, Some("secret")).await, StatusCode::OK);
         assert_eq!(status(&router, Some("wrong")).await, StatusCode::FORBIDDEN);
         assert_eq!(status(&router, None).await, StatusCode::FORBIDDEN);
+
+        // A load balancer checks on it directly, which doesn't let anything else through.
+        let router = with_health(router);
+        assert_eq!(status_of(&router, HEALTH_PATH, None).await, StatusCode::OK);
+        assert_eq!(status(&router, None).await, StatusCode::FORBIDDEN);
+        assert_eq!(status(&router, Some("secret")).await, StatusCode::OK);
     }
 
     #[test]

@@ -6789,6 +6789,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "srv-aws"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-config",
+ "aws-sdk-dsql",
+ "aws-sdk-sfn",
+ "aws-sdk-ssm",
+ "axum",
+ "http-body-util",
+ "lambda_http",
+ "lambda_runtime",
+ "serde",
+ "serde_json",
+ "srv-core",
+ "srv-server",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "srv-cli"
 version = "0.1.0"
 dependencies = [
@@ -6820,8 +6844,6 @@ name = "srv-convert"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "reqwest",
- "serde",
  "serde_json",
  "srv-core",
  "srv-server",
@@ -6838,6 +6860,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "bytes",
+ "chrono",
  "csv",
  "directories",
  "figment",
@@ -6908,30 +6931,6 @@ dependencies = [
  "srv-core",
  "tempfile",
  "tokio",
-]
-
-[[package]]
-name = "srv-lambda"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aws-config",
- "aws-sdk-dsql",
- "aws-sdk-sfn",
- "aws-sdk-ssm",
- "axum",
- "http-body-util",
- "lambda_http",
- "lambda_runtime",
- "serde",
- "serde_json",
- "srv-core",
- "srv-server",
- "tempfile",
- "tokio",
- "tower",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

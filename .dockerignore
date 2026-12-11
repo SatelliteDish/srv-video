@@ -1,5 +1,13 @@
 .git
+.claude
 target
 dokt-out
-srv-mobile/node_modules
-srv-mobile/android
+srv-mobile
+srv-react
+srv-cdk
+**/node_modules
+**/.next
+**/*.node
+**/srv-data
+**/cdk.out
+**/*.md

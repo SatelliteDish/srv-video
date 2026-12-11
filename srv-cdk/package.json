@@ -1,0 +1,35 @@
+{
+  "name": "@srv-video/cdk",
+  "version": "0.1.0",
+  "description": "Run a srv video host on AWS, with the CDK",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SatelliteDish/srv-video.git",
+    "directory": "srv-cdk"
+  },
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "files": [
+    "lib",
+    "assets"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test \"test/*.test.js\" && npm run test:old-project",
+    "test:old-project": "SRV_CDK_FLAGS=none node --test \"test/*.test.js\""
+  },
+  "peerDependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.5.0",
+    "typescript": "~6.0.3"
+  }
+}
