@@ -79,6 +79,11 @@ pub async fn replies_go_one_level_deep(ctx: Arc<Ctx>) -> Result<()> {
     let list = ctx.get(&comments).send().await?.ok()?.json()?;
     let bodies: Vec<_> = list.as_array().context("not a list")?.iter().map(|c| c["body"].clone()).collect();
     check_eq!(bodies, vec![json!("top"), json!("reply")], "replies follow their comment");
+
+    let reply_id = reply["id"].as_str().context("no id")?;
+    ctx.delete(&format!("/api/v1/comments/{reply_id}")).token(&token).send().await?.expect(StatusCode::NO_CONTENT)?;
+    let list = ctx.get(&comments).send().await?.ok()?.json()?;
+    check_eq!(list.as_array().map(Vec::len), Some(1), "the comments once the reply is deleted");
     Ok(())
 }
 

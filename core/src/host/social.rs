@@ -287,10 +287,12 @@ pub fn list_comments(host: &Host, video: &str, rater: Option<&str>) -> Result<Ve
 }
 
 pub fn delete_comment(host: &Host, id: &str) -> Result<()> {
-    remove_comment_rows(host, "c.id = ?1 OR c.parent = ?1", id)?;
-    if host.db.execute("DELETE FROM comments WHERE id = ?1", [id])? == 0 {
+    // Asked first, as a reply is already gone by the time its own row would be deleted.
+    if get_comment(host, id)?.is_none() {
         return Err(Error::NotFound(format!("comment \"{id}\"")));
     }
+    remove_comment_rows(host, "c.id = ?1 OR c.parent = ?1", id)?;
+    host.db.execute("DELETE FROM comments WHERE id = ?1", [id])?;
     Ok(())
 }
 
@@ -649,6 +651,12 @@ mod tests {
         // A reply can't be re-parented: the parent is signed.
         let moved = NewComment { parent: None, ..NewComment::sign_reply(&bob, AUDIENCE, "v1", Some(&older.id), "moved") };
         assert!(matches!(add_comment(&host, "v1", &moved, &audiences()), Err(Error::Invalid(_))));
+
+        // Deleting a reply leaves the rest of its thread.
+        delete_comment(&host, &r1.id).unwrap();
+        let left: Vec<_> = list_comments(&host, "v1", None).unwrap().into_iter().map(|c| c.body).collect();
+        assert_eq!(left, ["newer", "older", "second reply"]);
+        assert!(matches!(delete_comment(&host, &r1.id), Err(Error::NotFound(_))));
 
         // Deleting a thread deletes its replies.
         delete_comment(&host, &older.id).unwrap();
