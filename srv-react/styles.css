@@ -1,0 +1,310 @@
+/*
+ * Optional: without this file the components have no styling at all.
+ *
+ * Everything is in a layer, so any class of yours wins whatever order things load in. Tailwind uses
+ * layers too, so there, say where this goes: @layer theme, base, srv, components, utilities;
+ *
+ * Colours come from the text around a component, so it fits in on light and dark pages alike. Set any
+ * of these, on :root or anything around a component, to change them:
+ *
+ *   --srv-accent      the current video, and focus
+ *   --srv-muted       counts and descriptions
+ *   --srv-surface     buttons, and where a picture will be
+ *   --srv-border      the edges of buttons
+ *   --srv-radius      corners
+ *   --srv-gap         space between videos
+ *   --srv-card-width  the narrowest a video can be in the grid
+ *   --srv-font        the font, if it isn't the page's
+ */
+@layer srv {
+  .srv-feed,
+  .srv-player {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    font-family: var(--srv-font, inherit);
+    line-height: 1.4;
+  }
+
+  .srv-feed *,
+  .srv-player * {
+    box-sizing: border-box;
+  }
+
+  .srv-feed :focus-visible,
+  .srv-player :focus-visible {
+    outline: 2px solid var(--srv-accent, currentColor);
+    outline-offset: 2px;
+  }
+
+  .srv-status {
+    margin: 0;
+    padding: 2rem 1rem;
+    text-align: center;
+    color: var(--srv-muted, color-mix(in srgb, currentColor 70%, transparent));
+  }
+
+  .srv-button {
+    display: inline-block;
+    font: inherit;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: inherit;
+    text-decoration: none;
+    background: var(--srv-surface, color-mix(in srgb, currentColor 8%, transparent));
+    border: 1px solid var(--srv-border, color-mix(in srgb, currentColor 20%, transparent));
+    border-radius: var(--srv-radius, 0.5rem);
+    padding: 0.375rem 0.75rem;
+    cursor: pointer;
+  }
+
+  .srv-button:hover {
+    border-color: currentColor;
+  }
+
+  /* ---- The feed ---- */
+
+  .srv-feed-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.75rem;
+  }
+
+  .srv-feed-image {
+    grid-row: span 2;
+    width: 3rem;
+    height: 3rem;
+    object-fit: cover;
+    border-radius: 50%;
+  }
+
+  .srv-feed-title,
+  .srv-feed-description,
+  .srv-title,
+  .srv-description {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .srv-feed-title {
+    font-size: 1.25rem;
+  }
+
+  .srv-feed-description,
+  .srv-description,
+  .srv-card-description {
+    color: var(--srv-muted, color-mix(in srgb, currentColor 70%, transparent));
+    white-space: pre-line;
+  }
+
+  .srv-grid,
+  .srv-suggestions {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+  }
+
+  .srv-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--srv-card-width, 15rem)), 1fr));
+    gap: var(--srv-gap, 1.5rem 1rem);
+  }
+
+  .srv-card,
+  .srv-suggestion {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 0.5rem;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-align: start;
+    text-decoration: none;
+    background: none;
+    border: 0;
+    border-radius: var(--srv-radius, 0.5rem);
+  }
+
+  button.srv-card,
+  .srv-suggestion {
+    cursor: pointer;
+  }
+
+  .srv-thumbnail {
+    position: relative;
+    display: block;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    background: var(--srv-surface, color-mix(in srgb, currentColor 8%, transparent));
+    border-radius: var(--srv-radius, 0.5rem);
+  }
+
+  .srv-thumbnail img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .srv-card[data-selected] .srv-thumbnail {
+    outline: 3px solid var(--srv-accent, currentColor);
+    outline-offset: 2px;
+  }
+
+  .srv-card-title {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  a.srv-card:hover .srv-card-title,
+  button.srv-card:hover .srv-card-title,
+  .srv-suggestion:hover .srv-card-title {
+    text-decoration: underline;
+  }
+
+  .srv-card-description {
+    font-size: 0.875rem;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+
+  .srv-badge {
+    position: absolute;
+    inset-block-end: 0.5rem;
+    inset-inline-end: 0.5rem;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.75rem;
+    color: #fff;
+    background: rgb(0 0 0 / 75%);
+    border-radius: calc(var(--srv-radius, 0.5rem) / 2);
+  }
+
+  .srv-more {
+    justify-self: center;
+  }
+
+  /* ---- The player ---- */
+
+  .srv-frame {
+    container-type: inline-size;
+    position: relative;
+    display: grid;
+    width: 100%;
+    /* So a tall video still fits on the screen, with its controls. */
+    max-height: 80vh;
+    overflow: hidden;
+    color: #fff;
+    background: #000;
+    border-radius: var(--srv-radius, 0.5rem);
+  }
+
+  .srv-video {
+    grid-area: 1 / 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    object-fit: contain;
+  }
+
+  .srv-video[hidden] {
+    display: none;
+  }
+
+  .srv-frame > .srv-status {
+    align-self: center;
+    color: #fff;
+  }
+
+  .srv-title {
+    font-size: 1.25rem;
+  }
+
+  .srv-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: end;
+    gap: 0.5rem;
+  }
+
+  .srv-counts {
+    margin-inline-end: auto;
+  }
+
+  .srv-counts,
+  .srv-notice {
+    font-size: 0.875rem;
+    color: var(--srv-muted, color-mix(in srgb, currentColor 70%, transparent));
+  }
+
+  .srv-quality option {
+    color: CanvasText;
+    background: Canvas;
+  }
+
+  .srv-end-screen {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 1rem;
+    overflow: auto;
+    background: rgb(0 0 0 / 85%);
+  }
+
+  .srv-end-actions,
+  .srv-countdown {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+
+  .srv-countdown {
+    margin-inline-start: auto;
+    font-size: 0.875rem;
+  }
+
+  .srv-suggestions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-content: safe center;
+    gap: 1rem;
+    max-width: 56rem;
+    width: 100%;
+    justify-self: center;
+    font-size: 0.875rem;
+  }
+
+  /* A small player only has room for one row, so it scrolls sideways. */
+  @container (max-width: 48rem) {
+    .srv-end-screen {
+      gap: 0.5rem;
+      padding: 0.5rem;
+    }
+
+    .srv-suggestions {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: min(11rem, 36cqi);
+      justify-content: safe center;
+      overflow-x: auto;
+    }
+
+    .srv-suggestions .srv-card-title {
+      -webkit-line-clamp: 1;
+    }
+  }
+}
