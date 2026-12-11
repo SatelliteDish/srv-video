@@ -1,10 +1,12 @@
-//! Everything a host has to do. These are ported from `srv-daemon`'s API tests and `srv-mobile`'s
+//! Everything a host has to do, by layer of the spec. The ones in `viewing` need only a feed's address,
+//! and cover every layer but management. The rest set up what they need over the management API, so
+//! they're that layer's, whatever they go on to check. They're ported from `srv-daemon`'s API tests and `srv-mobile`'s
 //! integration tests, minus what can't be seen from outside (files on disk, the worker's state).
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use std::sync::Arc;
 
-use crate::harness::Ctx;
+use crate::{harness::Ctx, subject::Subject};
 
 mod access;
 mod auth;
@@ -12,6 +14,7 @@ mod feeds;
 pub mod media;
 mod social;
 mod videos;
+mod viewing;
 
 /// What a host has to be set up with for a scenario to apply.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,24 +25,88 @@ pub enum Needs {
     LargeUpload,
 }
 
-pub struct Scenario {
-    pub name: &'static str,
-    pub needs: Needs,
-    pub run: fn(Arc<Ctx>) -> BoxFuture<'static, Result<()>>,
+/// A part of the spec that a host can offer. Only the first has to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, clap::ValueEnum)]
+pub enum Layer {
+    /// A feed, and videos that play
+    Feed,
+    /// Logging in, and feeds for members
+    Accounts,
+    /// Comments, ratings and views
+    Interaction,
+    /// Managing feeds and uploading videos
+    Management,
 }
 
-macro_rules! scenarios {
+impl Layer {
+    pub const ALL: [Self; 4] = [Self::Feed, Self::Accounts, Self::Interaction, Self::Management];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Feed => "feed",
+            Self::Accounts => "accounts",
+            Self::Interaction => "interaction",
+            Self::Management => "management",
+        }
+    }
+}
+
+pub enum Outcome {
+    Checked,
+    /// There's nothing to check, as the host doesn't have to offer this. Says what was missing.
+    NotOffered(&'static str),
+}
+
+#[derive(Clone, Copy)]
+pub enum Run {
+    Managing(fn(Arc<Ctx>) -> BoxFuture<'static, Result<()>>),
+    Viewing(fn(Arc<Subject>) -> BoxFuture<'static, Result<Outcome>>),
+}
+
+pub struct Scenario {
+    pub layer: Layer,
+    pub name: &'static str,
+    pub needs: Needs,
+    pub run: Run,
+}
+
+macro_rules! managing {
     ($($needs:ident $module:ident::$name:ident),+ $(,)?) => {
         vec![$(Scenario {
+            layer: Layer::Management,
             name: concat!(stringify!($module), "::", stringify!($name)),
             needs: Needs::$needs,
-            run: |ctx| Box::pin($module::$name(ctx)),
+            run: Run::Managing(|ctx| Box::pin($module::$name(ctx))),
+        }),+]
+    };
+}
+
+macro_rules! viewing {
+    ($($layer:ident $name:ident),+ $(,)?) => {
+        vec![$(Scenario {
+            layer: Layer::$layer,
+            name: concat!("viewing::", stringify!($name)),
+            needs: Needs::Anything,
+            run: Run::Viewing(|subject| Box::pin(viewing::$name(subject))),
         }),+]
     };
 }
 
 pub fn all() -> Vec<Scenario> {
-    scenarios![
+    let mut all = viewing![
+        Feed feed_follows_the_format,
+        Feed videos_can_be_linked_to,
+        Feed the_first_source_is_the_video,
+        Feed scaled_sources_list_their_sizes,
+        Feed other_sites_can_show_it,
+        Accounts anyone_can_log_in,
+        Accounts logins_cant_be_reused,
+        Accounts members_feeds_are_for_members,
+        Interaction comments_can_be_left_and_removed,
+        Interaction ratings_can_be_set_and_cleared,
+        Interaction views_can_be_counted,
+    ];
+    all.extend(managing![
         Anything auth::health_is_for_admins,
         Anything auth::logins_report_who_you_are,
         Anything auth::server_routes_are_for_admins,
@@ -79,5 +146,6 @@ pub fn all() -> Vec<Scenario> {
         Transcoding media::compatible_uploads_are_only_rewrapped,
         Transcoding media::unreadable_uploads_fail_when_converted,
         Transcoding media::scaled_versions_play_over_hls,
-    ]
+    ]);
+    all
 }

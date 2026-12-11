@@ -35,7 +35,8 @@ const CONVERSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct Host {
     pub base: Url,
-    pub admin: Account,
+    /// Who can manage the host. None if only what viewers see is being checked.
+    pub admin: Option<Account>,
     pub transcoding: bool,
     /// The video scenarios upload. A real one if the host transcodes, as it would refuse a fake.
     pub clip: Vec<u8>,
@@ -116,6 +117,20 @@ impl Req {
         Ok(Res { status, headers, body, what: self.what })
     }
 
+    /// Stops reading the body once there's more than `max` bytes of it, as a host might send a whole video when asked for
+    /// part of it.
+    pub async fn send_up_to(self, max: usize) -> Result<Res> {
+        let mut response = self.builder.send().await.with_context(|| self.what.clone())?;
+        let (status, headers) = (response.status(), response.headers().clone());
+        let mut body = Vec::new();
+        while body.len() <= max
+            && let Some(chunk) = response.chunk().await.with_context(|| self.what.clone())?
+        {
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Res { status, headers, body, what: self.what })
+    }
+
     /// Sends something a host should refuse with `status` without needing to read all of it. It's
     /// allowed to close the connection as soon as it knows, while a client is still sending, in
     /// which case the client may never see the answer: that counts, but not failing to connect.
@@ -148,7 +163,7 @@ impl Ctx {
     }
 
     pub fn admin(&self) -> &Account {
-        &self.host.admin
+        self.host.admin.as_ref().expect("only scenarios that manage the host ask for this")
     }
 
     /// `target` is a path on this host, or a full URL (as feeds and playlists give).
@@ -258,6 +273,9 @@ impl Ctx {
     /// Removes what this scenario made. Failures don't matter: it's only tidying up.
     pub async fn clean_up(&self) {
         let feeds = std::mem::take(&mut *self.feeds.lock().unwrap());
+        if feeds.is_empty() {
+            return;
+        }
         let Ok(token) = self.admin_token().await else { return };
         for slug in feeds {
             let _ = self.delete(&format!("/api/v1/feeds/{slug}")).token(&token).send().await;
