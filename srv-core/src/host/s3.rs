@@ -18,8 +18,8 @@ use std::{
     fs,
     io::{Read as _, Write as _},
     path::Path,
-    sync::OnceLock,
-    time::Duration,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use super::config::{CdnConfig, S3Config};
@@ -33,6 +33,12 @@ const MAX_LINK_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const WHOLE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// The most parts S3 allows, less some room.
 const MAX_FILE_PARTS: u64 = 9000;
+
+/// How long to use a container's credentials before asking for them again. They last for hours, and
+/// are replaced well before they run out.
+const CREDENTIALS_FOR: Duration = Duration::from_secs(10 * 60);
+/// Where a container on ECS finds out about itself.
+const CONTAINER_METADATA: &str = "http://169.254.170.2";
 
 fn io_error(message: String) -> Error {
     Error::Io(std::io::Error::other(message))
@@ -106,6 +112,54 @@ impl Cdn {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ContainerCredentials {
+    access_key_id: String,
+    secret_access_key: String,
+    /// Always there on AWS, though not everything that imitates it has one.
+    #[serde(default)]
+    token: String,
+}
+
+/// Where this container's role's credentials are, if it's in a container that has one.
+fn container_credentials_url(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let var = |name| var(name).filter(|value| !value.is_empty());
+    var("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI").map(|path| format!("{CONTAINER_METADATA}{path}")).or_else(|| var("AWS_CONTAINER_CREDENTIALS_FULL_URI"))
+}
+
+/// Credentials that have to be asked for, and asked for again, as they run out.
+#[derive(Default)]
+struct Refreshed(Mutex<Option<(Instant, Credentials)>>);
+
+impl Refreshed {
+    fn get(&self, url: &str, keep_for: Duration) -> Result<Credentials> {
+        let mut current = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, credentials)) = &*current
+            && at.elapsed() < keep_for
+        {
+            return Ok(credentials.clone());
+        }
+        let asked = client().get(url).timeout(Duration::from_secs(5)).send().and_then(|r| r.error_for_status()).and_then(|r| r.text());
+        let found = asked
+            .map_err(|e| e.to_string())
+            .and_then(|body| serde_json::from_str::<ContainerCredentials>(&body).map_err(|_| "the answer wasn't credentials".to_string()));
+        match (found, &*current) {
+            (Ok(c), _) => {
+                let credentials = match c.token.as_str() {
+                    "" => Credentials::new(c.access_key_id, c.secret_access_key),
+                    _ => Credentials::new_with_token(c.access_key_id, c.secret_access_key, c.token),
+                };
+                *current = Some((Instant::now(), credentials.clone()));
+                Ok(credentials)
+            }
+            // The old ones are still good for a while, so not being able to ask isn't a problem yet.
+            (Err(_), Some((_, credentials))) => Ok(credentials.clone()),
+            (Err(e), None) => Err(io_error(format!("couldn't get this container's AWS credentials: {e}"))),
+        }
+    }
+}
+
 /// A part of a file in S3, sent so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPart {
@@ -115,6 +169,7 @@ pub struct StoredPart {
 }
 
 impl S3Store {
+    /// Cheap, except that in an AWS container it sometimes asks for credentials, which blocks.
     pub fn new(config: &S3Config) -> Result<Self> {
         let invalid = |what: String| Error::Invalid(format!("object storage settings: {what}"));
         let endpoint = config.endpoint.clone().unwrap_or_else(|| format!("https://s3.{}.amazonaws.com", config.region));
@@ -127,7 +182,14 @@ impl S3Store {
                 Some(token) => Credentials::new_with_token(key, secret, token),
                 None => Credentials::new(key, secret),
             },
-            _ => Credentials::from_env().ok_or_else(|| invalid("no access key was given, here or in AWS_ACCESS_KEY_ID".into()))?,
+            _ => match (Credentials::from_env(), container_credentials_url(|name| std::env::var(name).ok())) {
+                (Some(credentials), _) => credentials,
+                (None, Some(url)) => {
+                    static CONTAINER: OnceLock<Refreshed> = OnceLock::new();
+                    CONTAINER.get_or_init(Refreshed::default).get(&url, CREDENTIALS_FOR)?
+                }
+                (None, None) => return Err(invalid("no access key was given, here or in AWS_ACCESS_KEY_ID".into())),
+            },
         };
         let cdn = config.cdn.as_ref().map(Cdn::new).transpose()?;
         Ok(Self { bucket, credentials, cdn })
@@ -217,6 +279,15 @@ impl S3Store {
         }
         let mut action = self.bucket.get_object(Some(&self.credentials), key);
         action.query_mut().insert("response-content-type", mime.to_string());
+        action.sign(for_at_least.min(MAX_LINK_LIFETIME)).to_string()
+    }
+
+    /// A link that has browsers save the file, as `disposition` says to. Straight to S3 even with a
+    /// CDN, as the CDN's cache ignores what a link asks to be sent back with the file.
+    pub fn download_link(&self, key: &str, mime: &str, disposition: &str, for_at_least: Duration) -> String {
+        let mut action = self.bucket.get_object(Some(&self.credentials), key);
+        action.query_mut().insert("response-content-type", mime.to_string());
+        action.query_mut().insert("response-content-disposition", disposition.to_string());
         action.sign(for_at_least.min(MAX_LINK_LIFETIME)).to_string()
     }
 
@@ -333,6 +404,37 @@ mod tests {
     }
 
     #[test]
+    fn containers_say_where_their_credentials_are() {
+        let vars = |set: &'static [(&str, &str)]| move |name: &str| set.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string());
+        assert_eq!(container_credentials_url(vars(&[("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/x")])).as_deref(), Some("http://169.254.170.2/v2/x"));
+        assert_eq!(container_credentials_url(vars(&[("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://127.0.0.1:1/c")])).as_deref(), Some("http://127.0.0.1:1/c"));
+        assert_eq!(container_credentials_url(vars(&[("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "")])), None);
+    }
+
+    #[test]
+    fn container_credentials_are_kept_then_refreshed() {
+        use std::{io::{BufRead as _, BufReader}, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        // Answers twice, then stops answering.
+        let server = std::thread::spawn(move || {
+            for n in 1..=2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                BufReader::new(&stream).lines().take_while(|line| line.as_ref().is_ok_and(|l| !l.is_empty())).for_each(drop);
+                let body = format!(r#"{{"AccessKeyId":"key{n}","SecretAccessKey":"s","Token":"t","Expiration":"2030-01-01T00:00:00Z"}}"#);
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let (kept, long) = (Refreshed::default(), Duration::from_secs(60));
+        assert_eq!(kept.get(&url, long).unwrap().key(), "key1");
+        assert_eq!(kept.get(&url, long).unwrap().key(), "key1");
+        assert_eq!(kept.get(&url, Duration::ZERO).unwrap().key(), "key2");
+        server.join().unwrap();
+        assert_eq!(kept.get(&url, Duration::ZERO).unwrap().key(), "key2", "old ones are better than none");
+        assert!(Refreshed::default().get(&url, long).is_err());
+    }
+
+    #[test]
     fn links_are_signed_as_cloudfront_wants() {
         let key = RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
         let store = store(&key);
@@ -346,6 +448,15 @@ mod tests {
         assert!(checks_out(&key, &policy, query(&link, "Signature")));
         assert!(!checks_out(&key, &policy.replace("a.mp4", "b.mp4"), query(&link, "Signature")));
         assert_eq!(store.head_link("videos/a.mp4", "video/mp4", Duration::from_secs(100)).split_once('?').unwrap().0, link.split_once('?').unwrap().0);
+    }
+
+    #[test]
+    fn downloads_go_around_the_cdn_to_be_named() {
+        let key = RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+        let link = store(&key).download_link("videos/a.mp4", "video/mp4", "attachment; filename=\"A clip.mp4\"", Duration::from_secs(100));
+        assert!(link.starts_with("https://b.s3.us-east-1.amazonaws.com/videos/a.mp4?"), "{link}");
+        assert_eq!(query(&link, "response-content-disposition"), "attachment%3B%20filename%3D%22A%20clip.mp4%22");
+        assert!(link.contains("X-Amz-Signature="), "{link}");
     }
 
     #[test]

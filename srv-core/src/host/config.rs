@@ -89,7 +89,7 @@ pub struct S3Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
     /// Without these, they come from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
-    /// `AWS_SESSION_TOKEN`.
+    /// `AWS_SESSION_TOKEN`, or else the role of the AWS container this is running in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

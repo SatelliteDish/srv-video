@@ -56,6 +56,18 @@ pub async fn feeds_name_their_owner(ctx: Arc<Ctx>) -> Result<()> {
     Ok(())
 }
 
+pub async fn feeds_say_when_videos_were_uploaded(ctx: Arc<Ctx>) -> Result<()> {
+    let before = srv_core::unix_now();
+    let (token, slug, id) = ctx.published_video().await?;
+    let xml = ctx.get(&format!("/feeds/{slug}.xml")).send().await?.ok()?.text();
+    ensure!(xml.contains("<pubDate>"), "the feed has no pubDate: {xml}");
+    let published = ctx.feed(&slug, None).await?.videos[0].published.context("the date can't be read")?;
+    // The host's clock may not quite agree with this one.
+    ensure!(published + 300 > before && published < srv_core::unix_now() + 300, "uploaded at {before}, but the feed says {published}");
+    check_eq!(ctx.listed(&token, &slug, &id).await?["created_at"], serde_json::json!(published), "the same date for its owner");
+    Ok(())
+}
+
 pub async fn feed_pictures(ctx: Arc<Ctx>) -> Result<()> {
     let bob = ctx.login(&account("Bob").await?).await?;
     let admin = ctx.admin_token().await?;

@@ -30,6 +30,16 @@ describe('parseFeed', () => {
     expect(v.sources[1].dimensions).toBeNull();
   });
 
+  test.each([
+    ['<pubDate>Tue, 14 Nov 2023 22:13:20 +0000</pubDate>', 1_700_000_000],
+    ['<pubDate>Wed, 15 Nov 2023 00:13:20 +0200</pubDate>', 1_700_000_000],
+    ['<pubDate>whenever</pubDate>', null],
+    ['<pubDate/>', null],
+    ['', null],
+  ])('reads when a video was uploaded: %s', (date, expected) => {
+    expect(parseFeed(channel(`${owner}${item(undefined, date)}`)).videos[0].published).toBe(expected);
+  });
+
   test('channel srv:related and Meta srv:Related stay apart', () => {
     const feed = parseFeed(channel(`${owner}<srv:related url="https://feed"/>${item('<srv:Title>t</srv:Title><srv:Related>https://v#1</srv:Related>')}`));
     expect(feed.related).toEqual(['https://feed']);

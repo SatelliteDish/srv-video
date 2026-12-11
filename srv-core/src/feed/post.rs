@@ -1,3 +1,4 @@
+use chrono::DateTime;
 use rss::{Guid, Item};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,10 @@ pub struct VideoPost {
     /// it to the video id; clients use it to tell posts apart.
     pub guid: Option<String>,
     pub meta: VideoMetadata,
+    /// When it was uploaded, in seconds since the Unix epoch, as RSS `<pubDate>`. Feeds from before
+    /// hosts wrote this don't have it.
+    #[serde(default)]
+    pub published: Option<u64>,
     /// Where viewers read and post comments (see `api::social`).
     pub comment_url: Option<String>,
     /// Where viewers read and set likes/dislikes.
@@ -40,7 +45,7 @@ impl VideoPost {
 
 impl From<VideoPost> for Item {
     fn from(post: VideoPost) -> Self {
-        let VideoPost { guid, meta, comment_url, rating_url, views_url, src_set } = post;
+        let VideoPost { guid, meta, published, comment_url, rating_url, views_url, src_set } = post;
         let (title, description) = (meta.title.clone(), meta.description.clone().filter(|d| !d.is_empty()));
 
         let srv = std::iter::once(meta.into())
@@ -53,6 +58,7 @@ impl From<VideoPost> for Item {
             guid: guid.map(|value| Guid { value, permalink: false }),
             title: Some(title),
             description,
+            pub_date: published.and_then(|at| DateTime::from_timestamp(at.try_into().ok()?, 0)).map(|at| at.to_rfc2822()),
             extensions: ext::into_extension_map(srv),
             ..Default::default()
         }
@@ -74,6 +80,8 @@ impl TryFrom<&Item> for VideoPost {
         Ok(VideoPost {
             guid: item.guid.as_ref().map(|g| g.value.clone()),
             meta: VideoMetadata::try_from(ext::require(srv, METADATA_KEY)?)?,
+            // Nothing depends on it, so one that can't be read isn't worth refusing a feed over.
+            published: item.pub_date.as_deref().and_then(|at| DateTime::parse_from_rfc2822(at.trim()).ok()?.timestamp().try_into().ok()),
             comment_url: url_of(COMMENTS_KEY)?,
             rating_url: url_of(RATINGS_KEY)?,
             views_url: url_of(VIEWS_KEY)?,
@@ -91,6 +99,7 @@ pub(super) mod tests {
         VideoPost {
             guid: Some("abc".into()),
             meta: metadata::tests::sample(),
+            published: Some(1_700_000_000),
             comment_url: Some("https://example.com/comments/abc".into()),
             rating_url: Some("https://example.com/ratings/abc".into()),
             views_url: Some("https://example.com/views/abc".into()),
@@ -100,10 +109,27 @@ pub(super) mod tests {
 
     #[test]
     fn round_trips() {
-        let bare = VideoPost { guid: None, comment_url: None, rating_url: None, views_url: None, ..sample() };
+        let bare = VideoPost { guid: None, published: None, comment_url: None, rating_url: None, views_url: None, ..sample() };
         for post in [sample(), bare] {
             let item: Item = post.clone().into();
             assert_eq!(post, VideoPost::try_from(&item).unwrap());
+        }
+    }
+
+    #[test]
+    fn dates_are_standard_rss_and_never_fail_a_feed() {
+        let mut item: Item = sample().into();
+        assert_eq!(item.pub_date.as_deref(), Some("Tue, 14 Nov 2023 22:13:20 +0000"));
+        for (date, expected) in [
+            (Some("Tue, 14 Nov 2023 22:13:20 GMT"), Some(1_700_000_000)),
+            (Some("Wed, 15 Nov 2023 00:13:20 +0200"), Some(1_700_000_000)),
+            (Some("last Tuesday"), None),
+            (Some("Mon, 01 Jan 1900 00:00:00 GMT"), None),
+            (Some(""), None),
+            (None, None),
+        ] {
+            item.pub_date = date.map(Into::into);
+            assert_eq!(VideoPost::try_from(&item).unwrap().published, expected, "{date:?}");
         }
     }
 

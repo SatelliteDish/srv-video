@@ -42,8 +42,8 @@ export interface Srv {
   fetch(request: Request): Promise<Response>;
   /** Middleware for Express: `app.use('/video', srv.express())`. Use it before any body parser. */
   express(): (req: any, res: any, next: (error?: unknown) => void) => void;
-  /** Route handlers for Next.js: `export const { GET, HEAD, POST, PUT, DELETE } = srv.next();` */
-  next(): Record<'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE', (request: Request) => Promise<Response>>;
+  /** Route handlers for Next.js: `export const { GET, HEAD, POST, PUT, DELETE, OPTIONS } = srv.next();` */
+  next(): Record<'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE' | 'OPTIONS', (request: Request) => Promise<Response>>;
   /** Stops everything in progress, and background work. Node can't exit until this is called. */
   close(): void;
 }

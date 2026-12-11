@@ -33,6 +33,7 @@ client = [
 
 [dependencies]
 base64 = "0.22"
+chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
 csv = "1"
 directories = "6.0.0"
 rand = "0.8"

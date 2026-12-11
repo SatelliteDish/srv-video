@@ -316,6 +316,7 @@ mod tests {
         VideoPost {
             guid: guid.map(Into::into),
             meta: VideoMetadata { title: "Clip".into(), ..Default::default() },
+            published: None,
             comment_url: None,
             rating_url: None,
             views_url: None,

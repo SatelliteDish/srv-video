@@ -22,6 +22,7 @@ A feed is RSS 2.0 plus elements in the `srv:` namespace (`https://srv-video.org/
     <item>
       <title>A clip</title>
       <guid isPermaLink="false">a1B2c3</guid>
+      <pubDate>Tue, 14 Nov 2023 22:13:20 +0000</pubDate>
       <srv:Meta>
         <srv:Title>A clip</srv:Title>
       </srv:Meta>
@@ -36,6 +37,9 @@ A feed is RSS 2.0 plus elements in the `srv:` namespace (`https://srv-video.org/
   </channel>
 </rss>
 ```
+
+## Dates
+`<pubDate>` is when a video was uploaded. It's plain RSS, so any reader can use it. It's optional: feeds made before hosts wrote it don't have one, and a date that can't be read counts as none rather than failing the feed.
 
 ## Video metadata
 Listed in `srv:Meta`.

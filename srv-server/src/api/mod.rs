@@ -3,11 +3,12 @@
 use axum::{
     Router,
     extract::DefaultBodyLimit,
+    middleware::from_fn,
     routing::{get, post, put},
 };
 use srv_core::{api as spec, protocol::MAX_IMAGE_BYTES};
 
-use crate::Engine;
+use crate::{Engine, cors};
 
 pub mod access;
 pub mod auth;
@@ -44,11 +45,11 @@ pub fn routes() -> Router<Engine> {
         .route(spec::uploads::COMPLETE, post(uploads::complete))
         .route(spec::videos::VIDEO, put(videos::update).delete(videos::remove))
         .route(spec::videos::VIDEO_THUMBNAIL, put(videos::set_thumbnail).layer(image_limit()))
-        .route(spec::social::COMMENTS, get(social::list_comments).post(social::add_comment))
+        .route(spec::social::COMMENTS, get(social::list_comments).post(social::add_comment).layer(from_fn(cors::reading)))
         .route(spec::social::COMMENT, axum::routing::delete(social::delete_comment))
         .route(spec::social::COMMENT_RATING, put(social::rate_comment))
-        .route(spec::social::RATING, get(social::get_rating).put(social::rate))
-        .route(spec::social::VIEWS, get(social::get_views).post(social::record_view))
+        .route(spec::social::RATING, get(social::get_rating).put(social::rate).layer(from_fn(cors::reading)))
+        .route(spec::social::VIEWS, get(social::get_views).post(social::record_view).layer(from_fn(cors::reading_and_posting)))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 

@@ -3,7 +3,7 @@ import type { Feed, VideoPost } from '../src/protocol/feed';
 import { Explorer, newFeeds, Planner, rankCandidates, Recommender, seededRandom, type FeedProvider, type Recommendation } from '../src/watch/recommend';
 
 const post = (guid: string, tags: string[] = []): VideoPost => ({
-  guid, commentUrl: null, ratingUrl: null, viewsUrl: null,
+  guid, published: null, commentUrl: null, ratingUrl: null, viewsUrl: null,
   meta: { title: guid, thumbnail: null, description: null, tags, related: [], references: {} },
   sources: [{ url: `https://x/${guid}`, mime: 'video/mp4', dimensions: null }],
 });

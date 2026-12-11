@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 mod api;
 pub mod conversion;
+mod cors;
 mod error;
 mod stream;
 mod worker;
@@ -147,6 +148,8 @@ impl Engine {
             .route(&segment_route, get(stream::hls_segment))
             .route(THUMBNAIL_ROUTE, get(stream::thumbnail))
             .route(FEED_IMAGE_ROUTE, get(stream::feed_image))
+            // Only for these, where `layer` would also cover paths that don't exist.
+            .route_layer(axum::middleware::from_fn(cors::reading))
             .merge(api::routes())
             .with_state(self.clone())
     }

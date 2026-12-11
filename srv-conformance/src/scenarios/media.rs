@@ -68,6 +68,78 @@ pub async fn files_can_be_checked_without_fetching_them(ctx: Arc<Ctx>) -> Result
     Ok(())
 }
 
+const ALLOW_ORIGIN: &str = "access-control-allow-origin";
+const ELSEWHERE: &str = "https://another-site.example";
+
+/// So that a video or feed can be shown on any website.
+pub async fn other_sites_can_show_what_viewers_see(ctx: Arc<Ctx>) -> Result<()> {
+    let (token, slug, id) = ctx.published_video().await?;
+    let feed = ctx.feed(&slug, None).await?;
+    let post = &feed.videos[0];
+    let mut routes = vec![format!("/feeds/{slug}.xml"), format!("/api/v1/videos/{id}/comments"), format!("/api/v1/videos/{id}/rating"), format!("/api/v1/videos/{id}/views")];
+    // A player on another site reads these itself. The rest it only has to show, which is always allowed.
+    routes.extend(post.src_set.iter().filter(|s| s.is_dynamic()).map(|s| s.url.clone()));
+    if !ctx.host.signed_media {
+        routes.push(post.src_set[0].url.clone());
+    }
+    for route in &routes {
+        let res = ctx.get(route).header("origin", ELSEWHERE).send().await?.ok()?;
+        check_eq!(res.header(ALLOW_ORIGIN), Some("*"), "who can read {route}");
+        check_eq!(res.header("access-control-allow-credentials"), None, "whether {route} takes credentials");
+        let asked = ctx.preflight(route, "GET").await?;
+        ensure!(asked.status.is_success(), "asking to read {route} gave {}", asked.status);
+        check_eq!(asked.header(ALLOW_ORIGIN), Some("*"), "who can ask for {route}");
+        let headers = asked.header("access-control-allow-headers").unwrap_or_default().to_lowercase();
+        ensure!(headers.contains("range") && !headers.contains("authorization") && !headers.contains('*'), "{route} allows the headers {headers:?}");
+    }
+    let counted = ctx.post(&format!("/api/v1/videos/{id}/views")).header("origin", ELSEWHERE).send().await?.ok()?;
+    check_eq!(counted.header(ALLOW_ORIGIN), Some("*"), "who can count a view");
+
+    // Errors too, or a page can't say what's wrong.
+    ctx.set_access(&token, &slug, "private").await?.ok()?;
+    let private = ctx.get(&routes[0]).header("origin", ELSEWHERE).send().await?.expect(StatusCode::UNAUTHORIZED)?;
+    check_eq!(private.header(ALLOW_ORIGIN), Some("*"), "who can see that a feed's private");
+    let missing = ctx.get("/feeds/no-such-feed.xml").header("origin", ELSEWHERE).send().await?.expect(StatusCode::NOT_FOUND)?;
+    check_eq!(missing.header(ALLOW_ORIGIN), Some("*"), "who can see that a feed's missing");
+    Ok(())
+}
+
+pub async fn other_sites_cant_use_anything_else(ctx: Arc<Ctx>) -> Result<()> {
+    let (token, slug, id) = ctx.published_video().await?;
+    for route in ["/api/v1/server".to_string(), "/api/v1/feeds".into(), format!("/api/v1/feeds/{slug}"), format!("/api/v1/feeds/{slug}/access"), format!("/api/v1/feeds/{slug}/videos")] {
+        let res = ctx.get(&route).token(&token).header("origin", ELSEWHERE).send().await?.ok()?;
+        check_eq!(res.header(ALLOW_ORIGIN), None, "who can read {route}");
+        check_eq!(ctx.preflight(&route, "GET").await?.header(ALLOW_ORIGIN), None, "who can ask for {route}");
+    }
+    for route in ["/api/v1/auth/challenge".to_string(), "/api/v1/auth/token".into(), format!("/api/v1/feeds/{slug}/uploads")] {
+        check_eq!(ctx.preflight(&route, "POST").await?.header(ALLOW_ORIGIN), None, "who can ask to post to {route}");
+    }
+    // These can be read from anywhere, but not changed.
+    for (route, method) in [(format!("/api/v1/videos/{id}/comments"), "POST"), (format!("/api/v1/videos/{id}/rating"), "PUT")] {
+        let methods = ctx.preflight(&route, method).await?.header("access-control-allow-methods").unwrap_or_default().to_string();
+        ensure!(!methods.contains(method) && !methods.contains('*'), "{route} allows {methods:?}");
+    }
+    Ok(())
+}
+
+pub async fn videos_can_be_saved(ctx: Arc<Ctx>) -> Result<()> {
+    let (token, slug, _) = ctx.published_video().await?;
+    let url = sources(&ctx.feed(&slug, None).await?)?[0].url.clone();
+    let download = format!("{url}{}download=1", if url.contains('?') { '&' } else { '?' });
+    let watched = ctx.get(&url).send().await?.ok()?;
+    check_eq!(watched.header("content-disposition"), None, "how a video's shown when watching");
+    let saved = ctx.get(&download).send().await?.ok()?;
+    let disposition = saved.header("content-disposition").unwrap_or_default();
+    ensure!(disposition.starts_with("attachment") && disposition.contains("Clip."), "a download came with {disposition:?}");
+    ensure!(saved.body == watched.body, "the download isn't the video");
+    ctx.get(&download).header("range", "bytes=0-9").send().await?.expect(StatusCode::PARTIAL_CONTENT)?;
+
+    // The same people can save a video as can watch it.
+    ctx.set_access(&token, &slug, "teaser").await?.ok()?;
+    ctx.get(&download).send().await?.expect(StatusCode::UNAUTHORIZED)?;
+    Ok(())
+}
+
 pub async fn missing_things_are_not_found(ctx: Arc<Ctx>) -> Result<()> {
     for uri in ["/stream/no-such-video", "/stream/no-such-video/hls", "/thumbnail/no-such-video", "/feeds/no-such-feed.xml", "/feeds/no-such-feed/image"] {
         ctx.get(uri).send().await?.expect(StatusCode::NOT_FOUND)?;

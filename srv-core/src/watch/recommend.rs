@@ -502,6 +502,7 @@ mod tests {
         VideoPost {
             guid: Some(guid.into()),
             meta: VideoMetadata { title: guid.into(), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() },
+            published: None,
             comment_url: None,
             rating_url: None,
             views_url: None,

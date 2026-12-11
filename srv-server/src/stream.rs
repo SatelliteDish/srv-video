@@ -3,7 +3,7 @@
 use axum::{
     body::Body,
     extract::{Path as UrlPath, Query, State},
-    http::{HeaderMap, Method, StatusCode, header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE, RETRY_AFTER}},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE, RETRY_AFTER}},
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
@@ -57,17 +57,63 @@ fn check(host: &srv_core::host::Host, state: &Engine, viewer: &Viewer, feed: &st
     access::require(host, &feed, viewer.fingerprint(&state.auth, &feed.slug).as_deref(), action)
 }
 
-pub async fn stream(State(state): State<Engine>, viewer: Viewer, method: Method, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Result<Response, HttpError> {
+#[derive(Deserialize)]
+pub struct StreamQuery {
+    /// With any value, the video's sent for saving rather than watching. Browsers only let the
+    /// server decide that, for a link from another site.
+    download: Option<String>,
+}
+
+pub async fn stream(
+    State(state): State<Engine>,
+    viewer: Viewer,
+    method: Method,
+    UrlPath(id): UrlPath<String>,
+    Query(StreamQuery { download }): Query<StreamQuery>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
     let st = state.clone();
     let file = with_host(&state, move |host| {
         let video = video::require(host, &id)?;
         check(host, &st, &viewer, &video.feed, Action::Watch)?;
         let lifetime = link_lifetime(video.duration_ms);
-        Ok(video::video_file(host, &id)?.map(|file| located(host, &method, file, lifetime)))
+        Ok(video::video_file(host, &id)?.map(|file| {
+            let disposition = download.map(|_| disposition(&video.meta.title, &file.key));
+            let found = match &disposition {
+                Some(disposition) if method != Method::HEAD => (host.blobs.locate_download(&file.key, &file.mime, disposition, lifetime), file.mime),
+                _ => located(host, &method, file, lifetime),
+            };
+            (found, disposition)
+        }))
     })
     .await?;
-    let (place, mime) = file.ok_or_else(|| HttpError::not_found("No such video"))?;
-    deliver(place, mime, &headers).await
+    let ((place, mime), disposition) = file.ok_or_else(|| HttpError::not_found("No such video"))?;
+    let mut response = deliver(place, mime, &headers).await?;
+    if let Some(value) = disposition.and_then(|d| HeaderValue::try_from(d).ok()) {
+        response.headers_mut().insert(CONTENT_DISPOSITION, value);
+    }
+    Ok(response)
+}
+
+/// The longest a saved video's name can be, before its extension.
+const MAX_NAME_CHARS: usize = 100;
+
+/// A `Content-Disposition` that saves a video under its title, with the extension of the file it's
+/// kept in. Titles are whatever someone typed, so what a path, a header or a reader could take the
+/// wrong way is replaced.
+fn disposition(title: &str, key: &str) -> String {
+    let unsafe_char = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c) || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let name: String = title.chars().map(|c| if unsafe_char(c) { '_' } else { c }).take(MAX_NAME_CHARS).collect();
+    let name = match name.trim_matches(|c: char| c == '.' || c.is_whitespace()) {
+        "" => "video",
+        name => name,
+    };
+    let extension = Path::new(key).extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+    let name = format!("{name}.{extension}");
+    // The plain name is for what doesn't know the second form, which is UTF-8 (RFC 6266).
+    let plain: String = name.chars().map(|c| if c.is_ascii() && c != '%' { c } else { '_' }).collect();
+    let encoded: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}")
 }
 
 #[derive(Deserialize)]
@@ -119,7 +165,7 @@ pub async fn hls_playlist(
     let mut response = ([(CONTENT_TYPE, HLS_MIME)], playlist).into_response();
     if access.is_some() || state.config.s3.is_some() {
         // Holds someone's access token: never cache it in between.
-        response.headers_mut().insert(CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
+        response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     }
     Ok(response)
 }
@@ -215,7 +261,7 @@ impl IntoResponse for SegmentError {
         match self {
             Self::Busy => {
                 let mut response = HttpError::unavailable("This host is busy").into_response();
-                response.headers_mut().insert(RETRY_AFTER, axum::http::HeaderValue::from_static("5"));
+                response.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("5"));
                 response
             }
             // The details are in the log, and may contain file paths.
@@ -512,7 +558,29 @@ mod encoder_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{RangeError::*, parse_range, none_match_hits};
+    use super::{RangeError::*, disposition, parse_range, none_match_hits};
+
+    #[test]
+    fn downloads_are_named_after_the_video() {
+        assert_eq!(disposition("A clip", "videos/a.mp4"), "attachment; filename=\"A clip.mp4\"; filename*=UTF-8''A%20clip.mp4");
+        assert_eq!(disposition("Café 50%", "videos/a.webm"), "attachment; filename=\"Caf_ 50_.webm\"; filename*=UTF-8''Caf%C3%A9%2050%25.webm");
+    }
+
+    #[test]
+    fn a_title_cant_choose_where_a_download_goes_or_add_headers() {
+        for title in ["../../etc/passwd", "a\\b", "a\"; filename=\"b.exe", "a\r\nSet-Cookie: x", "clip\u{202e}4pm.exe"] {
+            let value = disposition(title, "videos/a.mp4");
+            let name = value.strip_prefix("attachment; filename=\"").unwrap().split_once("\"; filename*=UTF-8''").unwrap().0;
+            assert!(name.ends_with(".mp4") && !name.starts_with('.'), "{value}");
+            assert!(!name.contains(['/', '\\', '"', '\r', '\n']), "{value}");
+            assert!(!value.contains("%E2%80%AE") && !value.contains("%2F"), "{value}");
+            assert!(axum::http::HeaderValue::try_from(value).is_ok());
+        }
+        for title in ["", " ", "..."] {
+            assert!(disposition(title, "videos/a.mp4").starts_with("attachment; filename=\"video.mp4\""), "{title:?}");
+        }
+        assert!(disposition(&"é".repeat(5000), "videos/a.mp4").len() < 1000);
+    }
 
     #[test]
     fn none_match() {

@@ -34,6 +34,14 @@ Clients only have a feed link or a URL from a feed, so they find the base from w
 ## Delivering files
 Clients take links to video from the feed, and a host can answer them directly or redirect, so video can come from a CDN rather than the host itself. Clients and players have to follow redirects, including for byte ranges, and clients mustn't send a login along to wherever they're redirected. Direct video (`/stream/{id}`) supports `Range`, `HEAD` and `ETag`, wherever it ends up being served from. `If-Range` is only honoured by hosts serving files themselves, as S3 doesn't do it, so a client resuming something should compare `ETag`s. Links a host redirects to last a while, so removing someone from a list stops them getting new ones, but not using what they have: at least six hours, or twice the video's length.
 
+### Saving a video
+`/stream/{id}?download=1` is the same file with `Content-Disposition: attachment`, named after the video's title, so a browser saves it instead of playing it. Only the host can decide that for a link on another site. It's optional: a host that doesn't know it just sends the video. With a CDN, these go straight to object storage, as a CDN's cache ignores what a link asks for in the response.
+
+## Other websites
+Browsers stop a page from reading anything on another site unless that site allows it. Hosts allow it for what a logged-out viewer can see, so a video or feed can be shown on any website: feeds, video, pictures, and reading comments, ratings and views, plus counting a view. Errors are included, so a page can tell a private feed from a host that's down.
+
+Nothing else is allowed, and neither is sending a login, so other sites can't use the rest of the API. See `srv-server/src/cors.rs`. An app with srv mounted inside it shouldn't add its own CORS headers to srv's routes, as browsers refuse two.
+
 ## Routes
 
 | Route | Methods | Who |

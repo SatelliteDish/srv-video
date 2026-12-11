@@ -115,6 +115,17 @@ impl Blobs {
         }
     }
 
+    /// Like [`locate`](Self::locate), for saving rather than watching. `disposition` is the
+    /// `Content-Disposition` to send, which is up to whoever serves it for a file on this machine.
+    pub fn locate_download(&self, key: &str, mime: &str, disposition: &str, for_at_least: Duration) -> Place {
+        let _ = (mime, disposition, for_at_least);
+        match self {
+            Self::Local(dir) => Place::File(dir.join(key)),
+            #[cfg(feature = "s3")]
+            Self::S3(store) => Place::Url(store.download_link(key, mime, disposition, for_at_least)),
+        }
+    }
+
     /// Links to everything in a folder that's kept elsewhere, cheaply where that's possible.
     pub fn folder_links(&self, folder: &str, mime: &str, for_at_least: Duration) -> Option<Box<dyn Fn(&str) -> String + '_>> {
         let _ = (folder, mime, for_at_least);

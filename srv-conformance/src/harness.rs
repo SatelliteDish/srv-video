@@ -186,6 +186,15 @@ impl Ctx {
         self.request(Method::HEAD, target)
     }
 
+    /// What a browser asks before letting a page on another site send `method`.
+    pub async fn preflight(&self, target: &str, method: &str) -> Result<Res> {
+        self.request(Method::OPTIONS, target)
+            .header("origin", "https://another-site.example")
+            .header("access-control-request-method", method)
+            .send()
+            .await
+    }
+
     // ---- Logging in ----
 
     /// Asks for a nonce and signs it for `audience`, giving the body of a token request.

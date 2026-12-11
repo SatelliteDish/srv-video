@@ -17,6 +17,8 @@ export interface PostMeta {
 }
 export interface VideoPost {
   guid: string | null;
+  /** When it was uploaded, in seconds since the Unix epoch. Hosts didn't always say. */
+  published: number | null;
   meta: PostMeta;
   commentUrl: string | null;
   ratingUrl: string | null;
@@ -111,9 +113,16 @@ function urlOf(item: Node, name: string): string | null {
   return item[name] === undefined ? null : requiredAttr(item[name], 'url', name);
 }
 
+/** An RSS date. Nothing depends on it, so one that can't be read isn't worth refusing a feed over. */
+function parseDate(value: string | null): number | null {
+  const ms = value === null ? NaN : Date.parse(value);
+  return ms >= 0 ? Math.floor(ms / 1000) : null;
+}
+
 function parseItem(item: Node): VideoPost {
   return {
     guid: text(item.guid),
+    published: parseDate(text(item.pubDate)),
     meta: parseMeta(required(item, 'srv:Meta')),
     commentUrl: urlOf(item, 'srv:comments'),
     ratingUrl: urlOf(item, 'srv:ratings'),

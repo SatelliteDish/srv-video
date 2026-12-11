@@ -749,6 +749,7 @@ pub(super) fn posts(host: &Host, feed: &str, access: Access, token: Option<&str>
                 rating_url: Some(api_url(social::RATING, &video.id)),
                 views_url: Some(api_url(social::VIEWS, &video.id)),
                 guid: Some(video.id),
+                published: Some(video.created_at),
                 meta,
             }
         })

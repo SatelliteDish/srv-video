@@ -61,6 +61,7 @@ impl State {
         let post = VideoPost {
             guid: download.guid.clone(),
             meta: download.meta.clone(),
+            published: None,
             comment_url: None,
             rating_url: None,
             views_url: None,

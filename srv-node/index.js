@@ -186,9 +186,10 @@ function createSrv(config) {
     };
   }
 
-  /** Route handlers for Next.js: `export const { GET, HEAD, POST, PUT, DELETE } = srv.next();` */
+  /** Route handlers for Next.js: `export const { GET, HEAD, POST, PUT, DELETE, OPTIONS } = srv.next();` */
   function next() {
-    return { GET: fetch, HEAD: fetch, POST: fetch, PUT: fetch, DELETE: fetch };
+    // Next.js would answer OPTIONS by itself, but not in a way that lets other sites show a video.
+    return { GET: fetch, HEAD: fetch, POST: fetch, PUT: fetch, DELETE: fetch, OPTIONS: fetch };
   }
 
   /** Stops everything in progress, and background work. Node can't exit until this is called. */
