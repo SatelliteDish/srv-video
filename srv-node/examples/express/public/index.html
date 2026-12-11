@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>An existing site</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem; }
+    video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: .5rem; }
+    #videos { list-style: none; padding: 0; display: grid; gap: 1.5rem 1rem; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+    #videos button { all: unset; cursor: pointer; display: block; font-weight: 600; }
+    #videos button:focus-visible { outline: 2px solid; outline-offset: 3px; }
+    #videos [aria-current] { color: #c2532f; }
+    #videos img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .5rem; margin-bottom: .5rem; }
+    #about, #notes li { white-space: pre-line; overflow-wrap: anywhere; }
+    form { display: flex; gap: .5rem; }
+    input { flex: 1; min-width: 0; font: inherit; padding: .4rem; }
+    button { font: inherit; }
+  </style>
+</head>
+<body>
+  <h1 id="title">An existing site</h1>
+  <div id="player" hidden>
+    <video controls playsinline preload="metadata"></video>
+    <h2></h2>
+    <p id="about"></p>
+  </div>
+  <p id="message" role="status">Loading…</p>
+  <ul id="videos"></ul>
+
+  <h2>Notes</h2>
+  <form><input name="text" maxlength="280" required aria-label="Your note" placeholder="Something this site already did"><button>Add</button></form>
+  <ul id="notes"></ul>
+
+  <script type="module">
+    // A feed is RSS with a few extra elements, so a page needs nothing but the browser to show one.
+    // With React, @srv-video/react does all of this, with qualities, view counts and suggestions.
+    const SRV = 'https://srv-video.org/ns/1.0';
+    const $ = (selector) => document.querySelector(selector);
+    const video = $('video');
+
+    // Feeds can say anything, so only ever load web addresses from them.
+    const webUrl = (url) => (/^https?:\/\//.test(url ?? '') ? url : '');
+    // And only ever put their text in a page as text, with textContent.
+    const text = (item, name) => item.getElementsByTagNameNS(SRV, name)[0]?.textContent ?? '';
+
+    function watch(item, button) {
+      $('#videos [aria-current]')?.removeAttribute('aria-current');
+      button.setAttribute('aria-current', 'true');
+      $('#player').hidden = false;
+      $('#player h2').textContent = text(item, 'Title');
+      $('#about').textContent = text(item, 'Description');
+      video.poster = webUrl(text(item, 'Thumbnail'));
+      // The first source is always the whole video, in a format browsers can play.
+      video.src = webUrl(item.getElementsByTagNameNS(SRV, 'source')[0]?.getAttribute('url'));
+      video.play().catch(() => {});
+      const views = webUrl(item.getElementsByTagNameNS(SRV, 'views')[0]?.getAttribute('url'));
+      video.onplaying = () => { if (views) fetch(views, { method: 'POST' }); video.onplaying = null; };
+    }
+
+    async function showFeed() {
+      const response = await fetch('/video/feeds/patterns.xml');
+      if (response.status === 404) throw new Error('Nothing here yet. Run examples/seed.sh to add some videos, then reload.');
+      if (response.status === 401) throw new Error('These videos are for members. Open the feed in a srv app to watch.');
+      if (!response.ok) throw new Error("The videos couldn't be loaded.");
+      const feed = new DOMParser().parseFromString(await response.text(), 'application/xml');
+      $('#title').textContent = document.title = feed.querySelector('channel > title').textContent;
+      for (const item of feed.querySelectorAll('item')) {
+        const button = document.createElement('button');
+        const picture = document.createElement('img');
+        picture.alt = '';
+        picture.src = webUrl(text(item, 'Thumbnail'));
+        button.append(picture, text(item, 'Title'));
+        button.addEventListener('click', () => { watch(item, button); video.focus(); });
+        const li = document.createElement('li');
+        li.append(button);
+        $('#videos').append(li);
+      }
+      $('#message').textContent = $('#videos').children.length ? '' : 'No videos yet. New ones appear once they have been converted.';
+    }
+    showFeed().catch((e) => { $('#message').textContent = e.message; });
+
+    async function showNotes() {
+      const notes = await (await fetch('/api/notes')).json();
+      $('#notes').replaceChildren(...notes.map((note) => Object.assign(document.createElement('li'), { textContent: note.text })));
+    }
+    $('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = JSON.stringify(Object.fromEntries(new FormData(e.target)));
+      const response = await fetch('/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      if (response.ok) { e.target.reset(); await showNotes(); }
+    });
+    showNotes();
+  </script>
+</body>
+</html>
