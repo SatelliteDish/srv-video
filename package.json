@@ -1,0 +1,14 @@
+{
+  "name": "srv",
+  "private": true,
+  "description": "The npm packages in packages/, and their examples. The phone app in apps/mobile is separate.",
+  "license": "MIT",
+  "packageManager": "pnpm@12.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm --recursive --filter \"./packages/*\" run build",
+    "test": "pnpm --recursive --filter \"./packages/*\" run test"
+  }
+}

@@ -7,15 +7,15 @@ The Android and iOS app, built with Expo and TypeScript. It's a **client only**:
 
 ## Running it
 
-You need Node. There are two ways to run it:
+You need Node and [pnpm](https://pnpm.io). There are two ways to run it:
 
 ```bash
-cd srv-mobile
-npm install
+cd apps/mobile
+pnpm install
 
-npm run go               # Expo Go: nothing to build, just scan the QR code
-npx expo run:android     # or a development build, which needs the Android SDK or (on a Mac) Xcode
-npx expo start --dev-client
+pnpm go                       # Expo Go: nothing to build, just scan the QR code
+pnpm exec expo run:android    # or a development build, which needs the Android SDK or (on a Mac) Xcode
+pnpm exec expo start --dev-client
 ```
 
 Use a development build for anything to do with native behaviour. In Expo Go, `app.json`'s permissions and plugin settings don't apply, and it uses the slower JavaScript crypto below. `android/` and `ios/` are generated from `app.json`, so don't edit them by hand.
@@ -25,14 +25,14 @@ To reach a host from the Android emulator, set its `public_url` to `http://10.0.
 ## Testing
 
 ```bash
-npm test                 # offline tests
-npx tsc --noEmit
+pnpm test                 # offline tests
+pnpm typecheck
 ```
 
 To also run `test/integration.test.ts`, which drives a real `srv-daemon`, point it at a daemon whose `public_url` is the same address and which has the key as an admin:
 
 ```bash
-SRV_TEST_HOST=http://127.0.0.1:8090 SRV_TEST_ADMIN_PEM=admin.pem SRV_TEST_CLIP=clip.mp4 npm test
+SRV_TEST_HOST=http://127.0.0.1:8090 SRV_TEST_ADMIN_PEM=admin.pem SRV_TEST_CLIP=clip.mp4 pnpm test
 ```
 
 It's skipped without those. `SRV_TEST_CLIP` must be a real video of at least 720p, since it checks the qualities offered. Tests only cover code without React Native imports, so screens need driving on a device or emulator. The HTTP policy only applies outside dev builds, so check that in a release build.

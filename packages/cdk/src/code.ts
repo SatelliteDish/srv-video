@@ -46,7 +46,7 @@ export abstract class SrvCode {
   /** What's published, or inside srv's own repository, what's there. */
   static default(): SrvCode {
     if (existsSync(PROGRAM)) return SrvCode.published();
-    const repository = findRepository(PACKAGE) ?? findRepository(process.cwd());
+    const repository = findRepository(PACKAGE);
     return repository ? SrvCode.fromSource(repository) : SrvCode.published();
   }
 

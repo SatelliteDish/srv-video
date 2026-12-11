@@ -145,13 +145,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: pnpm
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: npm ci
-      - run: npm run build:debug
-      - run: npm test
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
       - name: Conformance, inside an Express app
         run: |
           cargo build -p srv-conformance --locked
@@ -165,8 +167,8 @@ jobs:
           SRV_S3__ACCESS_KEY: srvtest
           SRV_S3__SECRET_KEY: srvtestsecret
         run: |
-          npm run setup
-          npm run build
+          pnpm --filter @srv-video/react build
+          pnpm build
           for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user srvtest:srvtestsecret -X PUT http://127.0.0.1:9000/srv && break; sleep 3; done
           ../../../../target/debug/srv-conformance --daemon --daemon-bin "$PWD/start.sh" --under /video --signed-media
 
@@ -280,14 +282,17 @@ jobs:
         working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/mobile/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
-      - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm test
+          cache: pnpm
+          cache-dependency-path: apps/mobile/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
 
   react:
     runs-on: ubuntu-latest
@@ -296,14 +301,13 @@ jobs:
         working-directory: packages/react
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: packages/react/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm pack --dry-run
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @srv-video/react...
+      - run: pnpm test
 
   cdk:
     runs-on: ubuntu-latest
@@ -312,13 +316,13 @@ jobs:
         working-directory: packages/cdk
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: packages/cdk/package-lock.json
-      - run: npm ci
-      - run: npm test
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @srv-video/cdk...
+      - run: pnpm test
       - name: Check the templates
         run: |
           pip install cfn-lint

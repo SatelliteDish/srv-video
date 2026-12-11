@@ -5,12 +5,18 @@
 
 ## Setup
 
-You need Rust (edition 2024), plus ffmpeg and GStreamer with its plugins to exercise everything. `srv-node`, `srv-react`, `srv-cdk` and `srv-mobile` need Node, and each has its own `npm install` and `npm test`.
+You need Rust (edition 2024), plus ffmpeg and GStreamer with its plugins to exercise everything. The npm packages in `packages/`, and their examples, need Node and [pnpm](https://pnpm.io):
 
 ```bash
 cargo build --workspace
 cargo test --workspace
+
+pnpm install
+pnpm build    # the Node addon too, which needs Rust
+pnpm test
 ```
+
+The phone app is a workspace of its own, so run these in `apps/mobile` for that. pnpm only lets a package run scripts when it's installed if `pnpm-workspace.yaml` says so, so a new one that needs to has to be added there.
 
 Tests that need ffmpeg skip themselves with a notice if it's missing, so check they really ran when working on conversion.
 
@@ -56,7 +62,7 @@ Then use `xdotool` for input and ImageMagick's `import` for screenshots. Things 
 ## Keeping the tools in step
 Anything a person can do in the GUI should also be possible from a CLI. `srv-host remote` manages a host somewhere else, and covers the basics rather than everything. When adding a feature, put the logic in `srv-core` and add both front ends, then update [[for-users/README|the user guide]]. Player gestures such as fullscreen are the exception, as a user's own player handles those on the CLI.
 
-[[apps/mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too. [[packages/react/README|`srv-react`]] has its own copy of the feed format, for the same reason.
+[[apps/mobile/README|`srv-mobile`]] can't share `srv-core`, so its client logic is a port. Changes to the feed format, the API or signed messages need making there too. [[packages/react/README|`@srv-video/react`]] has its own copy of the feed format, for the same reason.
 
 The examples are for people to start from, and `examples/seed.sh` gives each of them something to show. They're also what the conformance suite tests in CI, so they have to keep taking the `SRV_*` settings it gives them, with srv under `/video`.
 

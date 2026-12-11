@@ -21,7 +21,7 @@ flowchart TD
   host --> cli[srv-cli]
   watch --> cli
   mobile[srv-mobile] -- HTTP API --> daemon
-  react[srv-react] -- feeds and video --> daemon
+  react["@srv-video/react"] -- feeds and video --> daemon
 ```
 
 | Crate | Role | Docs |
@@ -40,9 +40,9 @@ flowchart TD
 
 `srv-mobile` is the Android and iOS app. It isn't a crate: it's a TypeScript port of the client side of `srv-core`, and never hosts. See [[apps/mobile/README]].
 
-`srv-react` isn't a crate either: it's React components for showing videos and feeds on any website. It only watches, and never signs in. See [[packages/react/README]].
+`@srv-video/react` isn't a crate either: it's React components for showing videos and feeds on any website. It only watches, and never signs in. See [[packages/react/README]].
 
-`srv-cdk` is TypeScript too: AWS CDK constructs that set up everything `srv-aws` needs. See [[packages/cdk/README]].
+`@srv-video/cdk` is TypeScript too: AWS CDK constructs that set up everything `srv-aws` needs. See [[packages/cdk/README]].
 
 ## Decisions that shape everything
 

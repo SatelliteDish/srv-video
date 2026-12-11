@@ -1,0 +1,8 @@
+# Its own workspace, rather than part of the one above. React Native is a lot to install for someone who's
+# only working on a package.
+packages:
+  - .
+
+# Which packages can run scripts when they're installed. This one only builds what it also comes with built.
+allowBuilds:
+  '@parcel/watcher': false

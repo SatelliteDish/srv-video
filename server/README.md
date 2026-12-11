@@ -20,7 +20,7 @@ cargo build -p srv-host && examples/seed.sh teaser    # something to watch
 cargo run -p srv-server --example axum_mounted        # http://127.0.0.1:3000
 ```
 
-To show videos on the site's own pages with React, see [[packages/react/README|`srv-react`]].
+To show videos on the site's own pages with React, see [[packages/react/README|`@srv-video/react`]].
 
 ## Layout
 

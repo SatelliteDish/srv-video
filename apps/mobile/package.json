@@ -83,5 +83,6 @@
     "transformIgnorePatterns": [
       "/node_modules/(?!(fast-xml-parser|strnum|path-expression-matcher|fast-xml-builder)/)"
     ]
-  }
+  },
+  "packageManager": "pnpm@12.28.0"
 }

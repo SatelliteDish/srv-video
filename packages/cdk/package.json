@@ -19,7 +19,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test \"test/*.test.js\" && npm run test:old-project",
+    "test": "pnpm build && node --test \"test/*.test.js\" && pnpm test:old-project",
     "test:old-project": "SRV_CDK_FLAGS=none node --test \"test/*.test.js\""
   },
   "peerDependencies": {
@@ -27,9 +27,9 @@
     "constructs": "^10.5.0"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "aws-cdk-lib": "^2.278.0",
-    "constructs": "^10.5.0",
-    "typescript": "~6.0.3"
+    "@types/node": "catalog:",
+    "aws-cdk-lib": "catalog:",
+    "constructs": "catalog:",
+    "typescript": "catalog:"
   }
 }

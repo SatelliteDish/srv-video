@@ -1,4 +1,4 @@
-// A srv video host on AWS. Put your account's fingerprint below, then run: npm run deploy
+// A srv video host on AWS. Put your account's fingerprint below, then run: npx cdk deploy
 import { App, Stack } from 'aws-cdk-lib';
 import { SrvHostServerless } from '@srv-video/cdk';
 

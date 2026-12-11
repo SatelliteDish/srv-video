@@ -50,7 +50,7 @@ You need an AWS account with [credentials set up on your computer](https://docs.
 
 The region has to have Aurora DSQL, unless you bring another `database`. AWS has [a list](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/what-is-aurora-dsql.html).
 
-**Until srv's first release,** this isn't on npm, so use the starter where it is, with Docker running. `npm run setup` takes the place of `npm install`, and srv's programs are built on your computer, which takes a while and several gigabytes of disk the first time.
+**Until srv's first release,** this isn't on npm, so use the starter where it is, with Docker running. In srv's repository, run `pnpm install` and `pnpm --filter @srv-video/cdk build`, then carry on from `packages/cdk/examples/starter` with `pnpm exec cdk` for `npx cdk`. srv's programs are built on your computer, which takes a while and several gigabytes of disk the first time.
 
 ## Settings
 
@@ -71,7 +71,7 @@ The region has to have Aurora DSQL, unless you bring another `database`. AWS has
 
 **A domain** managed in Route 53 needs only its zone, if the stack's in us-east-1. Anywhere else, CloudFront still needs a certificate from us-east-1, so make one there and pass it as `certificate`.
 
-Everything it makes is there to build on: `url`, `feedUrl(slug)`, `bucket`, `distribution`, `database`, `vpc`, `stateMachine`, and `handler` or `service`. For a website in the same app, give [[packages/react/README|`srv-react`]] the `feedUrl`.
+Everything it makes is there to build on: `url`, `feedUrl(slug)`, `bucket`, `distribution`, `database`, `vpc`, `stateMachine`, and `handler` or `service`. For a website in the same app, give [[packages/react/README|`@srv-video/react`]] the `feedUrl`.
 
 ## Looking after it
 
@@ -115,8 +115,8 @@ Prices are from AWS's price list for us-east-1 in December 2026, before tax and 
 - **Circles are avoided with names in Parameter Store.** CloudFront needs the host and the host needs CloudFront's address, so the host looks that up when it starts. `SrvHost`'s service waits until it's there, or ECS would give up on containers that can't start.
 
 ```bash
-npm install
-npm test
+pnpm install
+pnpm test
 ```
 
 `packages/cdk/programs/local-stack.py` runs the real programs with stand-ins for Lambda, API Gateway, the load balancer, Parameter Store and Step Functions, around a real Postgres and S3-compatible storage. CI runs the conformance suite through it, both ways.
@@ -125,7 +125,7 @@ npm test
 A version tag builds the image and packs the package, and attaches it to the draft release. Then:
 
 1. Make the `srv-aws` package public on GitHub. A new one starts out private, and AWS can't fetch it until then.
-2. `npm publish srv-video-cdk-VERSION.tgz --access public`
+2. Publish the package. See [[RELEASING]].
 
 ## What's only been tested locally
 In the order they'd show up:

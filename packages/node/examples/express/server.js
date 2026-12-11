@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // An ordinary Express site with video added to it: its own pages, its own JSON API, and srv under
-// /video. From srv-node, with `npm install && npm run build:debug` done first:
+// /video. From packages/node, with `pnpm install && pnpm build` done first:
 //
 //   ../../examples/seed.sh                # something to watch
 //   node examples/express/server.js      # http://127.0.0.1:3000

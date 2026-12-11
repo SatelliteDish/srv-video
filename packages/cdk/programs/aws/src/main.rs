@@ -5,7 +5,7 @@
 //! - `results` hears from the state machine that runs conversions, and from a schedule that keeps
 //!   things tidy, as nothing's running in between to do it.
 //!
-//! Settings are in the environment, with secrets in Parameter Store: see `srv-cdk`, which sets all of this up.
+//! Settings are in the environment, with secrets in Parameter Store: see `@srv-video/cdk`, which sets all of this up.
 use anyhow::{Context as _, Result};
 use aws_config::SdkConfig;
 use aws_sdk_dsql::auth_token::{AuthTokenGenerator, Config as TokenConfig};

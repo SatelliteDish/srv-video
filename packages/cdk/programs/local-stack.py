@@ -188,7 +188,7 @@ def load_balancer(port, targets, origin_secret):
 
 
 def aws_services(port, parameters, args, env, results):
-    """Parameter Store, a state machine that does what srv-cdk's does, and credentials for containers."""
+    """Parameter Store, a state machine that does what @srv-video/cdk's does, and credentials for containers."""
 
     def convert(video):
         task = dict(env, SRV_VIDEO_ID=video["id"], SRV_INPUT_KEY=video["input_key"])

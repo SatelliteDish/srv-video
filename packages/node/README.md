@@ -70,23 +70,28 @@ There's no disk that lasts and nothing running between requests, so these need `
 `dataDir` can be somewhere temporary, such as `/tmp/srv`. Uploads go straight to the bucket, so they aren't limited by the platform's request size.
 
 ## Examples
-Each is a site to start from. Set up this folder with `npm install && npm run build:debug`, and build `srv-host` with `cargo build -p srv-host`, then from here:
+Each is a site to start from. From here, set everything up first. This builds the addon and the React components, so it needs Rust:
+
+```bash
+pnpm install
+pnpm --filter srv-next-example^... build
+cargo build -p srv-host
+```
+
+Then, with ffmpeg installed:
 
 ```bash
 ../../examples/seed.sh              # something to watch
 node examples/express/server.js     # http://127.0.0.1:3000
 ```
 
-`examples/express` is an ordinary site with an API of its own, and a page showing the feed with no framework. `examples/next` is a creator's site, with its pages made from [[packages/react/README|`srv-react`]]:
+`examples/express` is an ordinary site with an API of its own, and a page showing the feed with no framework. `examples/next` is a creator's site, with its pages made from [[packages/react/README|`@srv-video/react`]]:
 
 ```bash
 cd examples/next
-npm run setup                       # instead of npm install: it builds srv-react too
 ../../../../examples/seed.sh
-npm run dev                         # http://127.0.0.1:3000
+pnpm dev                            # http://127.0.0.1:3000
 ```
-
-Run `npm run setup` again after changing `srv-react`, or rebuilding the addon, as npm doesn't notice by itself.
 
 To manage either from a srv app, or with `srv-host remote`, start it with your account as an admin: `SRV_ADMINS='["<fingerprint>"]'`.
 
@@ -96,8 +101,8 @@ To manage either from a srv app, or with `srv-host remote`, start it with your a
 ## Developing
 
 ```bash
-npm install
-npm run build:debug
+pnpm install
+pnpm build
 ../../target/debug/srv-conformance --daemon --daemon-bin examples/express/server.js --under /video
 ```
 

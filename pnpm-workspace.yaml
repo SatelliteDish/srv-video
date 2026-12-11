@@ -1,0 +1,23 @@
+packages:
+  - packages/*
+  - packages/cdk/examples/*
+  - packages/node/examples/*
+
+# Versions that several packages have to agree on.
+catalog:
+  '@types/node': ^22.0.0
+  aws-cdk-lib: ^2.278.0
+  constructs: ^10.5.0
+  react: ^19.3.0
+  react-dom: ^19.3.0
+  typescript: ~6.0.3
+
+# Which packages can run scripts when they're installed. esbuild's only checks itself.
+allowBuilds:
+  esbuild: false
+
+# Next.js only leaves a package alone if it's really in node_modules, which a native addon needs. So its
+# example gets a copy (see dependenciesMeta there), and this keeps that up to date.
+dedupeInjectedDeps: false
+syncInjectedDepsAfterScripts:
+  - build

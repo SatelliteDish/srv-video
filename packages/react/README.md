@@ -28,7 +28,7 @@ That keeps the feed below the player. To swap one for the other, show whichever 
 
 The host can be anywhere: hosts let any site show what a logged-out viewer can see. An address on the same site can start with `/`. `packages/node/examples/next` is a whole site built with this.
 
-It isn't on npm yet. Build it here with `npm install && npm run build`, then install it by its path.
+It isn't on npm yet. Build it here with `pnpm install && pnpm build`, then install it by its path.
 
 ## FeedViewer
 
@@ -148,8 +148,8 @@ return <Videos feed={feed} />;
 - **It's compiled with `tsc` alone**, so each file keeps its `'use client'`.
 
 ```bash
-npm install
-npm test     # compiles it first
+pnpm install
+pnpm test    # compiles it first
 ```
 
 The tests cover the logic, and what a server renders. Nothing automatic covers playing a video, so try changes to that in a browser, with `packages/node/examples/next` and a host on another port.

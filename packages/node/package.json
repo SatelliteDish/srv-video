@@ -32,9 +32,9 @@
     ]
   },
   "scripts": {
-    "build": "napi build --platform --release --js native.js --dts native.d.ts",
-    "build:debug": "napi build --platform --js native.js --dts native.d.ts",
-    "test": "node --test test/lifecycle.test.js"
+    "build": "napi build --platform --js native.js --dts native.d.ts",
+    "build:release": "napi build --platform --release --js native.js --dts native.d.ts",
+    "test": "node --test \"test/*.test.js\""
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.12.0",

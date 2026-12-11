@@ -1,18 +1,17 @@
 /target
 /dokt-out
-/packages/node/node_modules
+node_modules/
+/packages/*/*.tgz
+# The Node addon, and what its build tool writes.
 /packages/node/native.js
 /packages/node/native.d.ts
 /packages/node/*.node
-/packages/node/examples/next/node_modules
-/packages/node/examples/next/.next
-/packages/react/node_modules
 /packages/react/dist
-srv-data/
-/packages/cdk/node_modules
 /packages/cdk/lib
 /packages/cdk/assets
+# What the examples make.
+srv-data/
 cdk.out/
-/packages/cdk/examples/starter/node_modules
-/packages/cdk/examples/starter/package-lock.json
+.next/
+# Next.js writes this by itself.
 /packages/node/examples/next/AGENTS.md
