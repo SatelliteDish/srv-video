@@ -64,7 +64,6 @@ Ask whether something written last year would still work. Adding something optio
 
 - **One domain, one file.** A file holds its schema, queries and public API together. To add a domain, add a file and append its schema to `MIGRATIONS`.
 - **API files mirror each other.** `core/src/api/<name>.rs` has the routes, types and client calls, and `server/src/api/<name>.rs` has the handlers.
-- **Migrations are append-only once shipped.** `every_earlier_schema_upgrades` checks that each past version upgrades cleanly. srv hasn't launched, so `video::SCHEMA_V1` has been edited in place. Databases from before that edit need recreating, and this should stop at the first release.
 - **Feeds are untrusted.** Only fetch and open `http(s)` URLs from them, cap what you download, and never build a file name from their contents. See `ui::open_link`, `fetch_limited` and `extension()` in `core/src/watch/downloads.rs`.
 - **ffmpeg only reads local files.** Every invocation passes `-protocol_whitelist file`, and a test enforces that.
 - **The UI thread doesn't block.** Run slow work through `ui::blocking` or a `Task`. Opening the first `Video` of a page is a known exception, marked with a TODO.
