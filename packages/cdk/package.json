@@ -1,6 +1,6 @@
 {
   "name": "@srv-video/cdk",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
   "description": "Run a srv video host on AWS, with the CDK",
   "license": "MIT",
   "repository": {

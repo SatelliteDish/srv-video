@@ -6881,7 +6881,7 @@ dependencies = [
 
 [[package]]
 name = "srv-actix"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "actix-web",
  "axum",
@@ -6897,7 +6897,7 @@ dependencies = [
 
 [[package]]
 name = "srv-aws"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "aws-config",
@@ -6921,7 +6921,7 @@ dependencies = [
 
 [[package]]
 name = "srv-cli"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6932,7 +6932,7 @@ dependencies = [
 
 [[package]]
 name = "srv-conformance"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6948,7 +6948,7 @@ dependencies = [
 
 [[package]]
 name = "srv-convert"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -6962,7 +6962,7 @@ dependencies = [
 
 [[package]]
 name = "srv-core"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -7000,7 +7000,7 @@ dependencies = [
 
 [[package]]
 name = "srv-daemon"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "axum",
  "axum-server",
@@ -7019,7 +7019,7 @@ dependencies = [
 
 [[package]]
 name = "srv-gui"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "iced",
  "iced_lucide",
@@ -7035,7 +7035,7 @@ dependencies = [
 
 [[package]]
 name = "srv-host"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -7048,7 +7048,7 @@ dependencies = [
 
 [[package]]
 name = "srv-node"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "axum",
  "bytes",
@@ -7066,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "srv-server"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -7090,7 +7090,7 @@ dependencies = [
 
 [[package]]
 name = "srv-watch"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",

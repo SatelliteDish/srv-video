@@ -1,6 +1,6 @@
 {
   "name": "@srv-video/cli",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
   "description": "srv's command line tools: srv-host to host videos, and srv-watch to watch them",
   "license": "MIT",
   "repository": {
