@@ -8,7 +8,7 @@ This repository has two things in it:
 - **[The format](spec/README.md)**, written so that anyone can implement it in any language.
 - **The first software that uses it**: apps for watching, servers for publishing, and packages for adding either to a site. It's a complete set, so you can use srv today, but it's only one implementation.
 
-***Warning***: The format is a draft, and this is the first release of the software, which hasn't had an outside security audit. See [Security](SECURITY.md) before exposing a host to the internet.
+***Warning***: The format is in early stages, and this is the first release of the software. Nothing has had an outside security audit. See [Security](SECURITY.md) before exposing a host to the internet.
 
 ## Where to go
 
